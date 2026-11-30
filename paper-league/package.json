@@ -1,0 +1,21 @@
+{
+  "name": "paper-league",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Origami sports arcade — your phone is the racket.",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

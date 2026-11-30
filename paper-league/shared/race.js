@@ -1,0 +1,439 @@
+/**
+ * Paper Grand Prix — four paper planes, one creased circuit.
+ *
+ * This is the multi-player model behind the split screen: every racer is a
+ * plane on a shared course, the course curves so the road has to be steered,
+ * and the item boxes hand out the three things the brief asked for — a
+ * wrecking ball on a chain, a flamethrower and a paper shredder — plus a jet
+ * fold for the straight bits.
+ *
+ * Pure simulation: no DOM, no canvas, no sockets, deterministic when given an
+ * rng, so the whole race can be replayed in a test.
+ *
+ * Units: metres, seconds. `s` is distance around the course, `x` is lateral
+ * offset from the centre line (+ is right).
+ */
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+export const RACE = {
+  length: 880,          // metres a lap
+  laps: 2,
+  halfWidth: 5.4,
+  baseSpeed: 25,
+  maxSpeed: 41,
+  steer: 9.2,
+  itemSpacing: 108,
+  itemRadius: 2.1,
+  burnTime: 2.6,
+  stunTime: 1.3,
+  ballTime: 4.2,
+  flameTime: 1.7,
+  jetTime: 2.2,
+  countdown: 3,
+  slots: 4,
+};
+
+export const TRACKS = [
+  {
+    id: 'rainbow',
+    name: 'Rainbow Crease',
+    blurb: 'A creased rainbow, lit from underneath. Nothing grips.',
+    sky: ['#ffe9f3', '#dceaff', '#f7f2df'],
+    road: ['#fffaf0', '#efe6f6'],
+    edge: '#e4572e',
+    terrain: '#cfe2d7',
+    accent: '#7b5cc4',
+    motif: 'rainbow',
+  },
+  {
+    id: 'volcano',
+    name: 'Paper Volcano',
+    blurb: 'Folded magma, hot glue and very little margin.',
+    sky: ['#3a2b3f', '#7b3f45', '#e8894f'],
+    road: ['#3f3644', '#332c39'],
+    edge: '#f2813c',
+    terrain: '#57323a',
+    accent: '#f2a63f',
+    motif: 'volcano',
+  },
+  {
+    id: 'candy',
+    name: 'Candy Fold',
+    blurb: 'Peppermint tarmac. Sticky corners, sweet exits.',
+    sky: ['#ffe6ef', '#ffe9c7', '#fdf3e2'],
+    road: ['#fffdfd', '#ffe3ea'],
+    edge: '#c8556a',
+    terrain: '#e9a7b7',
+    accent: '#6f8f5f',
+    motif: 'candy',
+  },
+];
+
+/** Rivals the sky can fill in when fewer than four phones are in the room. */
+export const RIVAL_NAMES = [
+  'Crease', 'Foldrick', 'Papercut', 'Dart Vader', 'Snippet',
+  'Marge Fold', 'Origami San', 'Crinkle', 'Tuck', 'Flapjack',
+];
+
+export const ITEMS = {
+  ball: { id: 'ball', label: 'Wrecking ball', icon: '◍', blurb: 'A weight on a chain. Swing it.' },
+  flame: { id: 'flame', label: 'Flamethrower', icon: '▲', blurb: 'Paper burns beautifully.' },
+  shredder: { id: 'shredder', label: 'Shredder', icon: '▤', blurb: 'Drop it and watch the confetti.' },
+  jet: { id: 'jet', label: 'Jet fold', icon: '➤', blurb: 'A hard fold forward.' },
+};
+
+export const ITEM_ORDER = ['ball', 'flame', 'shredder', 'jet'];
+
+/**
+ * The circuit's shape. Positive bends one way, negative the other; the renderer
+ * integrates it into road offsets and the physics leans racers outward.
+ */
+export function curveAt(s) {
+  return Math.sin(s / 128) * 0.85 + Math.sin(s / 46 + 1.1) * 0.28;
+}
+
+function makeRacer(player, i, rng) {
+  const lane = [-1.5, 1.5, -3.1, 3.1][i % 4];
+  return {
+    slot: Number.isInteger(player.slot) ? player.slot : i,
+    name: String(player.name || RIVAL_NAMES[i % RIVAL_NAMES.length]).slice(0, 14),
+    avatar: player.avatar || null,
+    human: Boolean(player.human),
+    s: i * 0.4,
+    x: lane,
+    v: RACE.baseSpeed * 0.5,
+    lap: 1,
+    item: null,
+    itemAt: -99,
+    jetUntil: -99,
+    ballUntil: -99,
+    flameUntil: -99,
+    burnUntil: -99,
+    stunUntil: -99,
+    smackAt: -99,
+    burnTick: -99,
+    finishedAt: null,
+    place: null,
+    boostAt: -99,
+    ai: 0.86 + rng() * 0.18,
+    aiBias: rng() * 2 - 1,
+    aiNext: 1 + rng() * 2,
+    hits: 0,
+    burned: 0,
+    used: 0,
+    bobPhase: rng() * Math.PI * 2,
+  };
+}
+
+export class RaceRun {
+  constructor({ rng = Math.random, onEvent = () => {}, players = [], track = 'rainbow', laps = RACE.laps } = {}) {
+    this.rng = rng;
+    this.onEvent = onEvent;
+    this.track = TRACKS.find((t) => t.id === track) || TRACKS[0];
+    this.laps = Math.max(1, Math.min(3, laps));
+    this.racers = players.slice(0, RACE.slots).map((p, i) => makeRacer(p, i, rng));
+    if (!this.racers.length) this.racers = [makeRacer({ human: true, name: 'You' }, 0, rng)];
+
+    this.t = 0;
+    this.countdown = RACE.countdown;
+    this.state = 'countdown';
+    this.input = new Map();
+    this.hazards = [];
+    this.nextHazard = 1;
+    this.finished = 0;
+    this.overAt = null;
+    this.lastLap = 0;
+
+    this.boxes = [];
+    let id = 1;
+    for (let lap = 0; lap < this.laps; lap += 1) {
+      const perLap = Math.floor(RACE.length / RACE.itemSpacing);
+      for (let i = 0; i < perLap; i += 1) {
+        this.boxes.push({
+          id: id++,
+          s: lap * RACE.length + 150 + i * RACE.itemSpacing,
+          x: ((i % 3) - 1) * 3.3,
+          takenAt: -99,
+        });
+      }
+    }
+  }
+
+  /* ── controls ──────────────────────────────────────────────────────────── */
+
+  /** steer is -1..1 and persists until changed; the phone sends tilt ~60 Hz. */
+  setSteer(slot, steer) {
+    const entry = this.input.get(slot) || { steer: 0 };
+    entry.steer = clamp(Number(steer) || 0, -1, 1);
+    this.input.set(slot, entry);
+  }
+
+  /** A swing: a shove of speed, capped, plus a small shove out of a stun. */
+  boost(slot) {
+    if (this.state !== 'racing') return;
+    const r = this.racer(slot);
+    if (!r || r.finishedAt !== null) return;
+    if (this.t - r.boostAt < 0.25) return;
+    r.boostAt = this.t;
+    r.v = Math.min(RACE.maxSpeed * 1.45, r.v + 5.5);
+    this.onEvent({ type: 'boost', slot });
+  }
+
+  useItem(slot) {
+    if (this.state !== 'racing') return null;
+    const r = this.racer(slot);
+    if (!r || !r.item || r.finishedAt !== null) return null;
+    const item = r.item;
+    r.item = null;
+    r.used += 1;
+
+    if (item === 'ball') {
+      r.ballUntil = this.t + RACE.ballTime;
+    } else if (item === 'flame') {
+      r.flameUntil = this.t + RACE.flameTime;
+    } else if (item === 'jet') {
+      r.jetUntil = this.t + RACE.jetTime;
+      r.v = Math.min(RACE.maxSpeed * 1.5, r.v + 9);
+    } else if (item === 'shredder') {
+      this.hazards.push({
+        id: this.nextHazard++,
+        owner: r.slot,
+        s: r.s - 3.5,
+        x: r.x,
+        until: this.t + 40,
+      });
+    }
+    this.onEvent({ type: 'item', item, slot, racer: r });
+    return item;
+  }
+
+  racer(slot) {
+    return this.racers.find((r) => r.slot === slot) || null;
+  }
+
+  /* ── simulation ────────────────────────────────────────────────────────── */
+
+  step(dt) {
+    const step = clamp(dt, 0, 1 / 30);
+    this.t += step;
+
+    if (this.state === 'countdown') {
+      const before = Math.ceil(this.countdown);
+      this.countdown -= step;
+      const after = Math.ceil(this.countdown);
+      if (after !== before && after >= 0) this.onEvent({ type: 'count', value: after });
+      if (this.countdown > 0) return;
+      this.state = 'racing';
+      this.onEvent({ type: 'go' });
+    }
+    if (this.state === 'over') return;
+
+    for (const r of this.racers) {
+      if (r.finishedAt !== null) continue;
+
+      let steer = this.input.get(r.slot)?.steer ?? 0;
+      if (!r.human) steer = this.botSteer(r, step);
+
+      let target = RACE.baseSpeed + Math.min(7, r.lap * 1.6);
+      if (!r.human) target *= r.ai;
+      if (r.s < 70) target *= lerp(0.55, 1, r.s / 70);
+      if (this.t < r.jetUntil) target = RACE.maxSpeed * 1.16;
+      if (this.t < r.burnUntil) target *= 0.5;
+      if (this.t < r.ballUntil) target *= 0.94;
+      if (this.t < r.stunUntil) target = Math.min(target, 2.5);
+      if (Math.abs(r.x) > RACE.halfWidth - 0.35) target = Math.min(target, 11);
+      if (this.t - (r.boostAt || -99) < 0.9) target = Math.max(target, RACE.maxSpeed * 1.18);
+
+      r.v = lerp(r.v, target, clamp(step * (target > r.v ? 2.4 : 4.2), 0, 1));
+      r.s += r.v * step;
+
+      // Steering authority fades at a crawl so a stunned plane cannot spin.
+      const authority = clamp(r.v / 26, 0.3, 1.4);
+      r.x += steer * RACE.steer * step * authority;
+      // A corner pushes you wide, but never harder than a full lean can
+      // correct — otherwise the whole grid ends up on the grass.
+      r.x += curveAt(r.s) * r.v * step * 0.16;
+      r.x = clamp(r.x, -RACE.halfWidth - 2.4, RACE.halfWidth + 2.4);
+
+      const lap = Math.floor(r.s / RACE.length) + 1;
+      if (lap > r.lap) {
+        r.lap = lap;
+        this.onEvent({ type: 'lap', slot: r.slot, lap });
+      }
+
+      if (r.s >= RACE.length * this.laps && r.finishedAt === null) {
+        r.finishedAt = this.t;
+        r.place = ++this.finished;
+        this.onEvent({ type: 'finish', slot: r.slot, place: r.place, racer: r });
+        if (r.place === 1) this.overAt = this.t + 6;
+      }
+    }
+
+    this.pickups();
+    this.weapons();
+    this.hazardsStep();
+
+    for (const r of this.racers) {
+      if (!r.human) this.botItems(r);
+    }
+
+    if (this.overAt !== null && this.t >= this.overAt) this.state = 'over';
+    if (this.racers.every((r) => r.finishedAt !== null) && this.state !== 'over') {
+      this.state = 'over';
+      this.onEvent({ type: 'over' });
+    }
+  }
+
+  /** Bots aim for the racing line, dodge shredders, and drift a little. */
+  botSteer(r, step) {
+    let want = r.aiBias * 1.4 - r.x * 0.18;
+    for (const h of this.hazards) {
+      const ds = h.s - r.s;
+      if (ds > 0 && ds < 22 && Math.abs(h.x - r.x) < 2.6) want = (r.x > h.x ? 1 : -1) * 1.2;
+    }
+    const power = this.t < r.burnUntil || this.t < r.stunUntil ? 0.25 : 1;
+    r.aiNext -= step;
+    if (r.aiNext <= 0) {
+      r.aiNext = 1.6 + this.rng() * 2.6;
+      r.aiBias = this.rng() * 2 - 1;
+    }
+    // Feed-forward: counter the corner before it has pushed us out, then trim
+    // toward the line. Without the first term the bots surf the grass.
+    const counter = -curveAt(r.s) * (r.v * 0.16) / RACE.steer;
+    return clamp((want - r.x) * 0.55 + counter * 1.4, -1, 1) * power;
+  }
+
+  pickups() {
+    for (const r of this.racers) {
+      if (r.finishedAt !== null || r.item) continue;
+      for (const box of this.boxes) {
+        if (this.t - box.takenAt < 9) continue;
+        if (Math.abs(box.s - r.s) > 2.6) continue;
+        if (Math.abs(box.x - r.x) > RACE.itemRadius) continue;
+        box.takenAt = this.t;
+        r.item = ITEM_ORDER[Math.floor(this.rng() * ITEM_ORDER.length)];
+        r.itemAt = this.t;
+        this.onEvent({ type: 'box', slot: r.slot, item: r.item, racer: r });
+        break;
+      }
+    }
+  }
+
+  /** Wrecking balls, flame cones and the resulting burnt paper. */
+  weapons() {
+    for (const owner of this.racers) {
+      if (this.t < owner.ballUntil) {
+        const swing = Math.sin(this.t * 7.2) * 2.8;
+        const bx = owner.x + swing;
+        const bs = owner.s + 1.2;
+        for (const other of this.racers) {
+          if (other === owner || this.t - other.smackAt < 0.7) continue;
+          if (Math.abs(other.s - bs) > 3.4) continue;
+          if (Math.abs(other.x - bx) > 1.9) continue;
+          other.smackAt = this.t;
+          other.stunUntil = this.t + 0.9;
+          other.v *= 0.55;
+          other.x += other.x >= owner.x ? 2.4 : -2.4;
+          owner.hits += 1;
+          this.onEvent({ type: 'smack', slot: owner.slot, victim: other.slot, racer: other });
+        }
+      }
+
+      if (this.t < owner.flameUntil) {
+        for (const other of this.racers) {
+          if (other === owner || other.finishedAt !== null) continue;
+          const ds = other.s - owner.s;
+          if (ds < -0.6 || ds > 12) continue;
+          if (Math.abs(other.x - owner.x) > 2.1 + ds * 0.16) continue;
+          if (this.t < other.burnUntil + 0.2) continue;
+          other.burnUntil = this.t + RACE.burnTime;
+          owner.burned += 1;
+          this.onEvent({ type: 'burn', slot: owner.slot, victim: other.slot, racer: other });
+        }
+      }
+    }
+    this.hazards = this.hazards.filter((h) => h.until > this.t);
+  }
+
+  hazardsStep() {
+    for (const h of this.hazards) {
+      if (h.hit) continue;
+      for (const r of this.racers) {
+        if (r.slot === h.owner || r.finishedAt !== null) continue;
+        if (this.t < r.stunUntil) continue;
+        if (Math.abs(r.s - h.s) > 1.7) continue;
+        if (Math.abs(r.x - h.x) > 2.2) continue;
+        h.hit = true;
+        r.stunUntil = this.t + RACE.stunTime;
+        r.v *= 0.2;
+        r.shredAt = this.t;
+        this.onEvent({ type: 'shred', slot: h.owner, victim: r.slot, racer: r });
+        break;
+      }
+    }
+    this.hazards = this.hazards.filter((h) => !h.hit);
+  }
+
+  /** Bots spend what they pick up, so the screen is never a quiet place. */
+  botItems(r) {
+    if (!r.item || r.finishedAt !== null) return;
+    const ahead = this.racers.some(
+      (o) => o !== r && o.finishedAt === null && o.s > r.s && o.s - r.s < 14 && Math.abs(o.x - r.x) < 4,
+    );
+    if (ahead || (r.item === 'jet' && r.lap === this.laps) || this.rng() < 0.002) {
+      this.useItem(r.slot);
+    }
+  }
+
+  /* ── results ───────────────────────────────────────────────────────────── */
+
+  standings() {
+    return [...this.racers]
+      .sort((a, b) => {
+        if (a.finishedAt !== null && b.finishedAt !== null) return a.finishedAt - b.finishedAt;
+        if (a.finishedAt !== null) return -1;
+        if (b.finishedAt !== null) return 1;
+        return b.s - a.s;
+      })
+      .map((r, i) => ({
+        slot: r.slot,
+        name: r.name,
+        avatar: r.avatar,
+        human: r.human,
+        lap: Math.min(this.laps, r.lap),
+        progress: r.s,
+        place: i + 1,
+        finished: r.finishedAt !== null,
+        v: r.v,
+        item: r.item,
+      }));
+  }
+
+  /** The result card for one racer, shaped for the career store. */
+  summary(slot) {
+    const order = this.standings();
+    const me = order.find((r) => r.slot === slot) || order[0];
+    const racer = this.racer(me.slot);
+    const place = me.place;
+    const ahead = order.slice(0, place - 1).map((r) => r.name);
+    const behind = order.slice(place).map((r) => r.name);
+    return {
+      result: place === 1 ? 'win' : 'loss',
+      place,
+      of: order.length,
+      track: this.track.id,
+      trackName: this.track.name,
+      laps: this.laps,
+      score: Math.max(0, Math.round(racer.s) + (order.length - place + 1) * 500),
+      knockouts: racer.hits,
+      burned: racer.burned,
+      items: racer.used,
+      time: Math.round((racer.finishedAt ?? this.t) * 10) / 10,
+      beats: behind.slice(0, 3),
+      loses: ahead.slice(0, 3),
+      standings: order.map((r) => ({ name: r.name, place: r.place, human: r.human, finished: r.finished })),
+    };
+  }
+}

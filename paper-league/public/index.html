@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Paper League — the origami sports arcade</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6a3d'/%3E%3Cpath d='M7 22 L25 7 L22 24 Z' fill='%23fffdf6'/%3E%3C/svg%3E" />
+<meta name="theme-color" content="#f7edd8" />
+<link rel="preload" href="/fonts/baloo-2.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="/css/screen.css" />
+</head>
+<body>
+<div id="boot" class="boot">
+  <canvas id="boot-fold"></canvas>
+  <p id="boot-note">Unfolding Paper League…</p>
+</div>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">✂</span> PAPER LEAGUE</div>
+  <nav class="nav">
+    <button id="nav-lobby" class="navbtn">Lobby</button>
+    <button id="nav-locker" class="navbtn">Locker</button>
+    <span id="net-dot" class="dot" title="relay connection"></span>
+  </nav>
+</header>
+
+<main>
+  <!-- ── lobby ─────────────────────────────────────────────────────────── -->
+  <section id="view-lobby" class="view">
+    <div class="lobby-grid">
+      <div class="hero">
+        <p class="eyebrow">Origami sports arcade · three games, one sheet</p>
+        <h1>Fold yourself<br /><em>a player.</em></h1>
+        <p class="lede">
+          Three games cut from the same sheet. Your phone is the racket in tennis,
+          the stick in a paper plane, and the wheel in a four-way grand prix.
+          Every match, every flight and every race is written into your locker.
+        </p>
+        <p id="lobby-pun" class="pun">Crease to meet you.</p>
+        <div class="hero-actions">
+          <button id="play-tennis" class="btn primary big">Play tennis</button>
+          <button id="play-flight" class="btn big">Fly a paper plane</button>
+          <button id="play-race" class="btn big">Paper grand prix</button>
+          <button id="open-locker" class="btn quiet">Create your player</button>
+        </div>
+      </div>
+
+      <div class="hero-art">
+        <canvas data-art="world" aria-label="A paper plane flying through the origami world"></canvas>
+        <span class="stamp"><i></i> live paper world</span>
+      </div>
+    </div>
+
+    <div class="duo">
+      <aside class="panel pairing">
+        <h2>Pair a phone</h2>
+        <div class="qr" id="qr"><span>creating room…</span></div>
+        <div class="room-line">
+          <span>Room</span>
+          <strong id="room-code">—</strong>
+        </div>
+        <a id="pair-link" class="pair-link" href="#" target="_blank" rel="noreferrer">open on your phone</a>
+        <p class="fine" id="pair-hint">
+          Same Wi-Fi. Accept the dev certificate once, then tap
+          <b>Enable motion</b>. The QR always points at the HTTPS port.
+        </p>
+        <div id="presence" class="presence">No phones connected.</div>
+        <p class="pun small">A clean sheet, a clean winner.</p>
+      </aside>
+
+      <aside class="panel table-panel">
+        <div class="table-head">
+          <h2>Paper table</h2>
+          <div class="seg">
+            <button class="segbtn sel" data-table="tennis">Tennis</button>
+            <button class="segbtn" data-table="flight">Flight</button>
+            <button class="segbtn" data-table="race">GP</button>
+          </div>
+        </div>
+        <ol id="paper-table" class="paper-table">
+          <li class="empty">No entries yet — be the first fold.</li>
+        </ol>
+        <p class="pun small">Every table starts as a blank sheet.</p>
+      </aside>
+
+      <aside class="panel how">
+        <h2>How it plays</h2>
+        <ul class="controls">
+          <li><b>Phone</b> tilt to run · swing across for a forehand, back for a backhand</li>
+          <li><b>Flight</b> tilt to bank · swing to boost · thread the gates, hit the pads, smash the boxes</li>
+          <li><b>Grand prix</b> tilt to steer · swing to boost · the second button throws the powerup</li>
+          <li><b>Keyboard</b> ← → move · Space swing · Shift chip · F fold/item · T hand</li>
+        </ul>
+      </aside>
+    </div>
+
+    <section class="next">
+      <h2>Three games in the fold</h2>
+      <div class="cards">
+        <article class="card live">
+          <span class="tag">live</span>
+          <span class="players">1–2 players</span>
+          <canvas class="card-art" data-art="tennis" aria-label="Two origami athletes on a paper court"></canvas>
+          <div class="card-body">
+            <p class="genre">Racket sport</p>
+            <h3>Tennis</h3>
+            <p>Phone as racket. Tilt to run, swing across for a forehand, swing back for a backhand.</p>
+          </div>
+          <button class="card-play" data-play="tennis">Play tennis →</button>
+        </article>
+        <article class="card live">
+          <span class="tag">live</span>
+          <span class="players">1 player</span>
+          <canvas class="card-art" data-art="flight" aria-label="A paper plane lining up on a burning gate"></canvas>
+          <div class="card-body">
+            <p class="genre">Sky racer</p>
+            <h3>Flight</h3>
+            <p>Bank through burning paper gates, collect item boxes and chase the next sector of the sky.</p>
+          </div>
+          <button class="card-play" data-play="flight">Take off →</button>
+        </article>
+        <article class="card live">
+          <span class="tag">new</span>
+          <span class="players">1–4 players</span>
+          <canvas class="card-art" data-art="race" aria-label="A paper grand prix road at sunset"></canvas>
+          <div class="card-body">
+            <p class="genre">Split-screen racing</p>
+            <h3>Paper grand prix</h3>
+            <p>Four planes, four corners of the screen, one race. Wrecking balls, flamethrowers and shredders included.</p>
+            <div class="track-pick" id="track-pick">
+              <button class="track sel" data-track="rainbow">Rainbow</button>
+              <button class="track" data-track="volcano">Volcano</button>
+              <button class="track" data-track="candy">Candy</button>
+            </div>
+          </div>
+          <button class="card-play" data-play="race">Take a seat →</button>
+        </article>
+        <article class="card"><span class="tag">soon</span><span class="players">1–4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Shooting</p><h3>Hoops</h3><p>Release-timing meter, five racks, money ball. Sheet nothing but net.</p></div></article>
+        <article class="card"><span class="tag">soon</span><span class="players">1–4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Shot shaping</p><h3>Golf</h3><p>Nine holes, wind, and a shot-shape meter. Par-fect folds only.</p></div></article>
+        <article class="card"><span class="tag">soon</span><span class="players">4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Team racket sport</p><h3>2v2 tennis</h3><p>Four phones, one court, shared halves. Fold in good company.</p></div></article>
+      </div>
+    </section>
+  </section>
+
+  <!-- ── locker ────────────────────────────────────────────────────────── -->
+  <section id="view-locker" class="view" hidden>
+    <div class="locker-grid">
+      <div class="panel preview-panel">
+        <canvas id="avatar-preview"></canvas>
+        <p class="handle" id="handle-label">Guest</p>
+        <p class="level" id="level-label">LEVEL 1 · 0 XP</p>
+        <div id="stat-grid" class="stat-grid"></div>
+      </div>
+
+      <div class="panel editor-panel">
+        <div id="auth-panel" hidden>
+          <div class="tabs">
+            <button id="tab-register" class="tab sel">Create</button>
+            <button id="tab-login" class="tab">Sign in</button>
+          </div>
+          <p class="fine">Handle and a PIN — no email, no third party. It's what your phone will show in its locker.</p>
+          <label class="field">Handle
+            <input id="auth-handle" maxlength="16" placeholder="paperfox" autocomplete="username" />
+          </label>
+          <label class="field">PIN (4–8 digits)
+            <input id="auth-pin" inputmode="numeric" maxlength="8" placeholder="1234" autocomplete="new-password" />
+          </label>
+          <button id="auth-submit" class="btn primary" data-kind="register">Create player</button>
+          <p id="auth-error" class="error"></p>
+        </div>
+
+        <div id="profile-panel" hidden>
+          <h2>Your fold</h2>
+          <div id="species-row" class="species-row"></div>
+          <div id="palette-row" class="palette-row"></div>
+          <div class="field-row">
+            <label class="field">Shirt name
+              <input id="name-input" maxlength="16" />
+            </label>
+            <label class="field narrow">No.
+              <input id="number-input" type="number" min="0" max="99" />
+            </label>
+          </div>
+          <div id="hand-row" class="hand-row"></div>
+          <div class="row-actions">
+            <button id="save-avatar" class="btn primary">Save avatar</button>
+            <button id="sign-out" class="btn quiet">Sign out</button>
+          </div>
+        </div>
+        <p id="guest-note" class="fine" hidden>Signed out — matches won't be saved.</p>
+        <p class="pun small">Every crease tells a story.</p>
+      </div>
+    </div>
+    <div class="back-row"><button id="back-lobby" class="btn quiet">← Back to lobby</button></div>
+  </section>
+
+  <!-- ── court ─────────────────────────────────────────────────────────── -->
+  <section id="view-court" class="view court" hidden>
+    <canvas id="court"></canvas>
+  </section>
+
+  <!-- ── flight ────────────────────────────────────────────────────────── -->
+  <section id="view-sky" class="view sky" hidden>
+    <canvas id="sky"></canvas>
+  </section>
+
+  <!-- ── grand prix ────────────────────────────────────────────────────── -->
+  <section id="view-race" class="view race" hidden>
+    <canvas id="race"></canvas>
+  </section>
+</main>
+
+<div id="result" class="result" hidden></div>
+<div id="fold" class="fold" hidden>
+  <canvas id="fold-canvas"></canvas>
+  <p id="fold-label">Folding…</p>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

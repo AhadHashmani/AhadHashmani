@@ -1,0 +1,12 @@
+# dependencies
+paper-league/node_modules/
+
+# local accounts, saved results and the dev TLS key
+paper-league/data/
+
+# local test screenshots
+shots/
+
+# noise
+*.log
+.DS_Store

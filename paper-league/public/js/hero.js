@@ -1,0 +1,296 @@
+/**
+ * Lobby artwork.
+ *
+ * The front page of an arcade should show the arcade. These are small, live
+ * paper scenes painted straight onto the page's canvases: a folded world with a
+ * plane in it, a court with two athletes, a sky gate, and a ribbon of road.
+ * Each one is drawn from the same facets as the games themselves, so the lobby
+ * and the court are visibly cut from the same sheet.
+ */
+import { facet, shade, withAlpha, glow, chevron } from './paper.js';
+import { drawAvatar, idlePose, PALETTES } from './avatar.js';
+
+const INK = '#2a2b3d';
+const PAPER = '#fffdf7';
+const ACCENT = '#ff6a3d';
+
+function skyWash(ctx, w, h, pal) {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, pal[0]);
+  g.addColorStop(0.6, pal[1]);
+  g.addColorStop(1, pal[2]);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function sun(ctx, x, y, r, t) {
+  glow(ctx, x, y, r * 2.4, '#ffe9b0', 0.3);
+  for (let i = 0; i < 10; i += 1) {
+    const a0 = (i / 10) * Math.PI * 2 + t * 0.05;
+    const a1 = ((i + 1) / 10) * Math.PI * 2 + t * 0.05;
+    facet(ctx, [
+      [x, y],
+      [x + Math.cos(a0) * r, y + Math.sin(a0) * r],
+      [x + Math.cos(a1) * r, y + Math.sin(a1) * r],
+    ], { fill: i % 2 ? '#fff6d8' : '#ffeab6', ink: null });
+  }
+}
+
+function mountains(ctx, w, h, base, drift, pal) {
+  const range = (color, lit, dim, height, speed, alpha) => {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (let i = -1; i < 5; i += 1) {
+      const x = i * (w * 0.34) - drift * speed;
+      const peak = base - height * (0.75 + Math.sin(i * 2.1) * 0.25);
+      facet(ctx, [[x, base], [x + w * 0.17, peak], [x + w * 0.175, base]], {
+        fill: lit, ink: null, lit: shade(lit, 1.1), dim: lit,
+      });
+      facet(ctx, [[x + w * 0.17, peak], [x + w * 0.34, base], [x + w * 0.175, base]], {
+        fill: dim, ink: null, lit: dim, dim: shade(dim, 0.85),
+      });
+    }
+    ctx.restore();
+  };
+  range(pal[0], pal[1], pal[2], h * 0.42, 0.3, 0.85);
+  range(pal[1], shade(pal[1], 1.1), pal[0], h * 0.28, 0.55, 0.95);
+}
+
+function clouds(ctx, w, h, base, drift, count = 4) {
+  for (let i = 0; i < count; i += 1) {
+    const x = ((i * w * 0.37 + base * 0.6 - drift * (0.4 + i * 0.12)) % (w + 220)) - 80;
+    const y = h * (0.12 + (i % 3) * 0.11);
+    const s = 16 + (i % 3) * 9;
+    facet(ctx, [
+      [x - s * 2.4, y + s * 0.4], [x - s * 1.2, y - s * 0.5], [x, y + s * 0.1],
+      [x + s * 1.3, y - s * 0.4], [x + s * 2.2, y + s * 0.4], [x, y + s * 0.7],
+    ], { fill: PAPER, ink: 'rgba(42,43,61,0.1)', width: 1, lit: '#ffffff', dim: '#ece4d2' });
+  }
+}
+
+/** The paper dart, small, with its banner trailing. */
+export function miniPlane(ctx, x, y, size, t, { tilt = 0, banner = true } = {}) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  ctx.scale(size / 100, size / 100);
+  facet(ctx, [[-6, -8], [-92, 40], [-76, 58], [0, 34]], { fill: '#ece0c2', ink: INK, width: 3, lit: '#f9f0d9', dim: '#cdbc97' });
+  facet(ctx, [[6, -8], [92, 40], [76, 58], [0, 34]], { fill: '#fffaf0', ink: INK, width: 3, lit: '#ffffff', dim: '#e8dabc' });
+  facet(ctx, [[0, -62], [20, 22], [0, 58], [-20, 22]], { fill: PAPER, ink: INK, width: 3.2, lit: '#ffffff', dim: '#e6d8ba' });
+  facet(ctx, [[0, -62], [7, -16], [0, 58], [-7, -16]], { fill: ACCENT, ink: 'rgba(42,43,61,0.2)', width: 1.4, lit: '#ff9a6c', dim: '#c4471c' });
+  ctx.restore();
+  if (!banner) return;
+  // A paper pennant on a trailing string.
+  ctx.save();
+  const sway = Math.sin(t * 2) * 4;
+  ctx.strokeStyle = 'rgba(42,43,61,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x - size * 0.7, y + size * 0.1);
+  ctx.quadraticCurveTo(x - size * 0.95, y + size * 0.25 + sway, x - size * 1.15, y + size * 0.2 + sway);
+  ctx.stroke();
+  facet(ctx, [
+    [x - size * 1.15, y + size * 0.2 + sway],
+    [x - size * 1.4, y + size * 0.32 + sway],
+    [x - size * 1.15, y + size * 0.44 + sway],
+  ], { fill: ACCENT, ink: 'rgba(42,43,61,0.3)', width: 1, lit: '#ff9a6c', dim: '#d0501f' });
+  ctx.restore();
+}
+
+function gate(ctx, x, y, r, t) {
+  glow(ctx, x, y, r * 2.4, '#ffb089', 0.35);
+  const sides = 12;
+  for (let i = 0; i < sides; i += 1) {
+    const a0 = (i / sides) * Math.PI * 2 + t * 0.2;
+    const a1 = ((i + 1) / sides) * Math.PI * 2 + t * 0.2;
+    const inner = r * 0.72;
+    facet(ctx, [
+      [x + Math.cos(a0) * r, y + Math.sin(a0) * r],
+      [x + Math.cos(a1) * r, y + Math.sin(a1) * r],
+      [x + Math.cos(a1) * inner, y + Math.sin(a1) * inner],
+      [x + Math.cos(a0) * inner, y + Math.sin(a0) * inner],
+    ], { fill: i % 2 ? '#fff4e0' : '#f2dcb8', ink: 'rgba(42,43,61,0.3)', width: 1.2, lit: '#fffdf4', dim: '#dcc59e' });
+  }
+}
+
+/* ── scenes ────────────────────────────────────────────────────────────── */
+
+function sceneWorld(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#9ed8f2', '#d6ecf5', '#fbf2dd']);
+  sun(ctx, w * 0.8, h * 0.3, Math.min(w, h) * 0.08, t);
+  clouds(ctx, w, h, 0, t * 16, 3);
+  mountains(ctx, w, h, h * 0.74, t * 14, ['#b7c9a8', '#d3e0c2', '#93a98a']);
+  // Fields.
+  ctx.fillStyle = '#dfe7c8';
+  ctx.fillRect(0, h * 0.74, w, h * 0.26);
+  for (let i = 0; i < 6; i += 1) {
+    const x = i * (w / 6) - ((t * 18) % (w / 6));
+    facet(ctx, [
+      [x, h * 0.78], [x + w / 6, h * 0.77], [x + w / 6, h], [x, h],
+    ], {
+      fill: ['#dfe7c8', '#d3ddb8', '#e7edce', '#d9e2c0'][i % 4],
+      ink: 'rgba(120,140,100,0.12)', width: 1,
+    });
+  }
+  gate(ctx, w * 0.25, h * 0.46, Math.min(w, h) * 0.16, t);
+  miniPlane(ctx, w * 0.63, h * 0.38 + Math.sin(t * 1.5) * 6, Math.min(w, h) * 0.24, t, { tilt: Math.sin(t * 0.9) * 0.1 });
+  // A dashed guide back to the gate.
+  for (let i = 1; i <= 3; i += 1) {
+    chevron(ctx, w * 0.42 + i * 16, h * 0.45 + i * 4, 8, Math.PI, 'rgba(255,255,255,0.7)', { alpha: 0.55 });
+  }
+}
+
+function sceneTennis(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#ffe3bd', '#ffeede', '#fdf7e8']);
+  sun(ctx, w * 0.16, h * 0.2, Math.min(w, h) * 0.09, t);
+  mountains(ctx, w, h, h * 0.42, t * 6, ['#c9d6bd', '#e2ead5', '#a9b99c']);
+  // Court, in one-point perspective.
+  const horizon = h * 0.42;
+  facet(ctx, [[w * 0.5, horizon], [w, h], [0, h]], { fill: '#dce9d2', ink: null, lit: '#eaf2e2', dim: '#c6d7bd' });
+  // Court surface.
+  facet(ctx, [[w * 0.5, horizon + h * 0.04], [w * 0.94, h], [w * 0.06, h]], {
+    fill: '#eef4e4', ink: 'rgba(42,43,61,0.2)', width: 2, lit: '#f8fbef', dim: '#dbe6cf',
+  });
+  // Lines.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, horizon + h * 0.06);
+  ctx.lineTo(w * 0.5, h);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(w * 0.22, h * 0.8);
+  ctx.lineTo(w * 0.78, h * 0.8);
+  ctx.stroke();
+  ctx.restore();
+  // Net.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(42,43,61,0.4)';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i <= 8; i += 1) {
+    const x = w * 0.2 + i * (w * 0.6 / 8);
+    ctx.beginPath();
+    ctx.moveTo(x, h * 0.66);
+    ctx.lineTo(x, h * 0.76);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Two athletes, one each side.
+  const scale = h / 3.1;
+  const pose = idlePose(t);
+  ctx.save();
+  ctx.translate(w * 0.34, h * 0.9);
+  ctx.scale(scale, -scale);
+  drawAvatar(ctx, { species: 'fox', palette: 3 }, { ...pose, armR: -0.6 }, scale, false);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(w * 0.66, h * 0.87);
+  ctx.scale(scale, -scale);
+  drawAvatar(ctx, { species: 'crane', palette: 0 }, { ...pose, armR: -0.2, lean: -0.1 }, scale * 0.86, true);
+  ctx.restore();
+}
+
+function sceneFlight(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#8fd0ee', '#cfeaf6', '#f6f0dc']);
+  sun(ctx, w * 0.74, h * 0.26, Math.min(w, h) * 0.1, t);
+  clouds(ctx, w, h, 100, t * 26, 2);
+  mountains(ctx, w, h, h * 0.68, t * 30, ['#b9cdb0', '#d9e7ca', '#94ab8c']);
+  // Two gates receding.
+  gate(ctx, w * 0.44, h * 0.44, Math.min(w, h) * 0.13, t);
+  gate(ctx, w * 0.58, h * 0.34, Math.min(w, h) * 0.06, t + 1);
+  miniPlane(ctx, w * 0.6, h * 0.58 + Math.sin(t * 2) * 4, Math.min(w, h) * 0.42, t, { tilt: Math.sin(t * 1.2) * 0.08, banner: true });
+  for (let i = 1; i <= 3; i += 1) {
+    chevron(ctx, w * 0.5, h * 0.44 + i * 12, 8, -Math.PI / 2, '#ffffff', { alpha: 0.18 + i * 0.16 });
+  }
+}
+
+function sceneRace(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#ffbd8f', '#ffd9b0', '#ffeccd']);
+  sun(ctx, w * 0.5, h * 0.34, Math.min(w, h) * 0.13, t);
+  const horizon = h * 0.42;
+  // Rainbow bands on the horizon.
+  const cols = ['#f5a3a3', '#f6c78e', '#f5e79b', '#a8d8a0', '#9cc7e8', '#b5a6e0'];
+  for (let b = 0; b < cols.length; b += 1) {
+    ctx.save();
+    ctx.strokeStyle = cols[b];
+    ctx.lineWidth = Math.max(5, h * 0.02);
+    ctx.beginPath();
+    ctx.arc(w * 0.5, horizon + h * 0.06, w * (0.46 - b * 0.05), Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Road, banded toward the viewer.
+  const bands = 9;
+  for (let i = 0; i < bands; i += 1) {
+    const k = i / bands;
+    const y0 = horizon + Math.pow(k, 2.1) * (h - horizon);
+    const y1 = horizon + Math.pow((i + 1) / bands, 2.1) * (h - horizon);
+    const hw0 = w * 0.03 + k * w * 0.42;
+    const hw1 = w * 0.03 + (i + 1) / bands * w * 0.42;
+    facet(ctx, [
+      [w / 2 - hw0, y0], [w / 2 + hw0, y0], [w / 2 + hw1, y1], [w / 2 - hw1, y1],
+    ], {
+      fill: i % 2 ? '#efe6d6' : '#e2d6c0',
+      ink: null,
+      lit: '#f7f0e2',
+      dim: '#d8cab2',
+    });
+    // Rumble strips.
+    for (const side of [-1, 1]) {
+      facet(ctx, [
+        [w / 2 + side * hw0, y0], [w / 2 + side * (hw0 - w * 0.01 - k * w * 0.02), y0],
+        [w / 2 + side * (hw1 - w * 0.01 - (i + 1) / bands * w * 0.02), y1], [w / 2 + side * hw1, y1],
+      ], { fill: i % 2 ? '#ff6a3d' : '#ffffff', ink: null });
+    }
+  }
+  miniPlane(ctx, w / 2, h * 0.78, Math.min(w, h) * 0.3, t, { tilt: Math.sin(t * 1.6) * 0.12, banner: false });
+}
+
+const SCENES = {
+  world: sceneWorld,
+  tennis: sceneTennis,
+  flight: sceneFlight,
+  race: sceneRace,
+};
+
+/**
+ * Paint and animate every `[data-art]` canvas on the page. Sizing is driven by
+ * the element's own box, so the artwork stays crisp on a retina screen without
+ * hard-coding a resolution.
+ */
+export function startArt(root = document) {
+  const pieces = [...root.querySelectorAll('[data-art]')].map((canvas) => ({
+    canvas,
+    ctx: canvas.getContext('2d'),
+    kind: SCENES[canvas.dataset.art] ? canvas.dataset.art : 'world',
+    w: 0,
+    h: 0,
+    dpr: 1,
+  }));
+  if (!pieces.length) return () => {};
+
+  let raf = null;
+  const frame = (now) => {
+    const t = now / 1000;
+    for (const p of pieces) {
+      const rect = p.canvas.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) continue;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (p.w !== Math.round(rect.width) || p.h !== Math.round(rect.height) || p.dpr !== dpr) {
+        p.w = Math.round(rect.width);
+        p.h = Math.round(rect.height);
+        p.dpr = dpr;
+        p.canvas.width = Math.round(p.w * dpr);
+        p.canvas.height = Math.round(p.h * dpr);
+      }
+      p.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      p.ctx.clearRect(0, 0, p.w, p.h);
+      SCENES[p.kind](p.ctx, p.w, p.h, t);
+    }
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+  return () => cancelAnimationFrame(raf);
+}
