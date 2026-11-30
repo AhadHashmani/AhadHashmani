@@ -88,6 +88,25 @@ socket.on('profile:update', (profile) => {
   if (!$('career').hidden) renderCareer(profile);
 });
 
+// The TV pushes the live score; the phone is the second screen.
+let hudAt = 0;
+socket.on('hud', (h) => {
+  if (!h) return;
+  hudAt = performance.now();
+  $('live').hidden = false;
+  $('live-label').textContent = String(h.game || 'live').toUpperCase();
+  $('live-big').textContent = h.big ?? '—';
+  $('live-small').textContent = h.small || '';
+  $('live-detail').textContent = h.detail || '';
+  $('live-fill').style.width = `${Math.round((Number(h.progress) || 0) * 100)}%`;
+});
+setInterval(() => {
+  if (hudAt && performance.now() - hudAt > 6000) {
+    $('live').hidden = true;
+    hudAt = 0;
+  }
+}, 1000);
+
 socket.on('feedback', (msg) => {
   if (msg && typeof msg.slot === 'number' && msg.slot !== slot) return;
   if (!navigator.vibrate) return;
@@ -271,6 +290,7 @@ function setMode(next) {
 
 tap($('swing'), () => socket.emit('command', { type: 'button', button: 'A' }));
 tap($('chip'), () => socket.emit('command', { type: 'button', button: 'B' }));
+tap($('pause'), () => socket.emit('command', { type: 'pause' }));
 tap($('hand'), () => {
   hand = hand === 'right' ? 'left' : 'right';
   localStorage.setItem(HAND_KEY, hand);

@@ -566,3 +566,213 @@ body.playing { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ── night arcade shell ────────────────────────────────────────────────────
+   The reference is EggVerse: a deep plum sky, stars, and cream cards floating
+   on top of it. Everything inside a panel keeps the paper palette; only the
+   room around the panels goes dark, which is what makes the paper glow. */
+
+:root {
+  --shell: #2a1350;
+  --shell-2: #4a1f6b;
+  --shell-3: #1c0d38;
+  --shell-ink: #fdf6e7;
+  --shell-soft: rgba(253, 246, 231, 0.74);
+  --yellow: #ffd45e;
+  --yellow-deep: #e0a92e;
+}
+
+html { background: var(--shell-3); }
+
+body {
+  color: var(--shell-ink);
+  background-color: var(--shell);
+  background-image:
+    radial-gradient(circle at 12% -6%, rgba(120, 58, 168, 0.85), transparent 46%),
+    radial-gradient(circle at 88% 2%, rgba(172, 58, 137, 0.55), transparent 42%),
+    radial-gradient(circle at 50% 104%, rgba(70, 34, 128, 0.9), transparent 58%),
+    radial-gradient(circle at 50% 40%, rgba(255, 212, 94, 0.07), transparent 45%);
+  background-attachment: fixed;
+}
+
+body::before {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.75) 1.2px, transparent 1.6px),
+    radial-gradient(rgba(255, 255, 255, 0.35) 1px, transparent 1.4px);
+  background-size: 122px 122px, 54px 54px;
+  background-position: 0 0, 22px 31px;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 82%);
+  opacity: 0.7;
+}
+
+.topbar {
+  background: rgba(28, 13, 56, 0.72);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(1.1);
+}
+.brand { color: var(--shell-ink); }
+.nav {
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+}
+.navbtn { color: var(--shell-soft); border-width: 2px; }
+.navbtn:hover { color: var(--shell-ink); background: rgba(255, 255, 255, 0.12); border-color: transparent; }
+.navbtn.sel { background: var(--shell-ink); color: var(--shell); }
+
+h1 { color: #fff; text-shadow: 0 6px 0 rgba(20, 8, 40, 0.35); }
+h1 em { color: var(--yellow); text-shadow: 0 6px 0 rgba(120, 60, 0, 0.28); }
+h1 em::after { background: rgba(255, 212, 94, 0.22); }
+.lede { color: var(--shell-soft); }
+.pun {
+  color: var(--shell-soft);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.eyebrow {
+  color: var(--yellow);
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}
+.hero-actions .btn.primary {
+  background: linear-gradient(160deg, #ffe08a, var(--yellow));
+  color: #2a1350;
+  text-shadow: none;
+  box-shadow: 0 5px 0 var(--yellow-deep);
+}
+.hero-actions .btn.primary:hover { background: linear-gradient(160deg, #ffe9a8, #ffdd7c); }
+.btn.quiet {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--shell-ink);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.24);
+}
+.hero-art {
+  box-shadow: 0 26px 60px rgba(10, 4, 24, 0.55), 0 8px 0 rgba(42, 43, 61, 0.35);
+  border-color: #120a22;
+}
+.next > h2, .how > h2 { color: var(--shell-ink); }
+.next h2 { color: var(--shell-ink); }
+.back-row .btn.quiet { color: var(--shell-ink); }
+.boot {
+  background: var(--shell-3);
+  background-image: radial-gradient(circle at 50% 40%, rgba(120, 58, 168, 0.6), transparent 60%);
+  color: var(--shell-soft);
+}
+.toast {
+  background: var(--shell-ink);
+  color: var(--shell);
+  box-shadow: 0 6px 0 rgba(10, 4, 24, 0.45);
+}
+.card .tag { color: var(--ink); }
+.players { color: var(--ink); }
+.genre { color: var(--orange-deep); }
+
+/* ── pause ─────────────────────────────────────────────────────────────── */
+.pause {
+  position: fixed; inset: 0; z-index: 70;
+  display: grid; place-items: center;
+  background: rgba(20, 8, 40, 0.68);
+  backdrop-filter: blur(6px);
+  padding: 18px;
+}
+.pause-card {
+  width: min(94vw, 420px);
+  background: var(--paper-2);
+  border: var(--edge) solid var(--ink);
+  border-radius: 26px;
+  box-shadow: 0 16px 0 rgba(10, 4, 24, 0.4);
+  padding: 26px 24px;
+  text-align: center;
+  color: var(--ink);
+  animation: pop 0.18s cubic-bezier(0.3, 1.4, 0.6, 1);
+}
+.pause-card h2 { margin: 10px 0 6px; }
+.pause-card .row-actions { justify-content: center; margin-top: 18px; }
+.pause-card .fine { color: var(--ink-soft); }
+
+@media (max-width: 640px) {
+  .nav { padding: 4px; }
+  .navbtn { padding: 8px 11px; font-size: 13px; }
+  .brand { font-size: 16px; }
+  .brand .mark { width: 32px; height: 32px; font-size: 17px; }
+}
+
+/* Text inside a paper panel stays paper-ink, whatever the room around it is
+   doing. Without this the panels inherit the night shell's cream and vanish. */
+.panel, .card, .result-card, .pause-card, .table-panel { color: var(--ink); }
+.panel h1, .panel h2, .panel h3, .card h2, .card h3 { color: var(--ink); }
+.panel .lede, .panel .fine, .panel .hint { color: var(--ink-soft); }
+.btn { color: var(--ink); }
+.btn.primary { color: #fff; }
+.hero-actions .btn.primary { color: #2a1350; }
+.next h2, .next .lede { color: var(--shell-ink); }
+.hero-art .stamp {
+  background: rgba(253, 246, 231, 0.94);
+  color: var(--ink);
+  border-color: rgba(35, 39, 51, 0.28);
+}
+.hero-art .stamp i { background: #5fbf6b; box-shadow: 0 0 0 3px rgba(95,191,107,0.25); }
+.pause-card .btn.quiet {
+  background: var(--paper-3);
+  color: var(--ink);
+  border-color: var(--ink);
+  box-shadow: 0 4px 0 rgba(42, 43, 61, 0.25);
+}
+
+/* ── the last coat of varnish ──────────────────────────────────────────── */
+.pause-card .eyebrow {
+  color: var(--orange-deep);
+  background: var(--paper-3);
+  border-color: rgba(35, 39, 51, 0.16);
+}
+
+/* The hero art floats, the way the reference arcade's cabinet does. */
+.hero-art { animation: art-float 7s ease-in-out infinite; }
+@keyframes art-float {
+  0%, 100% { transform: translateY(0) rotate(-0.35deg); }
+  50% { transform: translateY(-8px) rotate(0.35deg); }
+}
+
+/* Cards arrive a beat after the page does, so the shelf assembles itself. */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+.card { animation: rise-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.card:nth-child(2) { animation-delay: 0.06s; }
+.card:nth-child(3) { animation-delay: 0.12s; }
+.card:nth-child(4) { animation-delay: 0.18s; }
+.card:nth-child(5) { animation-delay: 0.24s; }
+.card:nth-child(6) { animation-delay: 0.3s; }
+.card:hover .card-art { transform: scale(1.03); }
+.card-art { transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1), filter 0.35s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-art, .card, .pause-card { animation: none !important; }
+  .card-art, .card:hover .card-art { transition: none; transform: none !important; }
+}
+
+/* The marker under the headline was sitting on the paragraph below it; a
+   gradient underline inside the word does the same job on one line. */
+h1 em { position: relative; background-image: linear-gradient(rgba(255, 212, 94, 0.35), rgba(255, 212, 94, 0.35)); background-repeat: no-repeat; background-size: 100% 0.16em; background-position: 0 92%; }
+h1 em::after { display: none; }
+h1 { margin-bottom: 10px; }
+
+/* Panel punctuation must not inherit the night shell's cream. */
+.panel .pun, .panel .pun.small {
+  color: var(--ink-soft);
+  background: rgba(42, 43, 61, 0.045);
+  border-color: rgba(42, 43, 61, 0.16);
+}
+.paper-table .empty { color: var(--ink-soft); opacity: 1; font-weight: 700; padding: 14px 4px; }
+/* The highlight bar read as a smear on the dark shell; the yellow does the
+   work on its own. */
+h1 em { background-image: none; }
+@media (max-width: 640px) {
+  .eyebrow { font-size: 10px; letter-spacing: 0.1em; padding: 8px 12px; }
+}

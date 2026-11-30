@@ -15,6 +15,7 @@
  */
 import { FlightRun, FLIGHT, SECTORS, PICKUPS, GATES_PER_SECTOR } from '/shared/flight.js';
 import { MotionReader } from '/shared/motion.js';
+import { Floaters } from './juice.js';
 import {
   facet, shade, mix, withAlpha, glow, panel, chevron, paperGrain, creaseLine,
 } from './paper.js';
@@ -28,11 +29,11 @@ const FONT = '"Baloo 2", ui-rounded, "Segoe UI", system-ui, sans-serif';
 
 /** Each sector owns a sky, and the sky cross-fades when the sector changes. */
 const SKIES = {
-  dawn: ['#ffd2a8', '#ffe6c9', '#fdf1dd'],
+  dawn: ['#86bde4', '#ffd6b2', '#fff0dc'],
   day: ['#7cc9ee', '#bfe6f6', '#eef6ef'],
   noon: ['#4fb4e6', '#9bd9f2', '#e6f5ef'],
   storm: ['#55617a', '#8d9caf', '#cdd6dc'],
-  sunset: ['#ff9764', '#ffbe8b', '#ffdfbd'],
+  sunset: ['#6f59a8', '#ff9a63', '#ffd7a8'],
   night: ['#232746', '#42456b', '#8d80a0'],
 };
 
@@ -68,6 +69,10 @@ export class FlightGame {
     this.raf = null;
     this.lastFrame = 0;
 
+    this.paused = false;
+    this.floaters = new Floaters();
+    this.camRoll = 0;
+    this.whiskers = 0;
     this.banner = { text: '', sub: '', until: 0 };
     this.comboPop = { value: 0, until: 0 };
     this.toast = { text: '', color: ACCENT, until: 0 };
@@ -109,6 +114,14 @@ export class FlightGame {
     };
     this.onMouseDown = (e) => {
       if (e.target !== this.canvas) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const p = this.pauseRect;
+      if (p && px >= p.x - 4 && px <= p.x + p.w + 4 && py >= p.y - 4 && py <= p.y + p.h + 4) {
+        window.dispatchEvent(new Event('paper:pause'));
+        return;
+      }
       this.onMouseMove(e);
       this.boost();
     };
@@ -207,6 +220,17 @@ export class FlightGame {
   handleEvent(e) {
     if (e.type === 'ring') {
       this.burst(e.ring, e.boosting);
+      // A gate you only just fit through is the best moment in the game, so it
+      // gets its own name and its own noise.
+      const mouth = FLIGHT.ringRadius * this.run.currentForm().mouth;
+      if (e.offset > mouth * 0.7) {
+        this.whiskers += 1;
+        const p = this.project(e.ring.x, e.ring.y, Math.max(e.ring.z, 0.1));
+        if (p) this.floaters.add(p.x, p.y - 40, 'WHISKER!', { color: GOLD, size: 22, life: 1 });
+        this.toast = { text: `WHISKER ×${this.whiskers}`, color: GOLD, until: this.time + 1.2 };
+        this.sound('pad');
+        this.shake = Math.max(this.shake, 3);
+      }
       this.flash = Math.max(this.flash, e.boosting ? 0.4 : 0.22);
       this.sound('ring', e.combo);
       this.feedback(e.boosting ? 'perfect' : 'hit');
@@ -354,6 +378,12 @@ export class FlightGame {
   loop(now) {
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+
+    if (this.paused) {
+      this.draw();
+      this.raf = requestAnimationFrame(this.loop);
+      return;
+    }
     this.time += dt;
 
     if (!this.ended) {
@@ -380,6 +410,7 @@ export class FlightGame {
     this.skyMix = Math.min(1, this.skyMix + dt * 0.5);
     this.flash = Math.max(0, this.flash - dt * 2.2);
     this.shake = Math.max(0, this.shake - dt * 26);
+    this.floaters.update(dt);
 
     for (const p of this.particles) {
       p.x += p.vx * dt;
@@ -481,6 +512,18 @@ export class FlightGame {
       ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     }
 
+    // The camera banks with the plane. A rotation of a few degrees is enough to
+    // make a flat drawing feel like it is leaning into the turn, and the tiny
+    // boost zoom adds a sense of speed without moving anything.
+    this.camRoll += (this.run.plane.roll * 0.055 - this.camRoll) * 0.12;
+    const zoom = 1 + (this.run.boosting ? 0.016 : 0) + Math.min(0.012, this.run.speed / 12000);
+    if (Math.abs(this.camRoll) > 0.0005 || zoom !== 1) {
+      ctx.translate(w / 2, h * 0.55);
+      ctx.rotate(this.camRoll);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-w / 2, -h * 0.55);
+    }
+
     this.drawSky();
     this.drawHaze();
     this.drawIslands();
@@ -511,6 +554,7 @@ export class FlightGame {
     this.drawPlane();
     this.drawParticles();
     this.drawSparkles();
+    this.floaters.draw(ctx);
     ctx.restore();
 
     this.drawVignette();
@@ -1123,17 +1167,25 @@ export class FlightGame {
       ctx.restore();
     }
 
-    // Speed whiskers, only while the boost is lit.
+    // Speed streaks, only while the boost is lit. They start at the edges and
+    // run outward, so they read as the frame being stretched past you rather
+    // than as rain falling in front of the plane.
     if (this.run.boosting) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 12; i += 1) {
-        const x = w / 2 + (Math.random() - 0.5) * w * 0.72;
-        const y = h * 0.42 + Math.random() * h * 0.5;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 14; i += 1) {
+        const side = i % 2 ? 1 : -1;
+        const x = w / 2 + side * (w * 0.26 + Math.random() * w * 0.2);
+        const y = h * 0.16 + Math.random() * h * 0.66;
+        const dx = x - w / 2;
+        const dy = y - h * 0.55;
+        const len = 18 + Math.random() * 44;
+        ctx.globalAlpha = 0.15 + Math.random() * 0.3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2 + Math.random();
         ctx.beginPath();
         ctx.moveTo(x, y);
-        ctx.lineTo(x, y + 40 + Math.random() * 80);
+        ctx.lineTo(x + (dx / Math.hypot(dx, dy)) * len, y + (dy / Math.hypot(dx, dy)) * len);
         ctx.stroke();
       }
       ctx.restore();
@@ -1226,6 +1278,14 @@ export class FlightGame {
         dim: alive ? '#c4471c' : null,
       });
     }
+
+    /* pause, under the score card: the gates card and the course ribbon
+       already own the right edge on narrow screens. */
+    this.pauseRect = { x: pad, y: pad + 92 * u, w: 34 * u, h: 34 * u };
+    panel(ctx, this.pauseRect.x, this.pauseRect.y, 34 * u, 34 * u, { fill: 'rgba(253,249,240,0.9)', ink: 'rgba(37,42,54,0.55)', radius: 10 * u, shadowY: 3 * u });
+    ctx.fillStyle = INK;
+    ctx.fillRect(this.pauseRect.x + 11 * u, this.pauseRect.y + 10 * u, 4 * u, 14 * u);
+    ctx.fillRect(this.pauseRect.x + 20 * u, this.pauseRect.y + 10 * u, 4 * u, 14 * u);
 
     /* course ribbon, right edge: where the gates are and where you are */
     this.drawCourseRibbon(w - pad - 44 * u, pad + 96 * u, 32 * u, Math.min(h * 0.3, 230 * u), u);
@@ -1523,6 +1583,26 @@ export class FlightGame {
   }
 
   /* ── lifecycle ─────────────────────────────────────────────────────────── */
+
+  setPaused(on) {
+    this.paused = Boolean(on);
+    if (!this.paused) this.lastFrame = performance.now();
+  }
+
+  /** The phone's second screen: score, gates and lives at a glance. */
+  hud() {
+    const run = this.run;
+    return {
+      game: 'flight',
+      big: String(run.score),
+      small: `${run.ringsPassed} gates`,
+      detail: `${run.sector().name} · ${run.lives} ${run.lives === 1 ? 'life' : 'lives'}`,
+      progress: run.gateProgress ? run.gateProgress() : 0,
+      combo: run.combo,
+      lives: run.lives,
+      live: this.phoneLive(),
+    };
+  }
 
   destroy() {
     if (this.raf) cancelAnimationFrame(this.raf);
