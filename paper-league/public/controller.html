@@ -35,14 +35,15 @@
   [hidden] { display: none !important; }
   html, body {
     margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
-    background: var(--paper); color: var(--ink);
+    background: #2a1350; color: var(--paper);
     font: 600 15px/1.4 var(--sans);
     user-select: none; touch-action: none; -webkit-font-smoothing: antialiased;
     background-image:
-      radial-gradient(circle at 15% 8%, rgba(255,201,77,0.32), transparent 38%),
-      radial-gradient(circle at 88% 12%, rgba(99,195,232,0.26), transparent 40%),
-      radial-gradient(circle at 70% 92%, rgba(226,102,142,0.14), transparent 44%),
-      repeating-linear-gradient(135deg, rgba(42,43,61,0.02) 0 2px, transparent 2px 24px);
+      radial-gradient(circle at 15% -4%, rgba(124,60,172,0.85), transparent 46%),
+      radial-gradient(circle at 88% 8%, rgba(172,58,137,0.45), transparent 42%),
+      radial-gradient(circle at 50% 104%, rgba(70,34,128,0.9), transparent 55%),
+      radial-gradient(rgba(255,255,255,0.5) 1px, transparent 1.4px);
+    background-size: auto, auto, auto, 58px 58px;
   }
   body {
     display: flex; flex-direction: column;
@@ -52,6 +53,7 @@
 
   /* ── chrome ─────────────────────────────────────────────────────────── */
   header { display: flex; align-items: center; justify-content: space-between; }
+  header .brand { color: var(--paper-2); }
   .brand {
     display: flex; align-items: center; gap: 8px;
     font: 800 17px/1 var(--display); letter-spacing: 0.01em;
@@ -64,16 +66,17 @@
   }
   .pill {
     display: flex; align-items: center; gap: 6px;
-    border: var(--edge) solid rgba(42,43,61,0.16); background: var(--paper-2);
+    border: var(--edge) solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.12);
     padding: 7px 11px; border-radius: 999px;
-    font: 800 10px/1 var(--sans); letter-spacing: 0.06em; color: var(--soft);
+    font: 800 10px/1 var(--sans); letter-spacing: 0.06em; color: rgba(253,246,231,0.8);
+    backdrop-filter: blur(8px);
   }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #c9c0ad; transition: background 0.2s ease; }
   .dot.on { background: #63c96b; box-shadow: 0 0 0 3px rgba(99,201,107,0.22); }
 
   /* ── a sheet of paper: rounded, thick edge, hard shadow ─────────────── */
   .sheet {
-    position: relative; background: var(--paper-2);
+    position: relative; background: var(--paper-2); color: var(--ink);
     border: var(--edge) solid var(--ink);
     border-radius: 20px;
     box-shadow: 0 5px 0 rgba(42,43,61,0.13);
@@ -134,10 +137,38 @@
 
   .pun {
     flex: 0 0 auto; margin: 0; padding: 7px 10px;
-    border: 2px dashed rgba(42,43,61,0.18); border-radius: 12px;
-    background: rgba(255,253,246,0.6);
-    font: italic 700 12.5px/1.35 var(--sans); color: var(--ink); opacity: 0.88;
+    border: 2px dashed rgba(255,255,255,0.22); border-radius: 12px;
+    background: rgba(255,255,255,0.07);
+    font: italic 700 12.5px/1.35 var(--sans); color: rgba(253,246,231,0.86); opacity: 0.95;
   }
+
+  /* ── live scoreboard: the phone as a second screen ─────────────────── */
+  .live { padding: 9px 11px 10px; flex: 0 0 auto; animation: rise 0.22s ease; }
+  .live-top { display: flex; align-items: center; gap: 8px; }
+  .live-label {
+    font: 800 8.5px/1 var(--sans); letter-spacing: 0.16em; color: var(--paper-2);
+    background: var(--orange); border-radius: 999px; padding: 4px 8px;
+  }
+  .live-detail {
+    flex: 1; min-width: 0; font: 700 10.5px/1.2 var(--sans); color: var(--soft);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .live-pause {
+    width: 26px; height: 26px; flex: 0 0 auto; border-radius: 8px; cursor: pointer;
+    border: 2px solid rgba(42,43,61,0.2); background: var(--paper);
+    font: 800 9px/1 var(--sans); color: var(--ink); letter-spacing: 0.06em;
+  }
+  .live-main { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
+  .live-main b { font: 800 32px/1 var(--display); letter-spacing: -0.01em; color: var(--ink); }
+  .live-main span { font: 800 11px/1 var(--sans); color: var(--soft); letter-spacing: 0.04em; }
+  .live-bar { height: 5px; border-radius: 999px; background: rgba(42,43,61,0.1); overflow: hidden; margin-top: 6px; }
+  /* When the live card is up, the poster quote and a tall tilt rail are the
+     first things to go: thumbs need the bottom third of the phone. */
+  #live:not([hidden]) ~ .pun { display: none; }
+  #live:not([hidden]) ~ .rail-card { max-height: 24vh; min-height: 84px; }
+  #live:not([hidden]) ~ .pad .swing b { font-size: 23px; }
+
+  .live-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--orange), var(--sun)); border-radius: inherit; transition: width 0.22s ease; }
 
   /* ── tilt rail ──────────────────────────────────────────────────────── */
   .rail-card { flex: 1 1 auto; min-height: 80px; max-height: 38vh; padding: 10px 12px 9px; display: flex; flex-direction: column; gap: 7px; }
@@ -193,11 +224,8 @@
   #gate {
     position: fixed; inset: 0; z-index: 20; display: grid; place-content: center;
     gap: 16px; padding: 28px; text-align: center;
-    background: var(--paper);
-    background-image:
-      radial-gradient(circle at 20% 10%, rgba(255,201,77,0.35), transparent 40%),
-      radial-gradient(circle at 80% 20%, rgba(99,195,232,0.3), transparent 42%),
-      repeating-linear-gradient(135deg, rgba(42,43,61,0.022) 0 2px, transparent 2px 24px);
+    background: transparent;
+    color: var(--paper-2);
   }
   #gate .mark {
     justify-self: center; display: grid; place-items: center;
@@ -206,9 +234,9 @@
     border: var(--edge) solid var(--ink); color: #fff; font-size: 26px;
     box-shadow: 0 6px 0 rgba(42,43,61,0.22); transform: rotate(-6deg);
   }
-  #gate h1 { margin: 0; font: 800 30px/1.08 var(--display); letter-spacing: -0.01em; }
+  #gate h1 { margin: 0; font: 800 30px/1.08 var(--display); letter-spacing: -0.01em; color: var(--paper-2); }
   #gate h1 em { font-style: normal; color: var(--orange); }
-  #gate p { margin: 0 auto; max-width: 30ch; font-size: 13.5px; color: var(--soft); font-weight: 600; }
+  #gate p { margin: 0 auto; max-width: 30ch; font-size: 13.5px; color: rgba(253,246,231,0.72); font-weight: 600; }
   .btn {
     border: var(--edge) solid var(--ink); padding: 17px 22px; cursor: pointer;
     border-radius: 20px;
@@ -313,6 +341,19 @@
       <div class="stats" id="who-stats"></div>
       <button id="career-open" class="who-more">CAREER ▸</button>
     </div>
+  </section>
+
+  <section id="live" class="live sheet" hidden>
+    <div class="live-top">
+      <span class="live-label" id="live-label">LIVE</span>
+      <span class="live-detail" id="live-detail">—</span>
+      <button id="pause" class="live-pause" aria-label="Pause">❚❚</button>
+    </div>
+    <div class="live-main">
+      <b id="live-big">0</b>
+      <span id="live-small">—</span>
+    </div>
+    <div class="live-bar"><i id="live-fill"></i></div>
   </section>
 
   <form id="auth-form" class="auth" autocomplete="on">

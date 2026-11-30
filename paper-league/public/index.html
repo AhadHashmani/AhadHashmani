@@ -18,8 +18,8 @@
 <header class="topbar">
   <div class="brand"><span class="mark">✂</span> PAPER LEAGUE</div>
   <nav class="nav">
-    <button id="nav-lobby" class="navbtn">Lobby</button>
-    <button id="nav-locker" class="navbtn">Locker</button>
+    <button id="nav-lobby" class="navbtn sel">Play</button>
+    <button id="nav-locker" class="navbtn">Your fold</button>
     <span id="net-dot" class="dot" title="relay connection"></span>
   </nav>
 </header>
@@ -211,6 +211,17 @@
 </main>
 
 <div id="result" class="result" hidden></div>
+<div id="pause" class="pause" hidden>
+  <div class="pause-card">
+    <p class="eyebrow">Paused</p>
+    <h2>Take a breather.</h2>
+    <p class="fine" id="pause-sub">The fold is holding your place.</p>
+    <div class="row-actions">
+      <button id="resume" class="btn primary">Resume</button>
+      <button id="pause-quit" class="btn quiet">Back to lobby</button>
+    </div>
+  </div>
+</div>
 <div id="fold" class="fold" hidden>
   <canvas id="fold-canvas"></canvas>
   <p id="fold-label">Folding…</p>

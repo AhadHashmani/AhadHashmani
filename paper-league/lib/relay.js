@@ -125,6 +125,19 @@ export function attachRelay(io) {
     socket.on('motion', (data) => forward(socket, 'motion', data));
     socket.on('command', (data) => forward(socket, 'command', data));
     socket.on('feedback', (data) => forward(socket, 'feedback', data));
+    /**
+     * The screen owns the match, so the live HUD travels screen → phones. It is
+     * a broadcast rather than a forward because one TV can have four phones
+     * watching the same score.
+     */
+    socket.on('hud', (data = {}) => {
+      if (socket.data.role !== 'screen' || !socket.data.room) return;
+      for (const peer of sockets) {
+        if (peer.data.room === socket.data.room && peer.data.role === 'phone') {
+          peer.emit('hud', data);
+        }
+      }
+    });
     socket.on('ping-probe', (data) => forward(socket, 'ping-probe', data));
     socket.on('pong-probe', (data) => forward(socket, 'pong-probe', data));
 

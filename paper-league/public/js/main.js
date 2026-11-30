@@ -53,9 +53,39 @@ function show(view) {
   }
   const playing = view === 'court' || view === 'sky' || view === 'race';
   document.body.classList.toggle('playing', playing);
-  if (!playing) stopAll();
+  if (!playing) {
+    stopAll();
+    setPaused(false);
+  }
+  for (const [btn, name] of [[$('nav-lobby'), 'lobby'], [$('nav-locker'), 'locker']]) {
+    if (btn) btn.classList.toggle('sel', view === name);
+  }
   window.scrollTo(0, 0);
 }
+
+/* ── pause ──────────────────────────────────────────────────────────────── */
+
+/**
+ * One pause menu for every game. The games own their own clocks, so they are
+ * told to stop rather than having their frames skipped from out here — that
+ * keeps a paused match exactly where it was left.
+ */
+function setPaused(on) {
+  const overlay = $('pause');
+  if (!overlay) return;
+  const game = state.game || state.flight || state.race;
+  if (on && !game) return;
+  state.paused = Boolean(on && game);
+  overlay.hidden = !state.paused;
+  const target = state.game || state.flight || state.race;
+  target?.setPaused?.(state.paused);
+  if (state.paused) {
+    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : 'match';
+    $('pause-sub').textContent = `Your ${label} is holding its place.`;
+  }
+}
+
+window.addEventListener('paper:pause', () => setPaused(true));
 
 function stopAll() {
   stopGame();
@@ -180,6 +210,9 @@ function connectSocket() {
   });
   socket.on('disconnect', () => $('net-dot').classList.remove('on'));
   socket.on('presence', (payload) => setPresence(payload.phones));
+  socket.on('command', (cmd) => {
+    if (cmd?.type === 'pause') setPaused(true);
+  });
   socket.on('profile:update', (profile) => {
     if (!profile) return;
     state.profile = { ...state.profile, ...profile };
@@ -703,6 +736,25 @@ function boot() {
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');
   $('back-lobby').onclick = () => { stopAll(); show('lobby'); };
+  $('resume').onclick = () => setPaused(false);
+  $('pause-quit').onclick = () => { setPaused(false); stopAll(); show('lobby'); };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' && e.key.toLowerCase() !== 'p') return;
+    const game = state.game || state.flight || state.race;
+    if (!game) return;
+    e.preventDefault();
+    setPaused(!state.paused);
+  });
+
+  // The phone is the second screen: it shows the live score, lives and
+  // progress while the TV shows the game, so nobody has to squint across the
+  // room to know whether they are winning.
+  setInterval(() => {
+    if (state.paused || !state.socket?.connected) return;
+    const game = state.game || state.flight || state.race;
+    const hud = game?.hud?.();
+    if (hud) state.socket.emit('hud', { mode: state.mode, ...hud });
+  }, 220);
 
   ensureRoom();
   loadTable('tennis');
