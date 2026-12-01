@@ -71,6 +71,22 @@ export const PUNS = {
     'You really folded them.',
     'Folded flat by your forehand.',
   ],
+  race: [
+    'You really folded them.',
+    'Kart before the horse? Never.',
+    'Folded the field, lap after lap.',
+    'Glide, sail, win. In that order.',
+    'A clean sheet and a checkered flag.',
+    'Tyre-less, but terrific.',
+  ],
+  raceLoss: [
+    'Beaten by a crease.',
+    'The paper trail got away.',
+    'Folded on the final straight.',
+    'Rough seas, rough race.',
+    'A lap behind, a crease ahead.',
+    'Unfold, refuel, go again.',
+  ],
   loss: [
     'Folded flat.',
     'A crease in the plan.',

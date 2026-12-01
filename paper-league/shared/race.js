@@ -343,7 +343,7 @@ export class RaceRun {
 
       // Each racer's lap is measured from their own grid slot, so the front
       // row's head start does not shorten the race it has to drive.
-      const lap = Math.floor((r.s - r.gridS) / RACE.length) + 1;
+      const lap = Math.min(this.laps, Math.floor((r.s - r.gridS) / RACE.length) + 1);
       if (lap > r.lap) {
         r.lap = lap;
         r.lapAt = this.t;
@@ -354,7 +354,12 @@ export class RaceRun {
         r.finishedAt = this.t;
         r.place = ++this.finished;
         this.onEvent({ type: 'finish', slot: r.slot, place: r.place, racer: r });
-        if (r.place === 1) this.overAt = this.t + 6;
+        // The clock runs from the last human home, not from the winner: a
+        // player finishing 4th still gets a result. Headless races start it
+        // when first place comes home.
+        if (this.overAt === null && !this.racers.some((o) => o.human && o.finishedAt === null)) {
+          this.overAt = this.t + 6;
+        }
       }
     }
 
@@ -407,7 +412,16 @@ export class RaceRun {
         if (Math.abs(box.s - r.s) > 2.8) continue;
         if (Math.abs(box.x - r.x) > RACE.itemRadius) continue;
         box.takenAt = this.t;
-        r.item = ITEM_ORDER[Math.floor(this.rng() * ITEM_ORDER.length)];
+        // Position-weighted, the way a kart racer is supposed to feel: the
+        // back of the field sees boosts, the leader sees things to defend with.
+        const mine = r.s - r.gridS;
+        const behind = this.racers.filter((o) => o !== r && o.finishedAt === null && o.s - o.gridS > mine).length;
+        const pool = behind >= 2
+          ? ['jet', 'jet', 'flame', 'ball', 'shredder']
+          : behind === 1
+            ? ['jet', 'flame', 'ball', 'shredder']
+            : ['ball', 'shredder', 'flame', 'jet'];
+        r.item = pool[Math.floor(this.rng() * pool.length)];
         r.itemAt = this.t;
         // The slot spins before it settles: the item is decided here, but the
         // HUD hides it for a moment so a box feels like a box, not a switch.

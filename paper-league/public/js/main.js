@@ -573,7 +573,7 @@ function finishRace(summary) {
   overlay.innerHTML = `
     <div class="result-card">
       <p class="eyebrow">${summary.place === 1 ? 'Grand prix won' : `Finished ${summary.place} of ${summary.of}`}</p>
-      <h2>${pun(summary.place === 1 ? 'win' : 'loss', Math.floor(Math.random() * 5))}</h2>
+      <h2>${pun(summary.place === 1 ? 'race' : 'raceLoss', Math.floor(Math.random() * 6))}</h2>
       <p class="scoreline">${summary.place}${['st', 'nd', 'rd', 'th'][Math.min(3, summary.place - 1)]} place</p>
       <ol class="race-order">
         ${rows.map((r) => `<li class="${r.human ? 'me' : ''}"><b>${r.place}</b> ${r.name}${r.human && !/^you$/i.test(r.name) ? ' <i>you</i>' : ''}</li>`).join('')}
