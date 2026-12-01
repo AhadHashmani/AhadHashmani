@@ -506,7 +506,10 @@ export class RaceRun {
         if (a.finishedAt !== null && b.finishedAt !== null) return a.finishedAt - b.finishedAt;
         if (a.finishedAt !== null) return -1;
         if (b.finishedAt !== null) return 1;
-        return (b.s - b.gridS) - (a.s - a.gridS);
+        // Equal distance driven is the grid itself: the front row leads until
+        // the field has actually moved, so nobody starts the race "1st" from
+        // the back of the grid.
+        return ((b.s - b.gridS) - (a.s - a.gridS)) || (b.gridS - a.gridS);
       })
       .map((r, i) => ({
         slot: r.slot,
