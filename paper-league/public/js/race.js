@@ -675,8 +675,9 @@ export class RaceGame {
     const { w, h, horizon, leg } = frame;
     // The sheet of sky, the sun and its creases never change: paint once per
     // size and reuse. It is also the cheapest thing we can do for the frame.
-    const skyKey = `sky:${w}x${h}@${this.dpr || 1}:${this.trackId}:${leg.id}`;
-    const sky = this.cached(skyKey, w, h, (c) => this.paintSky(c, w, h, horizon, this.track.sky, leg.id));
+    const scale = this.cacheScale(w, h);
+    const skyKey = `sky:${w}x${h}@${scale}:${this.trackId}:${leg.id}`;
+    const sky = this.cached(skyKey, w, h, (c) => this.paintSky(c, w, h, horizon, this.track.sky, leg.id), scale);
     ctx.drawImage(sky, 0, 0, w, h);
 
     const drift = racer.s * 0.7;
@@ -797,7 +798,8 @@ export class RaceGame {
     ];
     for (let i = 0; i < geometry.length; i += 1) {
       const spec = { ...geometry[i], ...(ridges[i] || {}), townColours: theme };
-      const strip = this.cached(`ridge:${w}x${RH}@${this.dpr || 1}:${this.trackId}:${spec.id}`, w, RH, (c) => this.paintRidge(c, w, RH, spec));
+      const scale = this.cacheScale(w, h);
+      const strip = this.cached(`ridge:${w}x${RH}@${scale}:${this.trackId}:${spec.id}`, w, RH, (c) => this.paintRidge(c, w, RH, spec), scale);
       const off = ((scroll * spec.speed) % w + w) % w;
       const y = horizon - RH + 1;
       ctx.drawImage(strip, -off, y, w, RH);
@@ -809,7 +811,19 @@ export class RaceGame {
    * A canvas painted once and reused. The device pixel ratio is baked in so a
    * cached sky is as sharp as one drawn straight onto the main canvas.
    */
-  cached(key, w, h, paint) {
+  /**
+   * How sharp a cached layer may be before the view's working set (sky plus
+   * three ridges) stops fitting the budget. Without this a 4K canvas holds
+   * ~67 MB, the budget evicts a layer every frame and the ridges repaint
+   * themselves forever.
+   */
+  cacheScale(w, h) {
+    const dpr = this.dpr || 1;
+    const pixels = w * h * 2.5;
+    return Math.min(dpr, Math.max(0.5, Math.sqrt(96e6 / Math.max(1, pixels * 4))));
+  }
+
+  cached(key, w, h, paint, scale = this.dpr || 1) {
     let c = this.cache.get(key);
     if (c) {
       // Touch: eviction is least-recently-used, so the layers on screen now
@@ -818,18 +832,17 @@ export class RaceGame {
       this.cache.set(key, c);
       return c;
     }
-    const dpr = this.dpr || 1;
     c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w * dpr));
-    c.height = Math.max(1, Math.round(h * dpr));
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
     const cc = c.getContext('2d');
-    cc.scale(dpr, dpr);
+    cc.scale(scale, scale);
     paint(cc);
     this.cache.set(key, c);
     this.cacheBytes += c.width * c.height * 4;
     // Retina full-screen layers are ~38 MB; a four-way split fits under this
     // with room to spare, and it still leaves a phone's canvas budget intact.
-    while (this.cacheBytes > 64e6 && this.cache.size > 1) {
+    while (this.cacheBytes > 96e6 && this.cache.size > 1) {
       const oldest = this.cache.keys().next().value;
       const gone = this.cache.get(oldest);
       this.cacheBytes -= gone.width * gone.height * 4;
@@ -1618,6 +1631,24 @@ export class RaceGame {
     ctx.restore();
   }
 
+  drawHedge(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * (p.hw + p.scale * 0.85);
+    const wdt = p.scale * 5.2;
+    const hgt = p.scale * 0.85;
+    if (hgt < 1.2) return;
+    const base = p.y - p.scale * 0.08;
+    const dark = shade(this.track.terrain, 0.78);
+    const light = shade(this.track.terrain, 0.94);
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 150) / 80, 0.15, 1);
+    folded(ctx, [[x - wdt / 2, base], [x - wdt * 0.34, base - hgt * 0.72], [x - wdt * 0.06, base - hgt * 1.05], [x + wdt * 0.3, base - hgt * 0.8], [x + wdt / 2, base]], dark, 'rgba(35,45,35,0.32)', 0.8);
+    folded(ctx, [[x - wdt * 0.06, base - hgt * 1.05], [x + wdt * 0.3, base - hgt * 0.8], [x + wdt * 0.12, base - hgt * 0.55]], light, null);
+    ctx.restore();
+  }
+
   drawChevronBoard(frame, s, side) {
     const p = this.projectS(frame, s);
     if (!p) return;
@@ -1700,6 +1731,14 @@ export class RaceGame {
       if (d > 3 && d < 180) props.push({ d, draw: () => this.drawPad(frame, pad) });
     }
 
+    // Low hedges break up the grass verge, alternating sides with gaps.
+    for (let s = Math.ceil(camS / 46) * 46; s < camS + 210; s += 46) {
+      const p = this.projectS(frame, s);
+      if (!p || p.leg !== 'road') continue;
+      if (Math.round(s / 46) % 3 === 0) continue;
+      push(s, this.ahead(camS, s), () => this.drawHedge(frame, s, s % 92 < 46 ? 1 : -1));
+    }
+
     // Tyre stacks lean on the outside of every real corner.
     for (let s = Math.ceil(camS / 26) * 26; s < camS + 220; s += 26) {
       const d = this.ahead(camS, s);
@@ -1725,6 +1764,7 @@ export class RaceGame {
     }
     const water = LEGS[2];
     for (let s = water.from + 24; s < water.to + 24; s += 44) {
+      if (legAt(s).id !== 'water') continue;
       const d = this.ahead(camS, s);
       if (d > 2 && d < 220) props.push({ d, draw: () => this.drawBuoys(frame, s) });
     }
@@ -1795,7 +1835,8 @@ export class RaceGame {
     ctx.globalAlpha = clamp(1 - (p.d - 160) / 100, 0.15, 1);
 
     // The stepped card of the stand.
-    panel(ctx, x - wdt / 2, y - hgt, wdt, hgt, { fill: '#efe4cc', radius: Math.max(1, hgt * 0.04), stroke: 'rgba(35,39,51,0.18)', shadow: 0 });
+    const standFill = (this.track.scenery && this.track.scenery.wall2) || '#efe4cc';
+    panel(ctx, x - wdt / 2, y - hgt, wdt, hgt, { fill: standFill, radius: Math.max(1, hgt * 0.04), stroke: 'rgba(35,39,51,0.18)', shadow: 0 });
     const rows = 5;
     for (let r = 0; r < rows; r += 1) {
       const ry = y - hgt + (r / rows) * hgt * 0.82;
