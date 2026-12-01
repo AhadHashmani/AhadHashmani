@@ -137,6 +137,7 @@ function makeRacer(player, i, rng) {
     // A staggered grid, two columns, the player at the back: at the lights
     // every rival is in the camera instead of tucked under the bumper.
     s: i === 0 ? 0 : 4 + i * 5,
+    gridS: i === 0 ? 0 : 4 + i * 5,
     x: LANES[i % 4],
     v: 0,
     lap: 1,
@@ -340,14 +341,16 @@ export class RaceRun {
         }
       }
 
-      const lap = Math.floor(r.s / RACE.length) + 1;
+      // Each racer's lap is measured from their own grid slot, so the front
+      // row's head start does not shorten the race it has to drive.
+      const lap = Math.floor((r.s - r.gridS) / RACE.length) + 1;
       if (lap > r.lap) {
         r.lap = lap;
         r.lapAt = this.t;
         this.onEvent({ type: 'lap', slot: r.slot, lap });
       }
 
-      if (r.s >= RACE.length * this.laps && r.finishedAt === null) {
+      if (r.s - r.gridS >= RACE.length * this.laps && r.finishedAt === null) {
         r.finishedAt = this.t;
         r.place = ++this.finished;
         this.onEvent({ type: 'finish', slot: r.slot, place: r.place, racer: r });
@@ -363,8 +366,14 @@ export class RaceRun {
       if (!r.human) this.botItems(r);
     }
 
-    if (this.overAt !== null && this.t >= this.overAt) this.state = 'over';
-    if (this.racers.every((r) => r.finishedAt !== null) && this.state !== 'over') {
+    // Both ways a race can finish — the grace timer after the winner, or the
+    // whole field coming home — have to tell the renderer, or the mode keeps
+    // driving forever with no result card.
+    if (this.state !== 'over' && this.overAt !== null && this.t >= this.overAt) {
+      this.state = 'over';
+      this.onEvent({ type: 'over' });
+    }
+    if (this.state !== 'over' && this.racers.every((r) => r.finishedAt !== null)) {
       this.state = 'over';
       this.onEvent({ type: 'over' });
     }
@@ -483,7 +492,7 @@ export class RaceRun {
         if (a.finishedAt !== null && b.finishedAt !== null) return a.finishedAt - b.finishedAt;
         if (a.finishedAt !== null) return -1;
         if (b.finishedAt !== null) return 1;
-        return b.s - a.s;
+        return (b.s - b.gridS) - (a.s - a.gridS);
       })
       .map((r, i) => ({
         slot: r.slot,
