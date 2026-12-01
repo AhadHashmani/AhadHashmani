@@ -18,7 +18,7 @@
  * Everything is folded paper: the stands are folded card, the crowd are paper
  * dolls, the sea is creased tissue, the kart is a paper model with inked edges.
  */
-import { RaceRun, RACE, ITEMS, TRACKS, LEGS, legAt, legProgress } from '/shared/race.js';
+import { RaceRun, RACE, ITEMS, TRACKS, LEGS, legAt, legProgress, driftTierOf } from '/shared/race.js';
 import { CIRCUIT } from '/shared/circuit.js';
 import { MotionReader } from '/shared/motion.js';
 import { PALETTES } from './avatar.js';
@@ -122,6 +122,10 @@ export class RaceGame {
     this.mapLength = CIRCUIT.length;
     this.cache = new Map();
     this.cacheBytes = 0;
+    this.vignettes = new Map();
+    this.debug = new URLSearchParams(location.search).has('debug');
+    this.fps = 60;
+    this.frameMs = 16.7;
     // Read-only QA handle, like the flight mode's. Drop a grid onto a leg or
     // inspect a frame from the console without changing the game.
     window.__race = this;
@@ -168,6 +172,9 @@ export class RaceGame {
       } else if (k === 'f' || k === 'shift') {
         e.preventDefault();
         this.useItem(0);
+      } else if (k === 'f3') {
+        e.preventDefault();
+        this.debug = !this.debug;
       }
     };
     this.onKeyUp = (e) => {
@@ -227,6 +234,25 @@ export class RaceGame {
     this.canvas.width = Math.round(this.w * dpr);
     this.canvas.height = Math.round(this.h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** A cached corner vignette: one gradient per viewport size, not per frame. */
+  vignette(w, h) {
+    const key = `${w}x${h}`;
+    let c = this.vignettes.get(key);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w));
+    c.height = Math.max(1, Math.round(h));
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(w / 2, h * 0.48, Math.min(w, h) * 0.3, w / 2, h * 0.52, Math.max(w, h) * 0.74);
+    grad.addColorStop(0, 'rgba(8,6,14,0)');
+    grad.addColorStop(0.64, 'rgba(8,6,14,0.05)');
+    grad.addColorStop(1, 'rgba(8,6,14,0.38)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    this.vignettes.set(key, c);
+    return c;
   }
 
   steerOf(racer) {
@@ -311,8 +337,14 @@ export class RaceGame {
       this.driftBurst(e.racer, GOLD, 12);
     } else if (e.type === 'drift') {
       if (e.slot === 0) this.sound('drift');
-      this.float(e.racer, 'MINI-TURBO', '#7fc8ff');
-      this.driftBurst(e.racer, '#7fc8ff', 10 + Math.round(e.power * 10));
+      const tier = e.tier || 0;
+      const names = ['MINI-TURBO', 'TURBO', 'SUPER TURBO', 'ULTRA TURBO'];
+      const color = tier >= 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : '#ffd27a';
+      this.float(e.racer, names[tier] || 'MINI-TURBO', color);
+      this.driftBurst(e.racer, color, 10 + Math.round(e.power * 10) + tier * 4);
+    } else if (e.type === 'draft') {
+      if (e.slot === 0) this.sound('draft');
+      this.float(e.racer, 'SLIPSTREAM', '#bfeaff');
     } else if (e.type === 'jump') {
       if (e.slot === 0) this.sound('jump');
       this.flash = Math.max(this.flash, 0.16);
@@ -464,6 +496,7 @@ export class RaceGame {
     else if (kind === 'boost') sweep('sawtooth', 200, 640, 0.22, 0.05);
     else if (kind === 'pad') sweep('square', 240, 880, 0.18, 0.06);
     else if (kind === 'drift') sweep('triangle', 420, 980, 0.24, 0.06);
+    else if (kind === 'draft') sweep('sine', 260, 620, 0.32, 0.035);
     else if (kind === 'leg') sweep('triangle', 300, 760, 0.4, 0.07);
     else if (kind === 'jump') sweep('triangle', 300, 960, 0.16, 0.07);
     else if (kind === 'land') sweep('sine', 190, 62, 0.16, 0.08);
@@ -475,6 +508,7 @@ export class RaceGame {
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     this.time += dt;
+    this.fps = this.fps * 0.9 + (1 / Math.max(dt, 1 / 240)) * 0.1;
 
     for (const racer of this.run.racers) {
       if (racer.human) this.run.setSteer(racer.slot, this.steerOf(racer));
@@ -522,7 +556,9 @@ export class RaceGame {
       this.overlay.value = 1;
     }
 
+    const drawStart = performance.now();
     this.draw();
+    this.frameMs = this.frameMs * 0.85 + (performance.now() - drawStart) * 0.15;
 
     if (this.ended && this.overShown && this.onEnd) {
       this.overShown = false;
@@ -598,6 +634,24 @@ export class RaceGame {
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
+    this.drawDebug();
+  }
+
+  /** F3: the numbers a frame is actually made of. */
+  drawDebug() {
+    if (!this.debug) return;
+    const { ctx, w, h } = this;
+    const line = `FPS ${this.fps.toFixed(0)} · DRAW ${this.frameMs.toFixed(1)}ms · T ${this.run.t.toFixed(1)}s · RACERS ${this.run.racers.length} · VIEWS ${this.views().length} · PARTICLES ${this.particles.length} · SPARKS ${this.sparks.length} · ${this.track.id}`;
+    ctx.save();
+    ctx.font = `600 ${Math.max(9, Math.round(w * 0.011))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    const tw = ctx.measureText(line).width;
+    const bh = Math.max(18, Math.round(w * 0.022));
+    ctx.fillStyle = 'rgba(12,14,20,0.82)';
+    ctx.fillRect(0, h - bh, Math.min(w, tw + 18), bh);
+    ctx.fillStyle = '#a8e6b8';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(line, 9, h - bh / 2 + 0.5);
+    ctx.restore();
   }
 
   drawView(racer, rect, index) {
@@ -609,6 +663,17 @@ export class RaceGame {
     ctx.translate(rect.x, rect.y);
 
     const frame = this.frame(racer, rect.w, rect.h);
+    // A speed camera: the view breathes out a few percent at top speed and a
+    // little more under a boost. The HUD is drawn after the zoom is released,
+    // so the numbers stay the same size while the world stretches.
+    const boosting = this.time - racer.boostAt < 0.9;
+    const zoom = 1 + clamp((racer.v - 20) / 520, 0, 0.05) + (boosting ? 0.012 : 0);
+    ctx.save();
+    if (zoom > 1.0005) {
+      ctx.translate(rect.w / 2, rect.h * 0.56);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-rect.w / 2, -rect.h * 0.56);
+    }
     this.drawSky(frame, racer);
     this.drawTrack(frame);
     this.drawJumpRamps(frame);
@@ -617,6 +682,8 @@ export class RaceGame {
     this.drawProps(frame);
     this.drawRivals(frame, racer);
     this.drawOwnVehicle(frame, racer);
+    ctx.restore();
+    ctx.drawImage(this.vignette(rect.w, rect.h), 0, 0, rect.w, rect.h);
     this.drawViewHud(racer, rect.w, rect.h, index);
 
     if (this.legFlash > 0) {
@@ -2506,6 +2573,26 @@ export class RaceGame {
       ctx.restore();
     }
 
+    if (racer.draft > 0.15) {
+      const k = clamp(racer.draft, 0, 1);
+      ctx.save();
+      ctx.strokeStyle = '#d8f3ff';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1, size * 0.012);
+      ctx.globalAlpha = 0.14 + k * 0.38;
+      for (let i = 0; i < 8; i += 1) {
+        const side = i % 2 ? 1 : -1;
+        const t = ((this.time * 1.6 + i * 0.13) % 1);
+        const xx = w / 2 + side * w * (0.42 - t * 0.2);
+        const yy = h * (0.24 + (i % 4) * 0.13);
+        ctx.beginPath();
+        ctx.moveTo(xx, yy);
+        ctx.quadraticCurveTo(x + side * size * 0.5, y - size * (0.5 - t * 0.4), x + side * size * 0.12, y + size * 0.05);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     if (air > 0.02 && leg.id === 'road' && !fold) {
       this.drawAirFold(size, racer, steer, x, y);
     } else {
@@ -2537,13 +2624,16 @@ export class RaceGame {
     }
 
     if (racer.drift > 0.45) {
-      for (let i = 0; i < 4; i += 1) {
+      const tier = racer.driftTier || driftTierOf(racer.drift);
+      const spark = tier >= 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : '#ffd27a';
+      const count = 4 + tier * 2;
+      for (let i = 0; i < count; i += 1) {
         const side = i % 2 ? 1 : -1;
         ctx.save();
         ctx.globalAlpha = 0.35 + Math.random() * 0.4;
-        ctx.fillStyle = racer.drift > 0.85 ? '#7fc8ff' : '#ffd27a';
+        ctx.fillStyle = spark;
         ctx.beginPath();
-        ctx.arc(w / 2 + side * size * 0.55 + (Math.random() - 0.5) * 8, h * 0.88 + Math.random() * 10, 1 + Math.random() * 2.6, 0, TAU);
+        ctx.arc(w / 2 + side * size * 0.55 + (Math.random() - 0.5) * 8, h * 0.88 + Math.random() * 10, 1 + Math.random() * (2.6 + tier * 0.7), 0, TAU);
         ctx.fill();
         ctx.restore();
       }
@@ -2612,6 +2702,24 @@ export class RaceGame {
     if (leg === 'road') ctx.rotate(steer * 0.045 + drift * 0.06);
     else if (leg === 'air') ctx.rotate(steer * 0.08);
     else ctx.rotate(steer * 0.06 + Math.sin(this.time * 2.4 + racer.bobPhase) * 0.02);
+
+    // Squash and stretch: the sheet compresses on a landing and pulls long
+    // under a boost. Presentation only; the physics never sees it.
+    const boostAge = this.time - (racer.boostAt ?? -99);
+    const landAge = this.time - (racer.landAt ?? -99);
+    let sx = 1;
+    let sy = 1;
+    if (boostAge >= 0 && boostAge < 0.32) {
+      const k = 1 - boostAge / 0.32;
+      sx += k * 0.05;
+      sy -= k * 0.04;
+    }
+    if (landAge >= 0 && landAge < 0.2) {
+      const k = 1 - landAge / 0.2;
+      sx += k * 0.12;
+      sy -= k * 0.16;
+    }
+    if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
     this.drawForm(leg, size, pal, { own, steer, drift, boosting, number });
     ctx.restore();
   }
@@ -3153,10 +3261,15 @@ export class RaceGame {
       ctx.beginPath();
       ctx.roundRect(dx, dy, dw, Math.max(3, size * 0.3), size * 0.15);
       ctx.fill();
-      ctx.fillStyle = racer.drift > 0.8 ? '#7fc8ff' : GOLD;
+      const bh = Math.max(3, size * 0.3);
+      const tier = driftTierOf(racer.drift);
+      ctx.fillStyle = tier >= 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : GOLD;
       ctx.beginPath();
-      ctx.roundRect(dx, dy, Math.max(2, dw * racer.drift), Math.max(3, size * 0.3), size * 0.15);
+      ctx.roundRect(dx, dy, Math.max(2, dw * racer.drift), bh, size * 0.15);
       ctx.fill();
+      // Tier marks: the bar is a charge meter, not a decoration.
+      ctx.fillStyle = 'rgba(20,22,28,0.55)';
+      for (const mark of [0.45, 0.72, 0.92]) ctx.fillRect(dx + dw * mark - 1, dy - 1, 2, bh + 2);
     }
 
     // Minimap.

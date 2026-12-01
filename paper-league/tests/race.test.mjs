@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RaceRun, RACE, curveAt, ITEM_ORDER, TRACKS, LEGS, legAt, legProgress } from '../shared/race.js';
+import { RaceRun, RACE, curveAt, ITEM_ORDER, TRACKS, LEGS, legAt, legProgress, driftTierOf } from '../shared/race.js';
 import { CIRCUIT } from '../shared/circuit.js';
 
 /** A seeded rng, so a race is the same race every run. */
@@ -270,4 +270,77 @@ test('a ramp folds the kart into the air and lands it again', () => {
   assert.ok(seen.includes('land'), 'gravity brings it back down');
   assert.ok(r.airMax > 0.25, 'there is real airtime to fold in');
   assert.ok(r.y <= 0.0001, 'it lands on the road');
+});
+
+
+test('drift charge has three tiers, and the release pays by tier', () => {
+  assert.equal(driftTierOf(0.4), 0);
+  assert.equal(driftTierOf(0.5), 1);
+  assert.equal(driftTierOf(0.8), 2);
+  assert.equal(driftTierOf(0.95), 3);
+
+  const events = [];
+  const run = new RaceRun({ rng: seeded(41), players: roster(1), laps: 1, onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = 260;
+  r.x = 0;
+  r.v = 30;
+  run.setSteer(0, 0);
+
+  // A short scrub: tier one.
+  r.drift = 0.5;
+  r.boostAt = -99;
+  const beforeOne = r.v;
+  run.step(1 / 60);
+  const one = events.filter((e) => e.type === 'drift').at(-1);
+  assert.equal(one.tier, 1);
+  const gainOne = r.v - beforeOne;
+
+  // A full lock: tier three and a much bigger shove.
+  r.drift = 0.95;
+  r.boostAt = -99;
+  const beforeThree = r.v;
+  run.step(1 / 60);
+  const three = events.filter((e) => e.type === 'drift').at(-1);
+  assert.equal(three.tier, 3);
+  assert.ok(r.v - beforeThree > gainOne * 1.4, 'tier three pays more than tier one');
+});
+
+test('a kart sitting in a rival wake gets a slipstream tow, then loses it', () => {
+  const events = [];
+  const run = new RaceRun({
+    rng: seeded(43),
+    players: [{ slot: 0, name: 'Lead', human: true }, { slot: 1, name: 'Tow', human: true }],
+    laps: 1,
+    onEvent: (e) => events.push(e),
+  });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const lead = run.racers[0];
+  const tow = run.racers[1];
+  lead.s = 300;
+  lead.x = 0;
+  lead.v = 30;
+  tow.s = 296;
+  tow.x = 0;
+  tow.v = 30;
+  run.setSteer(0, 0);
+  run.setSteer(1, 0);
+
+  for (let i = 0; i < 60; i += 1) {
+    lead.x = 0;
+    tow.x = 0;
+    run.step(1 / 60);
+  }
+  assert.ok(tow.draft > 0.5, `the wake should build, saw ${tow.draft.toFixed(2)}`);
+  assert.ok(events.some((e) => e.type === 'draft' && e.slot === 1), 'the tow fires a call-out');
+  assert.ok(tow.v > lead.v, 'the drafting kart is faster than the leader');
+
+  lead.s = tow.s + 30;
+  for (let i = 0; i < 90; i += 1) {
+    lead.x = 0;
+    tow.x = 0;
+    run.step(1 / 60);
+  }
+  assert.ok(tow.draft < 0.1, `the wake should fade, saw ${tow.draft.toFixed(2)}`);
 });

@@ -329,6 +329,10 @@ export class TennisGame {
       }
       this.sound('hit', perfect);
       this.feedback(perfect ? 'perfect' : 'hit', e.seat ?? 0);
+      // Every hitter swings, including the far AI pair: their rackets used to
+      // stay still while the ball came back off them.
+      const hitter = this.match.seatOf(e.seat ?? 0);
+      if (hitter) hitter.swingAnim = 0.42;
       this.swingAnim = Math.max(this.swingAnim, 0.18);
 
       // Impact: a shove to the camera, four frames of frozen time and a spray
@@ -563,7 +567,7 @@ export class TennisGame {
       // Far team first, then the net and the ball, then the near team: the
       // same painter's order as before, with two figures a side.
       for (const seat of seats.filter((x) => x.slot >= 2)) {
-        this.drawPlayer(seat.x, 9.2, seat.avatar || this.rival, true, false, seat);
+        this.drawPlayer(seat.x, 9.2, seat.avatar || this.rival, true, (seat.swingAnim || 0) > 0, seat);
       }
       this.drawNet();
       this.drawBall();
@@ -1089,14 +1093,16 @@ export class TennisGame {
       legs: far ? this.time * 1.4 : this.runPhase,
       racket: true,
     });
-    if (!far && swinging) {
-      const swingT = seat?.swingAnim ? 1 - (seat.swingAnim / 0.42) : 1 - this.swingAnim / 0.42;
-      pose = { ...pose, ...swingPose(clamp(swingT, 0, 1), this.swingSide) };
-    }
     if (far) {
       // The rival leans toward the ball, always ready.
       const lean = Math.max(-1, Math.min(1, (this.match.ball.x - x) * 0.3));
       pose = { ...pose, lean, armR: -0.35 + Math.sin(this.time * 2.2) * 0.12, armL: 0.4 };
+    }
+    // Both teams swing: the far pair used to stand still through every return,
+    // which made a doubles point look like the ball hitting a cardboard cutout.
+    if (swinging) {
+      const swingT = seat?.swingAnim ? 1 - (seat.swingAnim / 0.42) : 1 - this.swingAnim / 0.42;
+      pose = { ...pose, ...swingPose(clamp(swingT, 0, 1), seat?.swingSide || this.swingSide) };
     }
 
     ctx.save();

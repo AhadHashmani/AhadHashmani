@@ -51,6 +51,15 @@ export const DRIVE = {
   water: { base: 23, max: 36, accel: 1.7, brake: 3.4, grip: 0.64, lean: 0.85, lane: 1.3, offRoad: 9, drift: 0 },
 };
 
+/** A drift charge breaks into three mini-turbo tiers. */
+export const DRIFT_TIERS = [0.45, 0.72, 0.92];
+export function driftTierOf(charge) {
+  if (charge >= DRIFT_TIERS[2]) return 3;
+  if (charge >= DRIFT_TIERS[1]) return 2;
+  if (charge >= DRIFT_TIERS[0]) return 1;
+  return 0;
+}
+
 export const TRACKS = [
   {
     id: 'harbour',
@@ -198,7 +207,10 @@ function makeRacer(player, i, rng) {
     jumpAt: -99,
     landAt: -99,
     drift: 0,
+    driftTier: 0,
     driftAt: -99,
+    draft: 0,
+    draftAt: -99,
     finishedAt: null,
     place: null,
     boostAt: -99,
@@ -340,12 +352,32 @@ export class RaceRun {
       if (r.leg !== leg.id) {
         r.leg = leg.id;
         r.drift = 0;
+        r.driftTier = 0;
+        r.draft = 0;
         this.onEvent({ type: 'leg', leg: leg.id, slot: r.slot, racer: r });
       }
       const drive = DRIVE[leg.id];
 
       let steer = this.input.get(r.slot)?.steer ?? 0;
       if (!r.human) steer = this.botSteer(r, step);
+
+      // Slipstream: sit in a rival's wake for a moment and the sheet gets a
+      // small tow. It is a tow, not a boost, and it only works on the same
+      // surface — you cannot draft a boat from the sky.
+      let inWake = false;
+      if (r.v > 18) {
+        for (const o of this.racers) {
+          if (o === r || o.finishedAt !== null || o.leg !== leg.id) continue;
+          const ds = o.s - r.s;
+          if (ds > 0.8 && ds < 7.5 && Math.abs(o.x - r.x) < 1.7) { inWake = true; break; }
+        }
+      }
+      const draftWas = r.draft || 0;
+      r.draft = clamp(draftWas + (inWake ? step * 1.5 : -step * 2.2), 0, 1);
+      if (r.draft > 0.55 && draftWas <= 0.55 && this.t - (r.draftAt || -99) > 2.4) {
+        r.draftAt = this.t;
+        this.onEvent({ type: 'draft', slot: r.slot, racer: r });
+      }
 
       let target = drive.base + Math.min(7, r.lap * 1.6);
       if (!r.human) target *= r.ai;
@@ -356,17 +388,23 @@ export class RaceRun {
       if (this.t < r.stunUntil) target = Math.min(target, 2.5);
       if (drive.offRoad && Math.abs(r.x) > RACE.halfWidth - 0.35) target = Math.min(target, drive.offRoad);
       if (this.t - (r.boostAt || -99) < 0.9) target = Math.max(target, drive.max * 1.18);
+      if (r.draft > 0.25) target = Math.min(drive.max * 1.12, target + 2.4 * r.draft);
 
       // Drift: hold a hard lock through a corner and the tyres load up. Let go
       // on the exit and the paper snaps straight with a mini-turbo behind it.
       const wasDrift = r.drift || 0;
       const locking = drive.drift > 0 && Math.abs(steer) > 0.55 && r.v > 19 && this.t > r.stunUntil;
       r.drift = clamp(wasDrift + (locking ? step * 0.9 : -step * 2.4), 0, 1);
+      r.driftTier = locking ? driftTierOf(r.drift) : 0;
       if (!locking && wasDrift > 0.4 && Math.abs(steer) < 0.35 && this.t - r.boostAt > 0.4) {
-        r.v = Math.min(drive.max * 1.3, r.v + 3.6 + wasDrift * 4.4);
+        // Three tiers: a short scrub pays a small shove, a full lock pays a
+        // long one. The tier is what the sparks and the HUD read.
+        const tier = driftTierOf(wasDrift);
+        r.v = Math.min(drive.max * (1.2 + tier * 0.04), r.v + 3.2 + tier * 1.35);
         r.boostAt = this.t;
         r.driftAt = this.t;
-        this.onEvent({ type: 'drift', slot: r.slot, power: wasDrift });
+        r.driftTier = 0;
+        this.onEvent({ type: 'drift', slot: r.slot, power: wasDrift, tier });
       }
 
       r.v = lerp(r.v, target, clamp(step * (target > r.v ? drive.accel : drive.brake), 0, 1));
