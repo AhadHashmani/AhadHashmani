@@ -471,15 +471,51 @@ function announceMode(mode) {
   if (state.mode === 'flight') state.socket?.emit('command', { type: 'form', form: 'dart', target: 0 });
 }
 
+/**
+ * Four seats on the court: every phone gets one, the empty ones become paper
+ * partners and rivals. Slot 1 is your doubles partner; slots 2 and 3 are the
+ * other team.
+ */
+function tennisRoster() {
+  const me = playerAvatar();
+  const roster = state.phones
+    .filter((p) => p.avatar || p.handle)
+    .slice(0, 4)
+    .map((p, i) => ({
+      slot: Number.isInteger(p.slot) ? p.slot : i,
+      name: p.handle || p.avatar?.name || `Player ${i + 1}`,
+      avatar: p.avatar,
+      human: true,
+    }));
+  if (!roster.length) roster.push({ slot: 0, name: me.handle || 'You', avatar: me, human: true });
+
+  let bot = 0;
+  for (const slot of [0, 1, 2, 3]) {
+    if (roster.some((r) => r.slot === slot)) continue;
+    const species = SPECIES[(slot + 1) % SPECIES.length];
+    roster.push({
+      slot,
+      name: RIVAL_NAMES[bot++ % RIVAL_NAMES.length],
+      avatar: { species: species.id, palette: (slot + 1) % PALETTES.length, number: 5 + slot, hand: 'right', name: 'Rival' },
+      human: false,
+    });
+  }
+  roster.sort((a, b) => a.slot - b.slot);
+  return roster;
+}
+
 function startGame() {
   stopGame();
   const canvas = $('court');
-  state.rival = rivalAvatar();
+  const roster = tennisRoster();
+  state.tennisRoster = roster;
+  state.rival = roster[2]?.avatar || rivalAvatar();
   state.game = new TennisGame({
     canvas,
     socket: state.socket,
     room: state.room,
-    avatar: playerAvatar(),
+    players: roster,
+    avatar: roster[0]?.avatar || playerAvatar(),
     rival: state.rival,
     onEnd: (summary) => finishMatch(summary),
   });
