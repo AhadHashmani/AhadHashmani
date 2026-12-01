@@ -64,6 +64,15 @@ export const TRACKS = [
     sea: '#3d8fae',
     sand: '#f0d9a8',
     motif: 'harbour',
+    scenery: {
+      ridges: [
+        { light: '#b9cfd8', edge: 'rgba(78,104,118,0.28)', snow: true },
+        { light: '#8fb07e', edge: 'rgba(52,76,46,0.3)', pines: true, pine: '#4f7748' },
+        { light: '#6f9a63', edge: 'rgba(42,62,36,0.34)', town: true },
+      ],
+      roof: '#c96f5a', wall: '#f7efdc', wall2: '#efe3c8', trim: 'rgba(53,63,80,0.55)',
+      balloons: ['#e4572e', '#2f7fa8', '#c8556a'],
+    },
   },
   {
     id: 'rainbow',
@@ -77,6 +86,15 @@ export const TRACKS = [
     sea: '#7fb6d6',
     sand: '#f6e7c8',
     motif: 'rainbow',
+    scenery: {
+      ridges: [
+        { light: '#dcd0ec', edge: 'rgba(120,100,150,0.28)', snow: true },
+        { light: '#c2dccb', edge: 'rgba(90,120,100,0.3)', pines: true, pine: '#6f9a7f' },
+        { light: '#b9d6c0', edge: 'rgba(70,100,80,0.3)', town: true },
+      ],
+      roof: '#c98fb0', wall: '#fbf3e8', wall2: '#f3e6da', trim: 'rgba(90,70,100,0.5)',
+      balloons: ['#b48ce0', '#f0a8c0', '#8fc7e8'],
+    },
   },
   {
     id: 'volcano',
@@ -90,6 +108,15 @@ export const TRACKS = [
     sea: '#7a3f3a',
     sand: '#5f3a35',
     motif: 'volcano',
+    scenery: {
+      ridges: [
+        { light: '#6a414d', edge: 'rgba(22,12,18,0.5)', snow: false },
+        { light: '#52333e', edge: 'rgba(22,12,18,0.55)' },
+        { light: '#402632', edge: 'rgba(22,12,18,0.6)' },
+      ],
+      roof: '#f2813c', wall: '#5b3a3a', wall2: '#4a2f33', trim: 'rgba(255,180,120,0.4)',
+      balloons: [],
+    },
   },
   {
     id: 'candy',
@@ -103,6 +130,15 @@ export const TRACKS = [
     sea: '#8fc7d8',
     sand: '#fbe4d2',
     motif: 'candy',
+    scenery: {
+      ridges: [
+        { light: '#f2d6e2', edge: 'rgba(160,100,120,0.25)', snow: true },
+        { light: '#e8b8c8', edge: 'rgba(150,80,100,0.3)', pines: true, pine: '#7fae8f' },
+        { light: '#d8a8b8', edge: 'rgba(130,70,90,0.3)', town: true },
+      ],
+      roof: '#c8556a', wall: '#fffdf8', wall2: '#fbe9ee', trim: 'rgba(120,70,90,0.5)',
+      balloons: ['#c8556a', '#8fc78f', '#f2a63f'],
+    },
   },
 ];
 
