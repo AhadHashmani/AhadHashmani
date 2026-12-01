@@ -57,7 +57,7 @@ export const TRACKS = [
     name: 'Harbour Crease',
     blurb: 'A seaside circuit: grandstands, palms, a ramp into the sky and a harbour finish.',
     sky: ['#3fb2ff', '#a6e6ff', '#ffe9b0'],
-    road: ['#7d7788', '#6d6779'],
+    road: ['#736d8c', '#5f5a77'],
     edge: '#ff5a2e',
     terrain: '#5fc94f',
     accent: '#1f7fd0',
