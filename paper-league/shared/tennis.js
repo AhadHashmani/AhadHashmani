@@ -68,11 +68,22 @@ const TOKEN_SLOTS = [
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
+/** A doubles seat: the same fields the solo player already had, plus a home. */
+function makeSeat(i, { human = false, name = `P${i + 1}`, avatar = null, hand = 'right', homeX = 0 } = {}) {
+  return {
+    slot: i, human, name, avatar, hand, homeX,
+    x: homeX, tilt: 0, swingAt: -9, swingPower: 0.7,
+    swingKind: 'flat', swingSide: null, backhand: false,
+    aimY: 0, grace: GRACE, powerAt: -9, streak: 0, swingAnim: 0,
+  };
+}
+
 export class TennisMatch {
-  constructor({ aiSkill = 0.62, rng = Math.random, onEvent = () => {} } = {}) {
+  constructor({ aiSkill = 0.62, rng = Math.random, onEvent = () => {}, doubles = false, players = [] } = {}) {
     this.aiSkill = clamp(aiSkill, 0.2, 0.95);
     this.rng = rng;
     this.onEvent = onEvent;
+    this.doubles = Boolean(doubles);
     this.t = 0;
 
     this.ball = {
@@ -99,6 +110,29 @@ export class TennisMatch {
     };
     this.ai = { x: 0, targetX: 0, grace: 0.45 };
     this.aiServeDelay = 0;
+
+    // Doubles: four seats, two a side. The existing `player` and `ai` stay as
+    // aliases for the near-left and far-left seats, so the solo code path and
+    // its tests keep working unchanged.
+    this.seats = [];
+    this.near = [];
+    this.far = [];
+    if (this.doubles) {
+      const roster = Array.isArray(players) ? players : [];
+      this.seats = [0, 1, 2, 3].map((i) => makeSeat(i, {
+        human: Boolean(roster[i]?.human),
+        name: String(roster[i]?.name || `P${i + 1}`).slice(0, 14),
+        avatar: roster[i]?.avatar || null,
+        hand: roster[i]?.hand === 'left' ? 'left' : 'right',
+        homeX: i % 2 ? 2.4 : -2.4,
+      }));
+      this.player = this.seats[0];
+      this.ai = this.seats[2];
+      this.partner = this.seats[1];
+      this.rival2 = this.seats[3];
+      this.near = this.seats.slice(0, 2);
+      this.far = this.seats.slice(2);
+    }
 
     this.tokens = [];
     this.tray = [[], []];
@@ -191,6 +225,14 @@ export class TennisMatch {
     this.player.swingSide = null;
     this.ai.x = 0;
     this.ai.targetX = 0;
+    if (this.seats.length) {
+      for (const seat of this.seats) {
+        seat.streak = 0;
+        seat.x = seat.homeX;
+        seat.swingAt = -9;
+        seat.swingSide = null;
+      }
+    }
     this.spawnTokens();
 
     const by = this.server;
@@ -215,7 +257,7 @@ export class TennisMatch {
    * stretched until it clears — the solver from tennis-training, adapted to a
    * target at ground level.
    */
-  launch(from, target, { speed = 20, arc = 1, by = 0, kind = 'flat', clearance = 0.4 } = {}) {
+  launch(from, target, { speed = 20, arc = 1, by = 0, kind = 'flat', clearance = 0.4, heat = 0 } = {}) {
     const cfg = SHOTS[kind] || SHOTS.flat;
     const dx = target.x - from.x;
     const dz = target.z - from.z;
@@ -252,9 +294,13 @@ export class TennisMatch {
     b.live = true;
     b.bounces = 0;
     b.kind = kind;
-    b.curve = (cfg.curve || 0) * (by === 0 ? 1 : -1);
+    // A hot racket bends the ball harder: every clean return builds the
+    // hitter's streak, and five in a row is an exaggerated banana.
+    const heatK = 1 + Math.min(5, heat) * 0.2;
+    b.curve = (cfg.curve || 0) * (by === 0 ? 1 : -1) * heatK + (heat >= 5 ? (by === 0 ? 1 : -1) * 2.4 : 0);
     b.dip = cfg.dip || 0;
     b.owner = by;
+    b.fire = Math.min(5, heat);
 
     this.rally += 1;
     this.longestRally = Math.max(this.longestRally, this.rally);
@@ -267,23 +313,30 @@ export class TennisMatch {
    * contact plane, so the timing grade is the real gap between this moment and
    * the moment of contact.
    */
-  swing({ tilt = this.player.tilt, power = 0.7, kind = 'flat', stroke = null, aim = 0 } = {}) {
-    this.player.swingAt = this.t;
-    this.player.swingPower = clamp(power, 0.45, 1);
-    this.player.swingKind = SHOT_ORDER.includes(kind) ? kind : 'flat';
+  seatOf(slot) {
+    if (!this.seats.length) return this.player;
+    return this.seats.find((s) => s.slot === slot) || this.player;
+  }
+
+  swing({ tilt = this.player.tilt, power = 0.7, kind = 'flat', stroke = null, aim = 0, slot = 0 } = {}) {
+    const seat = this.seatOf(slot);
+    seat.swingAt = this.t;
+    seat.swingPower = clamp(power, 0.45, 1);
+    seat.swingKind = SHOT_ORDER.includes(kind) ? kind : 'flat';
     // A phone-reported stroke wins over the ball-side guess; null means "work
     // it out when the ball arrives".
-    this.player.swingSide = stroke === 'forehand' || stroke === 'backhand' ? stroke : null;
-    this.player.tilt = clamp(tilt, -1, 1);
-    this.player.aimY = clamp(aim, -1, 1);
+    seat.swingSide = stroke === 'forehand' || stroke === 'backhand' ? stroke : null;
+    seat.tilt = clamp(tilt, -1, 1);
+    seat.aimY = clamp(aim, -1, 1);
+    seat.swingAnim = 0.42;
   }
 
-  setHand(hand) {
-    this.player.hand = hand === 'left' ? 'left' : 'right';
+  setHand(hand, slot = 0) {
+    this.seatOf(slot).hand = hand === 'left' ? 'left' : 'right';
   }
 
-  setTilt(tilt) {
-    this.player.tilt = clamp(tilt, -1, 1);
+  setTilt(tilt, slot = 0) {
+    this.seatOf(slot).tilt = clamp(tilt, -1, 1);
   }
 
   /** Forehand or backhand: the ball's side decides, mirrored for a left-hander. */
@@ -303,14 +356,14 @@ export class TennisMatch {
    * shot toward a hoop when one is close to the line you already chose. The
    * assist never invents a target — it only nudges, so aiming is still the job.
    */
-  aimTarget({ side, power, perfect }) {
-    const cfg = SHOTS[this.player.swingKind] || SHOTS.flat;
-    const sign = this.player.tilt;
+  aimTarget({ side, power, perfect }, seat = this.player) {
+    const cfg = SHOTS[seat.swingKind] || SHOTS.flat;
+    const sign = seat.tilt;
     const assist = (this.t < this.assistUntil[0] ? 1 : 0) + (perfect ? 0.25 : 0);
 
     let targetX = sign * (2.4 + power * 1.9);
     let targetZ = (4.8 + power * 5.6) * cfg.targetZ;
-    targetZ += this.player.aimY * 2.4 * (this.player.swingKind === 'lob' || this.player.swingKind === 'drop' ? 1.5 : 1);
+    targetZ += seat.aimY * 2.4 * (seat.swingKind === 'lob' || seat.swingKind === 'drop' ? 1.5 : 1);
     targetX += (this.rng() - 0.5) * (perfect ? 0.5 : 1.1);
 
     // Curve the aim toward a hoop the shot is already near.
@@ -331,7 +384,7 @@ export class TennisMatch {
     }
 
     // Drop and lob are aimed shorter on purpose; the solver still clears the net.
-    if (this.player.swingKind === 'drop') targetZ = Math.max(2.6, targetZ * 0.55);
+    if (seat.swingKind === 'drop') targetZ = Math.max(2.6, targetZ * 0.55);
     if (side === 'backhand' && !perfect) targetX = clamp(targetX, -2.9, 2.9);
 
     return {
@@ -469,38 +522,156 @@ export class TennisMatch {
     this.pauseUntil = this.t + 2.2;
   }
 
+  /** Move four seats without touching the solo movement model. */
+  stepSeats(step) {
+    const b = this.ball;
+    for (const seat of this.seats) {
+      const near = seat.slot < 2;
+      const team = near ? 0 : 1;
+      let target = seat.homeX;
+      if (seat.human) {
+        target = seat.homeX + seat.tilt * 2.1;
+      } else if (b.live && Math.sign(b.vz) === (near ? -1 : 1)) {
+        const mate = this.seats.find((o) => o !== seat && (o.slot < 2) === near);
+        const mine = Math.abs(b.x - seat.homeX);
+        const theirs = Math.abs(b.x - mate.homeX);
+        if (mine <= theirs) target = b.x;
+      }
+      // Each seat owns a side of the court, not a side of the net: the left
+      // player covers the left half whichever team they are on.
+      target = seat.homeX < 0
+        ? clamp(target, -COURT.half - 0.2, -0.15)
+        : clamp(target, 0.15, COURT.half + 0.2);
+      const frozen = this.t < this.freezeUntil[team];
+      const speed = (frozen ? 0 : 4.8) * step;
+      seat.x += clamp(target - seat.x, -speed, speed);
+    }
+  }
+
+  /**
+   * Who meets the ball on one side of a doubles net: a teammate who swung and
+   * can reach it, otherwise the nearest covering player (the AI partner can
+   * bail out a human who mistimed), otherwise the point is lost.
+   */
+  resolveSide(side) {
+    const seats = side === 0 ? this.near : this.far;
+    if (!seats?.length) return side === 0 ? this.resolvePlayer() : this.resolveAI();
+    const b = this.ball;
+    const gapOf = (s) => Math.abs(b.x - s.x);
+    const swung = seats.filter((s) => this.t - s.swingAt <= SWING_WINDOW && gapOf(s) <= REACH + s.grace);
+    const cover = seats.filter((s) => gapOf(s) <= 2.05 + (s.grace || 0.45));
+    const pick = swung.sort((a, b2) => gapOf(a) - gapOf(b2))[0]
+      || (side === 1 ? cover.sort((a, b2) => gapOf(a) - gapOf(b2))[0] : null)
+      || (side === 0 ? cover.sort((a, b2) => gapOf(a) - gapOf(b2))[0] : null);
+    if (!pick) return this.fault(side, side === 0 ? 'no swing' : 'winner');
+    if (pick.human && this.t - pick.swingAt <= SWING_WINDOW) return this.resolveSeat(pick, side);
+    if (!pick.human) return this.aiSeat(pick, side);
+    return this.fault(side, 'no swing');
+  }
+
+  /** A human doubles return, using the seat rather than the singleton. */
+  resolveSeat(seat, side) {
+    const since = this.t - seat.swingAt;
+    const gap = Math.abs(this.ball.x - seat.x);
+    if (gap > REACH + seat.grace) return this.fault(side, 'out of reach');
+    const perfect = since <= PERFECT_WINDOW;
+    const power = seat.swingPower;
+    let stroke = seat.swingSide;
+    if (!stroke) {
+      const forehandSide = seat.hand === 'right' ? 1 : -1;
+      stroke = (this.ball.x - seat.x) * forehandSide < -0.15 ? 'backhand' : 'forehand';
+    }
+    seat.backhand = stroke === 'backhand';
+    const shotKind = seat.swingKind;
+    const cfg = SHOTS[shotKind] || SHOTS.flat;
+    const aimed = this.aimTarget({ side: stroke, power, perfect }, seat);
+    const heat = seat.streak;
+    const gain = perfect ? 1 : 0.9;
+    const speed = (16.5 + power * 10) * gain * cfg.speed * (1 + Math.min(5, heat) * 0.035);
+    const arc = cfg.arc * (perfect ? 1 : 1.04);
+
+    this.launch(
+      { x: this.ball.x, y: Math.max(0.45, this.ball.y), z: this.ball.z },
+      { x: aimed.x, z: aimed.z },
+      { speed, arc, by: side, kind: shotKind, clearance: cfg.clearance, heat },
+    );
+    seat.streak = Math.min(5, heat + 1);
+    if (side === 0) {
+      this.stats.shots += 1;
+      if (perfect) this.stats.perfect += 1;
+    }
+    this.onEvent({
+      type: 'hit', by: side, seat: seat.slot, name: seat.name, side: stroke, stroke,
+      kind: shotKind, grade: perfect ? 'perfect' : 'good', perfect,
+      early: since > 0, gap, speed, speedKmh: Math.round(speed * 3.6),
+      target: { x: aimed.x, z: aimed.z }, assist: aimed.assist,
+      token: aimed.locked ? { x: aimed.locked.x, z: aimed.locked.z, reward: aimed.locked.reward } : null,
+      heat: seat.streak, streak: seat.streak,
+    });
+    seat.swingSide = null;
+  }
+
+  /** A doubles AI return: aims at the open court, and heats up like anyone. */
+  aiSeat(seat, side) {
+    const frozen = this.t < this.freezeUntil[side];
+    if (frozen || this.rng() < clamp(0.2 - this.aiSkill * 0.12, 0.01, 0.2)) {
+      return this.awardPoint(1 - side, frozen ? 'frozen' : 'winner');
+    }
+    const away = this.player.x >= 0 ? -1 : 1;
+    let targetX = clamp(away * (1.9 + this.rng() * 2.0), -COURT.half + 0.4, COURT.half - 0.4);
+    let targetZ = side === 1 ? -(4.8 + this.rng() * 5.4) : (4.8 + this.rng() * 5.4);
+    const heat = seat.streak;
+    this.launch(
+      { x: this.ball.x, y: Math.max(0.4, this.ball.y), z: this.ball.z },
+      { x: targetX, z: targetZ },
+      { speed: 17 + this.rng() * 8, arc: 1.0, by: side, kind: 'flat', heat },
+    );
+    seat.streak = Math.min(5, heat + 1);
+    this.onEvent({
+      type: 'hit', by: side, seat: seat.slot, name: seat.name, side: 'forehand', stroke: 'forehand',
+      kind: 'flat', grade: 'good', perfect: false, early: false, gap: 0,
+      speed: 20, speedKmh: 72, target: { x: targetX, z: targetZ }, heat: seat.streak, streak: seat.streak,
+    });
+  }
+
   step(dt) {
     const step = clamp(dt, 0, 1 / 20);
     this.t += step;
+
+    if (this.doubles) this.stepSeats(step);
 
     // Both players drift on their feet every frame, even between points. The
     // lean drives the feet, and the grace step pulls the player a little toward
     // a ball that is about to arrive, so a good swing is not wasted on a
     // centimetre of footwork.
-    const playerX = this.player.tilt * (COURT.half + 0.15);
-    this.player.x += (playerX - this.player.x) * clamp(step * 12, 0, 1);
-    if (this.ball.live && this.ball.vz < 0 && this.ball.z < -4) {
-      const toBall = this.ball.x - this.player.x;
-      const pull = clamp(Math.abs(toBall) - 0.6, 0, 0.55) * Math.sign(toBall);
-      this.player.x = clamp(this.player.x + pull * step * 3.2, -COURT.half - 0.3, COURT.half + 0.3);
+    if (!this.doubles) {
+      const playerX = this.player.tilt * (COURT.half + 0.15);
+      this.player.x += (playerX - this.player.x) * clamp(step * 12, 0, 1);
+      if (this.ball.live && this.ball.vz < 0 && this.ball.z < -4) {
+        const toBall = this.ball.x - this.player.x;
+        const pull = clamp(Math.abs(toBall) - 0.6, 0, 0.55) * Math.sign(toBall);
+        this.player.x = clamp(this.player.x + pull * step * 3.2, -COURT.half - 0.3, COURT.half + 0.3);
+      }
     }
 
     // The rival reads the incoming ball and runs to where it will arrive. It
     // used to drift toward wherever it had last hit the ball, which is the
     // opposite end of the court and made it whiff every serve.
-    if (this.ball.live && this.ball.vz > 0) {
-      const remaining = (CONTACT_Z - this.ball.z) / this.ball.vz;
-      if (remaining > 0 && remaining < 3) {
-        this.ai.targetX = clamp(
-          this.ball.x + this.ball.vx * remaining,
-          -COURT.half - 0.5,
-          COURT.half + 0.5,
-        );
+    if (!this.doubles) {
+      if (this.ball.live && this.ball.vz > 0) {
+        const remaining = (CONTACT_Z - this.ball.z) / this.ball.vz;
+        if (remaining > 0 && remaining < 3) {
+          this.ai.targetX = clamp(
+            this.ball.x + this.ball.vx * remaining,
+            -COURT.half - 0.5,
+            COURT.half + 0.5,
+          );
+        }
       }
+      const frozen = this.t < this.freezeUntil[1];
+      const aiSpeed = (frozen ? 0 : 4.2) * step;
+      this.ai.x += clamp(this.ai.targetX - this.ai.x, -aiSpeed, aiSpeed);
     }
-    const frozen = this.t < this.freezeUntil[1];
-    const aiSpeed = (frozen ? 0 : 4.2) * step;
-    this.ai.x += clamp(this.ai.targetX - this.ai.x, -aiSpeed, aiSpeed);
 
     if (this.state === 'point') {
       if (this.t >= this.pauseUntil) this.startPoint();
@@ -539,8 +710,8 @@ export class TennisMatch {
     }
 
     // Contact planes.
-    if (b.vz > 0 && b.z >= CONTACT_Z) return this.resolveAI();
-    if (b.vz < 0 && b.z <= -CONTACT_Z) return this.resolvePlayer();
+    if (b.vz > 0 && b.z >= CONTACT_Z) return this.doubles ? this.resolveSide(1) : this.resolveAI();
+    if (b.vz < 0 && b.z <= -CONTACT_Z) return this.doubles ? this.resolveSide(0) : this.resolvePlayer();
 
     // Sailed clean past the back of the court.
     if (b.z > COURT.length + 4) return this.fault(0, 'long');

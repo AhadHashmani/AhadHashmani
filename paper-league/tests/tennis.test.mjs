@@ -184,3 +184,41 @@ test('every point deals two hoops, one for each half', () => {
   assert.ok(m.tokens.some((t) => t.z < 0));
   for (const t of m.tokens) assert.ok(POWERUPS[t.reward], 'a hoop always pays a known powerup');
 });
+
+
+test('doubles seats four players, two a side, each on their own half', () => {
+  const m = new TennisMatch({
+    doubles: true,
+    rng: () => 0.5,
+    players: [
+      { human: true, name: 'P1' }, { human: true, name: 'P2' },
+      { human: true, name: 'P3' }, { human: true, name: 'P4' },
+    ],
+  });
+  assert.equal(m.seats.length, 4);
+  assert.deepEqual(m.seats.map((s2) => s2.name), ['P1', 'P2', 'P3', 'P4']);
+  m.step(DT);
+  assert.ok(m.seats[0].x < m.seats[1].x, 'the near pair is split left/right');
+  assert.ok(m.seats[2].x < m.seats[3].x, 'the far pair is split left/right');
+});
+
+test('a racket heats up return by return, and five is a banana', () => {
+  const m = new TennisMatch({ doubles: true, rng: () => 0.5 });
+  const seat = m.seats[0];
+  seat.x = 0;
+  seat.tilt = 1;
+  seat.swingKind = 'slice';
+  seat.swingAt = m.t;
+  m.ball = { x: 0, y: 0.8, z: -9.4, vx: 0, vy: 0, vz: -10, live: true, bounces: 0, curve: 0, dip: 0, owner: 1, kind: 'flat' };
+  m.resolveSeat(seat, 0);
+  assert.equal(seat.streak, 1);
+  const cold = Math.abs(m.ball.curve);
+
+  seat.streak = 5;
+  seat.swingAt = m.t;
+  m.ball = { x: 0, y: 0.8, z: -9.4, vx: 0, vy: 0, vz: -10, live: true, bounces: 0, curve: 0, dip: 0, owner: 1, kind: 'flat' };
+  m.resolveSeat(seat, 0);
+  assert.equal(seat.streak, 5, 'the streak caps at five');
+  assert.ok(Math.abs(m.ball.curve) > cold * 1.4, 'five returns bends the ball much harder');
+  assert.equal(m.ball.fire, 5);
+});
