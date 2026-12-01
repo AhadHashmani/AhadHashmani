@@ -15,6 +15,40 @@ licensed:
 The tennis rules, scoring, rendering, avatar system, folding animation, accounts,
 relay, flight model and grand prix are written for this project.
 
+## Code adapted from other projects
+
+### tennis-training (MIT)
+
+`shared/tennis.js` ports two ideas, and a little of the maths, from
+[doncebay/tennis-training](https://github.com/doncebay/tennis-training)
+(`public/js/physics.js`, MIT © the tennis-training authors):
+
+- `launch()`'s net-clearance loop, which stretches a shot's flight time until
+  the arc clears the tape by the shot's clearance. The original solves a full
+  velocity; this version solves a landing point, then extends the arc.
+- The shot model of aiming at a point on the court rather than setting a
+  velocity, which is what makes placement and power separate controls.
+
+The gyro aiming (deadzone + expo + a speed-adaptive filter) and the six shot
+shapes (drive, topspin, slice, lob, drop, smash) are written for this project.
+The `OneEuroFilter` follows the equations in Casiez, Roussel & Vogel, "1€ Filter"
+(CHI 2012); no code was taken.
+
+### ogws (CC0 1.0)
+
+[kiwi515/ogws](https://github.com/kiwi515/ogws) is a CC0 decompilation of Wii
+Sports. It was used as a reference for Wii-era motion assumptions (gravity-based
+tilt, swing detection at the peak of angular velocity). No code was copied: ogws
+is C++ for GameCube/Wii hardware and this is canvas JavaScript.
+
+### MicroKart
+
+[zanapher/MicroKart](https://github.com/zanapher/MicroKart) has no licence, so
+no code was copied. Its item semantics informed the two traps in flight: a
+hazard left on the course that catches whoever drives into it (the paperclip),
+and a projectile that ends at the first thing it hits (the staple). Both are
+re-implemented from scratch in `shared/flight.js`.
+
 ## Motion-controller patterns
 
 The phone controller's **tap-to-recentre calibration** and its **touch fallback**

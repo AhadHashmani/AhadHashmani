@@ -37,26 +37,44 @@ export const FORMS = {
 export const FORM_ORDER = ['dart', 'crane', 'ball'];
 
 /**
+ * The run changes element, and the paper changes with it.
+ *
+ * Air sectors are flown as a plane (the existing forms). Water sectors fold the
+ * wings back into a hull and skim the surface; land sectors fold the wings down
+ * into wheels. The fold is animated, not swapped: `morph` runs 0→1 over about a
+ * second and the renderer draws the craft unfolding between the two shapes.
+ */
+export const MODES = {
+  air: { id: 'air', label: 'Plane', blurb: 'Wings out', speed: 1, steer: 1, element: 'sky' },
+  water: { id: 'water', label: 'Boat', blurb: 'Hull down', speed: 1.06, steer: 0.86, element: 'water' },
+  land: { id: 'land', label: 'Kart', blurb: 'Wheels down', speed: 1.14, steer: 0.78, element: 'land' },
+};
+export const MODE_ORDER = ['air', 'water', 'land'];
+export const MORPH_TIME = 0.95;
+
+/**
  * The course is cut into sectors of ten gates. They exist for pacing: the HUD
  * announces a new name, the palette of the sky shifts, and a run that has been
  * going for a minute stops feeling like the same minute.
  */
 export const SECTORS = [
-  { name: 'The First Fold', sky: 'dawn' },
-  { name: 'Crease Valley', sky: 'day' },
-  { name: 'The Long Crease', sky: 'noon' },
-  { name: 'Torn Edge', sky: 'storm' },
-  { name: 'Sunset Seam', sky: 'sunset' },
-  { name: 'The Last Fold', sky: 'night' },
+  { name: 'The First Fold', sky: 'dawn', terrain: 'air' },
+  { name: 'Crease Valley', sky: 'day', terrain: 'air' },
+  { name: 'The Long Crease', sky: 'noon', terrain: 'water' },
+  { name: 'Torn Edge', sky: 'storm', terrain: 'land' },
+  { name: 'Sunset Seam', sky: 'sunset', terrain: 'water' },
+  { name: 'The Last Fold', sky: 'night', terrain: 'land' },
 ];
 export const GATES_PER_SECTOR = 10;
 
 export const PICKUPS = {
-  boost: { id: 'boost', label: 'Tailwind', blurb: 'Instant speed' },
-  points: { id: 'points', label: 'Paper Scraps', blurb: '+250' },
-  fold: { id: 'fold', label: 'Fresh Crease', blurb: 'Re-fold ready' },
+  boost: { id: 'boost', label: 'Tailwind', blurb: 'Instant speed', instant: true },
+  points: { id: 'points', label: 'Paper Scraps', blurb: '+250', instant: true },
+  fold: { id: 'fold', label: 'Fresh Crease', blurb: 'Re-fold ready', instant: true },
+  stapler: { id: 'stapler', label: 'Stapler', blurb: 'Fire staples at a rival', color: '#e4572e' },
+  clip: { id: 'clip', label: 'Paperclip', blurb: 'Trap the lane ahead', color: '#3f6fb5' },
 };
-export const PICKUP_ORDER = ['boost', 'points', 'fold'];
+export const PICKUP_ORDER = ['boost', 'points', 'fold', 'stapler', 'clip'];
 
 export const FLIGHT = {
   trackHalf: 4.4,     // how far the corridor lets you stray, metres
@@ -71,6 +89,14 @@ export const FLIGHT = {
   padSpeed: 1.9,      // seconds of boost a pad hands over
   padReach: 1.5,
   boxReach: 1.6,
+  rivalGap: [70, 190], // where rivals wait down the corridor, metres
+  bumpReach: 1.5,
+  stapleSpeed: 96,     // metres per second away from the plane
+  stapleLife: 1.4,
+  stapleReach: 1.35,
+  staplePin: 1.9,      // seconds a stapled plane hangs there
+  clipPin: 3.2,        // seconds a clipped plane fights its own wing
+  itemSlots: 2,
 };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -106,8 +132,27 @@ export class FlightRun {
     this.foldAt = -9;
     this.padsHit = 0;
     this.boxesHit = 0;
-    this.rewards = { boost: 0, points: 0, fold: 0 };
+    this.rewards = { boost: 0, points: 0, fold: 0, stapler: 0, clip: 0 };
     this.sectorIndex = 0;
+
+    // Element + the fold between elements.
+    this.mode = 'air';
+    this.modeFrom = 'air';
+    this.morph = 1;
+    this.morphs = 0;
+
+    // Things to bump into, and the two powerups the brief asked for.
+    this.rivals = [];
+    this.staples = [];
+    this.clips = [];
+    this.inventory = [];
+    this.itemsUsed = 0;
+    this.bumps = 0;
+    this.staplesHit = 0;
+    this.clipsHit = 0;
+    this.bumpUntil = -9;
+    this.itemCooldown = -9;
+    this.spawnRivals();
 
     while (this.rings.filter((r) => !r.passed).length < FLIGHT.gateAhead) this.spawn();
   }
@@ -115,6 +160,100 @@ export class FlightRun {
   /** Full tilt is one, centre is zero. The renderer reads `plane.roll` for bank. */
   setTilt(tilt) {
     this.plane.tilt = clamp(Number(tilt) || 0, -1, 1);
+  }
+
+  currentMode() {
+    return MODES[this.mode] || MODES.air;
+  }
+
+  /** Three rivals, spread down the corridor, each with its own line to hold. */
+  spawnRivals() {
+    const [lo, hi] = FLIGHT.rivalGap;
+    for (let i = 0; i < 3; i += 1) {
+      this.rivals.push({
+        id: `rival${i + 1}`,
+        x: (this.rng() * 2 - 1) * (FLIGHT.trackHalf - 1),
+        y: (this.rng() * 2 - 1) * 1.2,
+        z: lo + ((hi - lo) * (i + 0.5)) / 3 + this.rng() * 8,
+        drift: this.rng() * 2 - 1,
+        phase: this.rng() * 6,
+        stapledUntil: -9,
+        clippedUntil: -9,
+        clipSide: 1,
+        bumpedUntil: -9,
+        hits: 0,
+      });
+    }
+  }
+
+  /**
+   * A sector can change what the run is riding on. The switch is a fold, not a
+   * teleport: `modeFrom` keeps the old shape so the renderer can unfold one
+   * into the other while `morph` runs to 1.
+   */
+  syncMode(sector = this.sector()) {
+    const want = sector.terrain || 'air';
+    if (want === this.mode) return;
+    this.modeFrom = this.mode;
+    this.mode = want;
+    this.morph = 0;
+    this.morphs += 1;
+    this.onEvent({ type: 'morph', from: this.modeFrom, to: want, label: this.currentMode().label });
+  }
+
+  /** What the box gave you, held until you spend it. */
+  addItem(id) {
+    if (!PICKUPS[id] || PICKUPS[id].instant) return false;
+    if (this.inventory.length >= FLIGHT.itemSlots) this.inventory.shift();
+    this.inventory.push(id);
+    this.onEvent({ type: 'item', item: id, inventory: [...this.inventory] });
+    return true;
+  }
+
+  /** Spend the oldest held item. Returns its id, or null. */
+  useItem() {
+    if (this.state !== 'flying') return null;
+    if (this.t < this.itemCooldown) return null;
+    const id = this.inventory.shift();
+    if (!id) return null;
+    this.itemsUsed += 1;
+    this.itemCooldown = this.t + 0.28;
+    if (id === 'stapler') this.fireStapler();
+    else if (id === 'clip') this.dropClip();
+    return id;
+  }
+
+  /** A staple leaves the nose and flies away down the lane. */
+  fireStapler() {
+    this.staples.push({
+      id: `st${this.nextId++}`,
+      x: this.plane.x,
+      y: this.plane.y,
+      z: 1.2,
+      vx: this.plane.tilt * 2.2,
+      life: FLIGHT.stapleLife,
+      hit: false,
+    });
+    this.onEvent({ type: 'fire', item: 'stapler' });
+  }
+
+  /**
+   * The clip is thrown out ahead and lands on the course. The next plane through
+   * it picks up a wing that pulls to one side — a trap you have to place where
+   * the racing line already goes, not a grenade dropped behind you.
+   */
+  dropClip() {
+    this.clips.push({
+      id: `cp${this.nextId++}`,
+      x: this.plane.x,
+      y: 0.3,
+      // Well ahead of you: a fixed trap in the world sweeps back through the
+      // rivals because you are overtaking it, not the other way round.
+      z: 34,
+      side: this.plane.x >= 0 ? 1 : -1,
+      taken: false,
+    });
+    this.onEvent({ type: 'drop', item: 'clip' });
   }
 
   /**
@@ -230,7 +369,7 @@ export class FlightRun {
       FLIGHT.maxSpeed,
       FLIGHT.cruiseSpeed + this.ringsPassed * 1.1 + this.combo * 0.4,
     );
-    this.speed = base * this.currentForm().speed * (this.boosting ? 1.35 : 1);
+    this.speed = base * this.currentForm().speed * this.currentMode().speed * (this.boosting ? 1.35 : 1);
   }
 
   step(dt) {
@@ -252,15 +391,26 @@ export class FlightRun {
 
     if (this.state !== 'flying') return;
     this.t += step;
+    this.syncMode();
     this.updateSpeed();
     this.travelled += this.speed * step;
 
     const form = this.currentForm();
+    const mode = this.currentMode();
     this.plane.x = clamp(
-      this.plane.x + this.plane.tilt * FLIGHT.steer * form.steer * step,
+      this.plane.x + this.plane.tilt * FLIGHT.steer * form.steer * mode.steer * step,
       -FLIGHT.trackHalf,
       FLIGHT.trackHalf,
     );
+
+    // A clip in the hold is a paperweight: it pulls the nose to one side until
+    // you spend it, which is the price of carrying a trap.
+    if (this.inventory.includes('clip')) {
+      this.plane.x = clamp(this.plane.x - 0.26 * step, -FLIGHT.trackHalf, FLIGHT.trackHalf);
+    }
+
+    // The fold between elements runs on its own clock so it always finishes.
+    if (this.morph < 1) this.morph = Math.min(1, this.morph + step / MORPH_TIME);
     this.plane.roll += (this.plane.tilt - this.plane.roll) * clamp(step * 7, 0, 1);
 
     const target = this.nextRing();
@@ -290,6 +440,7 @@ export class FlightRun {
         const changed = sector.index !== this.sectorIndex;
         if (changed) {
           this.sectorIndex = sector.index;
+          this.syncMode(sector);
           this.onEvent({ type: 'sector', sector });
         }
 
@@ -315,6 +466,9 @@ export class FlightRun {
     }
 
     this.stepCourse(step);
+    this.stepRivals(step);
+    this.stepStaples(step);
+    this.stepClips(step);
 
     // A gate taken this frame should speed the run up this frame, not next one.
     this.updateSpeed();
@@ -352,8 +506,102 @@ export class FlightRun {
       if (reward === 'boost') this.boostUntil = Math.max(this.boostUntil, this.t + 1.6);
       else if (reward === 'points') this.score += 250;
       else if (reward === 'fold') this.foldAt = -9;
+      else this.addItem(reward);
       this.onEvent({ type: 'box', box, reward, score: this.score });
     }
+  }
+
+  /**
+   * Rivals drift down the corridor, hold their lane, and can be barged. Bumping
+   * costs both planes speed and shoves them apart — the point is to make the
+   * corridor feel occupied, not to punish a line that is already committed.
+   */
+  stepRivals(step) {
+    for (const rival of this.rivals) {
+      const pinned = this.t < rival.stapledUntil;
+      const clipped = this.t < rival.clippedUntil;
+
+      if (!pinned) {
+        rival.z -= (this.speed - 5) * step;
+        const sway = Math.sin(this.t * 1.6 + rival.phase) * 0.55 + rival.drift * 0.3;
+        rival.x = clamp(rival.x + sway * step, -FLIGHT.trackHalf + 0.4, FLIGHT.trackHalf - 0.4);
+        if (clipped) {
+          rival.x = clamp(rival.x + rival.clipSide * 1.5 * step, -FLIGHT.trackHalf, FLIGHT.trackHalf);
+          rival.z += 9 * step;
+        }
+      } else {
+        rival.z += 3 * step;
+      }
+
+      if (rival.z > -2 && rival.z < 160 && !pinned) {
+        const dx = rival.x - this.plane.x;
+        const dz = rival.z;
+        if (Math.abs(dx) < FLIGHT.bumpReach && dz < 1.9 && dz > -1.6 && this.t > rival.bumpedUntil) {
+          const dir = dx === 0 ? (this.plane.x >= 0 ? 1 : -1) : Math.sign(dx);
+          rival.x = clamp(rival.x + dir * 0.85, -FLIGHT.trackHalf, FLIGHT.trackHalf);
+          this.plane.x = clamp(this.plane.x - dir * 0.55, -FLIGHT.trackHalf, FLIGHT.trackHalf);
+          rival.bumpedUntil = this.t + 0.6;
+          rival.hits += 1;
+          this.bumps += 1;
+          this.bumpUntil = this.t + 0.35;
+          this.combo = 0;
+          this.updateSpeed();
+          this.onEvent({ type: 'bump', rival, dir, speed: this.speed });
+        }
+      }
+
+      if (rival.z < 4) {
+        rival.z += FLIGHT.rivalGap[1] * 0.7 + this.rng() * 40;
+        rival.x = (this.rng() * 2 - 1) * (FLIGHT.trackHalf - 1);
+        rival.y = (this.rng() * 2 - 1) * 1.2;
+        rival.stapledUntil = -9;
+        rival.clippedUntil = -9;
+      }
+    }
+  }
+
+  /** Staples fly away from the nose until they find paper or run out of life. */
+  stepStaples(step) {
+    for (const staple of this.staples) {
+      staple.z += FLIGHT.stapleSpeed * step;
+      staple.x += staple.vx * step;
+      staple.life -= step;
+      if (staple.hit) continue;
+      for (const rival of this.rivals) {
+        if (this.t < rival.stapledUntil) continue;
+        if (Math.abs(staple.x - rival.x) > FLIGHT.stapleReach) continue;
+        if (Math.abs(staple.z - rival.z) > FLIGHT.stapleReach) continue;
+        staple.hit = true;
+        staple.life = 0.35;
+        rival.stapledUntil = this.t + FLIGHT.staplePin;
+        rival.clippedUntil = -9;
+        this.staplesHit += 1;
+        this.score += 150;
+        this.onEvent({ type: 'staple', rival, staple, score: this.score });
+        break;
+      }
+    }
+    this.staples = this.staples.filter((s) => s.life > 0 && s.z < 190);
+  }
+
+  /** A clip on the course waits for anyone coming up behind it. */
+  stepClips(step) {
+    for (const clip of this.clips) {
+      clip.z -= this.speed * step;
+      if (clip.taken) continue;
+      for (const rival of this.rivals) {
+        if (Math.abs(clip.z - rival.z) > 1.6) continue;
+        if (Math.abs(clip.x - rival.x) > 0.8) continue;
+        clip.taken = true;
+        rival.clippedUntil = this.t + FLIGHT.clipPin;
+        rival.clipSide = clip.side;
+        this.clipsHit += 1;
+        this.score += 120;
+        this.onEvent({ type: 'clip', rival, clip, score: this.score });
+        break;
+      }
+    }
+    this.clips = this.clips.filter((c) => !c.taken && c.z > -20);
   }
 
   /** The result card. `distance` is metres flown, `duration` is seconds. */
@@ -372,6 +620,12 @@ export class FlightRun {
       pads: this.padsHit,
       boxes: this.boxesHit,
       sector: this.sector().name,
+      mode: this.mode,
+      morphs: this.morphs,
+      bumps: this.bumps,
+      staples: this.staplesHit,
+      clips: this.clipsHit,
+      itemsUsed: this.itemsUsed,
     };
   }
 }

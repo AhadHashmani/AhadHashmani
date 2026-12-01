@@ -213,3 +213,96 @@ test('the course is cut into named sectors, and the summary carries them', () =>
   assert.equal(card.sector, SECTORS[0].name);
   assert.ok('pads' in card && 'boxes' in card);
 });
+
+/* ── terrain folds, rivals, staples and clips ───────────────────────────── */
+
+import { MODES } from '../shared/flight.js';
+
+test('crossing into a water sector folds the plane into a boat', () => {
+  const { run, events } = make();
+  run.ringsPassed = 20; // third sector: water
+  run.step(DT);
+  assert.equal(run.mode, 'water');
+  assert.ok(run.morph < 1, 'the fold is still running');
+  assert.ok(events.some((e) => e.type === 'morph' && e.to === 'water'));
+  const before = run.morph;
+  advance(run, 0.6);
+  assert.ok(run.morph > before, 'the fold animates forward');
+  assert.ok(MODES[run.mode].speed > 1, 'a hull is faster than a dart');
+});
+
+test('the later sectors bring wheels onto land', () => {
+  const { run } = make();
+  run.ringsPassed = 30; // fourth sector: land
+  run.step(DT);
+  assert.equal(run.mode, 'land');
+  assert.ok(MODES[run.mode].steer < 1, 'a kart steers tighter than a plane');
+});
+
+test('a rival can be barged, and both planes get shoved', () => {
+  const { run, events } = make();
+  const rival = run.rivals[0];
+  rival.z = 1.2;
+  rival.x = run.plane.x + 0.3;
+  run.plane.tilt = 0;
+  const before = run.plane.x;
+  run.step(DT);
+  assert.ok(events.some((e) => e.type === 'bump'), 'the bump is reported');
+  assert.ok(run.bumps >= 1);
+  assert.notEqual(run.plane.x, before, 'the player is pushed off the line');
+  assert.equal(run.combo, 0, 'a barge breaks the combo');
+});
+
+test('a stapler fires a staple that pins the rival in place', () => {
+  const { run, events } = make();
+  const rival = run.rivals[0];
+  rival.z = 26;
+  rival.x = run.plane.x;
+  assert.equal(run.addItem('stapler'), true);
+  assert.equal(run.useItem(), 'stapler');
+  assert.ok(!run.inventory.includes('stapler'), 'the stapler is spent');
+
+  let guard = 0;
+  while (!events.some((e) => e.type === 'staple') && guard < 120) {
+    run.plane.x = rival.x;
+    run.step(DT);
+    guard += 1;
+  }
+  assert.ok(events.some((e) => e.type === 'staple'), 'the staple found its plane');
+  assert.ok(run.t < rival.stapledUntil, 'the rival is pinned for a moment');
+  assert.ok(run.score >= 150);
+});
+
+test('a dropped paperclip traps the lane ahead and clips a wing', () => {
+  const { run, events } = make();
+  const rival = run.rivals[0];
+  rival.z = 30;
+  rival.x = run.plane.x;
+  run.addItem('clip');
+  assert.equal(run.useItem(), 'clip');
+  assert.equal(run.clips.length, 1);
+
+  let guard = 0;
+  while (!events.some((e) => e.type === 'clip') && guard < 200) {
+    run.plane.x = rival.x;
+    run.step(DT);
+    guard += 1;
+  }
+  assert.ok(events.some((e) => e.type === 'clip'), 'the rival ran into the clip');
+  assert.ok(run.t < rival.clippedUntil);
+  assert.ok([-1, 1].includes(rival.clipSide));
+});
+
+test('the run card now reports the element changes and the two traps', () => {
+  const { run } = make();
+  run.mode = 'water';
+  run.bumps = 2;
+  run.staplesHit = 1;
+  run.clipsHit = 1;
+  const card = run.summary();
+  assert.equal(card.mode, 'water');
+  assert.ok(card.morphs >= 0 && card.bumps === 2);
+  assert.equal(card.staples, 1);
+  assert.equal(card.clips, 1);
+  assert.ok('itemsUsed' in card);
+});

@@ -146,6 +146,101 @@ export function tiltFromSample(sample) {
   return 0;
 }
 
+/**
+ * One Euro filter — the standard fix for the trade-off every gyro has: enough
+ * smoothing to stop the aim shivering, little enough lag that a flick still
+ * lands where you meant. The cutoff rises with the speed of the signal, so slow
+ * micro-aim is heavily smoothed and a fast swipe passes through almost raw.
+ *
+ * Casiez, Roussel & Vogel, "1€ Filter" (CHI 2012). Written from the paper's
+ * equations; no code taken.
+ */
+export class OneEuroFilter {
+  constructor({ minCutoff = 1.4, beta = 0.035, dCutoff = 1.0 } = {}) {
+    Object.assign(this, { minCutoff, beta, dCutoff });
+    this.value = null;
+    this.velocity = 0;
+  }
+
+  static alpha(cutoff, dt) {
+    const tau = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + tau / Math.max(dt, 1e-4));
+  }
+
+  filter(next, dt) {
+    if (this.value === null) {
+      this.value = next;
+      return next;
+    }
+    const rawVelocity = (next - this.value) / Math.max(dt, 1e-4);
+    const vAlpha = OneEuroFilter.alpha(this.dCutoff, dt);
+    this.velocity += (rawVelocity - this.velocity) * vAlpha;
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.velocity);
+    const alpha = OneEuroFilter.alpha(cutoff, dt);
+    this.value += (next - this.value) * alpha;
+    return this.value;
+  }
+
+  reset() {
+    this.value = null;
+    this.velocity = 0;
+  }
+}
+
+/**
+ * Fine aim on top of the coarse lean.
+ *
+ * The tilt rail is a 0..1 position; aiming needs the middle of that range to
+ * be sensitive and the edges to be quick, and it needs a small deadzone so a
+ * hand that is merely holding the phone does not drift the reticle. Expo plus
+ * deadzone is the shape every console shooter uses, for the same reason.
+ */
+const AIM_DEAD = 0.035;
+const expo = (v, power = 1.35) => Math.sign(v) * Math.pow(Math.abs(v), power);
+
+export function shapeAim(value) {
+  const v = clamp(value, -1, 1);
+  const magnitude = Math.abs(v);
+  if (magnitude <= AIM_DEAD) return 0;
+  const t = (magnitude - AIM_DEAD) / (1 - AIM_DEAD);
+  return Math.sign(v) * expo(t);
+}
+
+/** Where the phone is pointing, as a -1..1 pair (x = lean right, y = nose up). */
+export function aimFromSample(sample, { calPitch = 0, invertY = false } = {}) {
+  if (!sample) return { x: 0, y: 0 };
+  const x = shapeAim(tiltFromSample(sample));
+  let pitch = 0;
+  if (Number.isFinite(sample.beta)) pitch = (sample.beta - calPitch) / 30;
+  else if (Number.isFinite(sample.gamma) && !Number.isFinite(sample.beta)) pitch = 0;
+  const y = shapeAim(pitch) * (invertY ? -1 : 1);
+  return { x, y };
+}
+
+/**
+ * The shot the swing describes, not just how hard it was.
+ *
+ * A flat slash is a drive; a rising slash brushes up the back of the ball and
+ * is topspin; a falling one cuts under it and is slice; a short, steep chop is
+ * a drop shot; a big slow scoop is a lob; and a hard, high, flat one is the
+ * smash. The phone can also arm a shot explicitly, which wins over the guess.
+ */
+export function shotFromGesture(swing, armed = null) {
+  if (armed && ['flat', 'topspin', 'slice', 'lob', 'drop', 'smash'].includes(armed)) return armed;
+  if (!swing) return 'flat';
+  const lateral = swing.lateral ?? 1;
+  const lift = swing.lift ?? 0;
+  const peak = swing.peak ?? 0;
+  if (peak > 520 && lift > 2 && lateral < 0.68) return 'smash';
+  // A lob is a slow scoop, not a fast brush: peak separates it from topspin,
+  // which is the same upward motion hit hard.
+  if (lift > 12 && peak <= 300) return 'lob';
+  if (lift < -8 && peak < 300) return 'drop';
+  if (lift > 4) return 'topspin';
+  if (lift < -4) return 'slice';
+  return 'flat';
+}
+
 /** Smoothing + swing detection in one place, so the screen has one source of truth. */
 export class MotionReader {
   constructor() {
@@ -155,9 +250,14 @@ export class MotionReader {
     this.lastAt = 0;
     this.packets = 0;
     this.rate = 0;
+    this.smoother = new OneEuroFilter({ minCutoff: 2.4, beta: 0.05 });
+    this.aimX = 0;
+    this.aimY = 0;
+    this.aimRaw = { x: 0, y: 0 };
+    this.precision = 1;
   }
 
-  /** Feed one phone packet. Returns { tilt, swing } where swing may be null. */
+  /** Feed one phone packet. Returns { tilt, swing, aim } where swing may be null. */
   update(sample, now) {
     const dt = this.lastAt ? clamp((now - this.lastAt) / 1000, 1 / 240, 0.1) : 1 / 60;
     this.lastAt = now;
@@ -167,14 +267,21 @@ export class MotionReader {
     // every packet so the screen does not have to know about the gesture.
     const cal = Number(sample?.cal);
     this.target = clamp(tiltFromSample(sample) - (Number.isFinite(cal) ? cal : 0), -1, 1);
-    const k = clamp(dt * 9, 0, 1);
-    this.tilt += (this.target - this.tilt) * k;
+    this.tilt = this.smoother.filter(this.target, dt);
+
+    // Aim is filtered separately: the tilt rail is already smoothed, but a
+    // precise reticle wants its own, gentler filter and its own deadzone.
+    const raw = aimFromSample(sample);
+    this.aimRaw = raw;
+    const aim = 1 + (this.precision - 1) * 0.55;
+    this.aimX = shapeAim(this.aimX + (raw.x - this.aimX) * clamp(dt * 16, 0, 1)) * aim;
+    this.aimY = shapeAim(this.aimY + (raw.y - this.aimY) * clamp(dt * 14, 0, 1)) * aim;
 
     const r = sample?.r;
     const swing = r
       ? this.swing.update({ yaw: r.x || 0, pitch: r.y || 0 }, dt, now)
       : null;
-    return { tilt: this.tilt, swing };
+    return { tilt: this.tilt, swing, aim: { x: this.aimX, y: this.aimY, raw } };
   }
 
   /**
@@ -184,5 +291,18 @@ export class MotionReader {
   power(swing = null) {
     const fromSwing = swing ? clamp((swing.peak - 130) / 620, 0, 1) : 0;
     return clamp(0.52 + Math.abs(this.target) * 0.16 + fromSwing * 0.34, 0.5, 1);
+  }
+
+  /** 0.55 is twitchy, 1 is standard, 1.6 is deliberate. Set from the phone. */
+  setPrecision(value) {
+    this.precision = clamp(Number(value) || 1, 0.55, 1.8);
+  }
+
+  /** The phone's calibrate button zeroes both axes, not just the lean. */
+  recentre() {
+    this.tilt = 0;
+    this.aimX = 0;
+    this.aimY = 0;
+    this.smoother.reset();
   }
 }

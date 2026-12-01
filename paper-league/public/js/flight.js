@@ -13,7 +13,7 @@
  * a speedometer that swings when a pad lands. Steering is the phone's tilt,
  * swinging is the boost, and the fold button changes what the paper is.
  */
-import { FlightRun, FLIGHT, SECTORS, PICKUPS, GATES_PER_SECTOR } from '/shared/flight.js';
+import { FlightRun, FLIGHT, SECTORS, PICKUPS, GATES_PER_SECTOR, MODES, MORPH_TIME } from '/shared/flight.js';
 import { MotionReader } from '/shared/motion.js';
 import { Floaters } from './juice.js';
 import {
@@ -49,6 +49,15 @@ export class FlightGame {
     this.onEnd = onEnd;
 
     this.run = new FlightRun({ onEvent: (e) => this.handleEvent(e), countdown: 3.2 });
+    // A QA hook, off unless asked for: ?debug=1&gates=20 starts the run in a
+    // later sector so the water and land courses can be inspected directly.
+    const debugParams = new URLSearchParams(location.search);
+    if (debugParams.has('gates')) {
+      const gates = Math.max(0, Number(debugParams.get('gates')) || 0);
+      this.run.ringsPassed = gates;
+      this.run.sectorIndex = Math.floor(gates / GATES_PER_SECTOR) % SECTORS.length;
+    }
+    if (debugParams.has('debug')) window.__paperFlight = this;
     this.reader = new MotionReader();
     this.keys = { left: false, right: false };
     this.mouseTilt = 0;
@@ -71,6 +80,8 @@ export class FlightGame {
 
     this.paused = false;
     this.floaters = new Floaters();
+    this.morphShards = [];
+    this.itemPulse = 0;
     this.camRoll = 0;
     this.whiskers = 0;
     this.banner = { text: '', sub: '', until: 0 };
@@ -102,6 +113,7 @@ export class FlightGame {
       else if (k === 'arrowright' || k === 'd') this.keys.right = true;
       else if (k === ' ' || k === 'enter') { e.preventDefault(); this.boost(); }
       else if (k === 'f') { e.preventDefault(); this.fold(); }
+      else if (k === 'e') { e.preventDefault(); this.useItem(); }
     };
     this.onKeyUp = (e) => {
       const k = e.key.toLowerCase();
@@ -148,6 +160,7 @@ export class FlightGame {
       else if (cmd.type === 'button' && cmd.button === 'B') this.fold();
       else if (cmd.type === 'swing') this.boost();
       else if (cmd.type === 'fold') this.fold();
+      else if (cmd.type === 'use' || cmd.button === 'C') this.useItem();
     };
     this.socket?.on('motion', this.onMotion);
     this.socket?.on('command', this.onCommand);
@@ -161,6 +174,7 @@ export class FlightGame {
     this.canvas.width = Math.round(this.w * dpr);
     this.canvas.height = Math.round(this.h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.dpr = dpr;
     this.horizon = this.h * 0.42;
     this.f = this.h * 1.16;
     this.makeClouds();
@@ -199,6 +213,18 @@ export class FlightGame {
     this.shake = Math.max(this.shake, 5);
     this.socket?.emit('command', { type: 'form', form, target: 0 });
     return form;
+  }
+
+  /** Spend the held stapler or clip. */
+  useItem() {
+    if (this.ended) return null;
+    const id = this.run.useItem();
+    if (!id) return null;
+    this.unlockAudio();
+    this.sound(id === 'stapler' ? 'staple' : 'clip');
+    this.shake = Math.max(this.shake, id === 'stapler' ? 6 : 3);
+    this.socket?.emit('command', { type: 'item', item: id, target: 0 });
+    return id;
   }
 
   /** One shared projection: metres and a depth, in and out as screen pixels. */
@@ -255,6 +281,53 @@ export class FlightGame {
       this.toast = { text: `${info.label.toUpperCase()} · ${info.blurb}`, color: BLUE, until: this.time + 1.5 };
       this.sparkBurst(e.box, BLUE, 22);
       this.flash = Math.max(this.flash, 0.2);
+    } else if (e.type === 'morph') {
+      this.sound('morph');
+      this.shake = Math.max(this.shake, 8);
+      this.flash = Math.max(this.flash, 0.3);
+      const label = MODES[e.to]?.label || 'Fold';
+      this.banner = { text: label.toUpperCase(), sub: e.to === 'water' ? 'Folding into a hull' : e.to === 'land' ? 'Folding into wheels' : 'Wings out', until: this.time + 2 };
+      this.toast = { text: `FOLD → ${label.toUpperCase()}`, color: GOLD, until: this.time + 1.6 };
+      // Paper shards thrown off by the fold, from the plane's position.
+      const px = this.w / 2;
+      const py = this.h * 0.63;
+      for (let i = 0; i < 34; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const speed = 80 + Math.random() * 360;
+        this.morphShards.push({
+          x: px, y: py, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed - 40,
+          life: 0.5 + Math.random() * 0.7, size: 3 + Math.random() * 7,
+          spin: Math.random() * 6, color: i % 3 ? PAPER : GOLD,
+        });
+      }
+    } else if (e.type === 'bump') {
+      this.sound('bump');
+      this.shake = Math.max(this.shake, 9);
+      this.toast = { text: 'BUMP!', color: ACCENT, until: this.time + 0.9 };
+      const p = this.project(this.run.plane.x, this.run.plane.y, 2);
+      if (p) {
+        this.floaters.add(p.x + (e.dir || 1) * 60, p.y - 40, 'BUMP', { color: ACCENT, size: 20, life: 0.8 });
+        for (let i = 0; i < 12; i += 1) {
+          const a = Math.random() * Math.PI * 2;
+          this.particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, life: 0.5, max: 0.6, size: 3 + Math.random() * 5, color: i % 2 ? PAPER : ACCENT, spin: Math.random() * 6 });
+        }
+      }
+      this.feedback('miss');
+    } else if (e.type === 'staple') {
+      this.sound('staple');
+      this.shake = Math.max(this.shake, 5);
+      this.toast = { text: 'STAPLED TO THE SKY', color: BLUE, until: this.time + 1.4 };
+      const p = this.project(e.rival.x, e.rival.y, Math.max(1, e.rival.z));
+      if (p) this.floaters.add(p.x, p.y - 40, '+150', { color: GOLD, size: 18, life: 0.9 });
+    } else if (e.type === 'clip') {
+      this.sound('clip');
+      this.toast = { text: 'WING CLIPPED', color: BLUE, until: this.time + 1.4 };
+    } else if (e.type === 'item') {
+      this.itemPulse = 1;
+      this.sound('box');
+    } else if (e.type === 'fire' || e.type === 'drop') {
+      this.sound(e.item === 'stapler' ? 'staple' : 'clip');
+      this.shake = Math.max(this.shake, 4);
     } else if (e.type === 'sector') {
       this.banner = {
         text: e.sector.name.toUpperCase(),
@@ -368,6 +441,14 @@ export class FlightGame {
       sweep('square', 300 + n * 40, 320 + n * 40, 0.08, 0.05);
     } else if (kind === 'go') {
       sweep('square', 620, 940, 0.26, 0.08);
+    } else if (kind === 'staple') {
+      sweep('square', 1400, 240, 0.1, 0.08);
+    } else if (kind === 'clip') {
+      sweep('triangle', 900, 1600, 0.09, 0.06);
+    } else if (kind === 'morph') {
+      sweep('triangle', 300, 900, 0.45, 0.09);
+    } else if (kind === 'bump') {
+      sweep('sawtooth', 200, 60, 0.18, 0.1);
     } else {
       sweep('sine', 300, 90, 0.32, 0.13);
     }
@@ -428,6 +509,16 @@ export class FlightGame {
       s.life -= dt;
     }
     this.sparks = this.sparks.filter((s) => s.life > 0).slice(-120);
+
+    for (const sh of this.morphShards) {
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      sh.vy += 260 * dt;
+      sh.vx *= 0.97;
+      sh.life -= dt;
+    }
+    this.morphShards = this.morphShards.filter((s) => s.life > 0).slice(-80);
+    this.itemPulse = Math.max(0, this.itemPulse - dt * 2.2);
 
     // The plume lives in the corridor behind the plane, not on the canvas: each
     // puff drifts back toward the camera at the run's speed.
@@ -507,6 +598,9 @@ export class FlightGame {
 
   draw() {
     const { ctx, w, h } = this;
+    // Start every frame from a known transform: a stray save in any scene
+    // helper must never leak into the HUD or the next frame.
+    ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     ctx.save();
     if (this.shake > 0.2) {
       ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
@@ -528,11 +622,13 @@ export class FlightGame {
     this.drawHaze();
     this.drawIslands();
     this.drawMountains();
-    this.drawCloudSea();
+    this.drawTerrain();
 
     const sortedClouds = [...this.clouds].sort((a, b) => b.z - a.z);
     for (const c of sortedClouds) this.drawCloud(c);
     this.drawBirds();
+
+    this.drawRivals();
 
     const rings = [...this.run.rings].sort((a, b) => b.z - a.z);
     for (const ring of rings) this.drawRing(ring);
@@ -549,6 +645,8 @@ export class FlightGame {
       else this.drawBox(f.item);
     }
 
+    this.drawClips();
+    this.drawStaples();
     this.drawGuide();
     this.drawTrail();
     this.drawPlane();
@@ -868,17 +966,17 @@ export class FlightGame {
   /* ── course ────────────────────────────────────────────────────────────── */
 
   drawRing(ring) {
-    const { ctx } = this;
-    // A gate level with the camera fills the screen with paper; past the plane
-    // it is behind us, so it stops being drawn rather than ballooning.
-    if (ring.z < 1.2) return;
+    const { ctx, w, h } = this;
+    // A gate level with the camera fills the screen with paper; close enough to
+    // fly through, it stops being drawn rather than ballooning over the HUD.
+    if (ring.z < 4.5) return;
     const c = this.project(ring.x, ring.y, ring.z);
     if (!c || c.s < 1) return;
 
     const next = this.run.nextRing() === ring;
-    // Radius floor in pixels: a far gate that shrinks to a pinprick cannot be
-    // navigated, and this is a course, not a scatter of dots.
-    const outer = Math.max(9, FLIGHT.ringRadius * c.s);
+    // Radius floor in pixels (a far gate cannot shrink to a pinprick) and a
+    // ceiling (a near gate cannot swallow the screen).
+    const outer = Math.min(Math.max(9, FLIGHT.ringRadius * c.s), Math.min(w, h) * 0.34);
     const inner = outer * 0.68;
     const sides = 12;
     const spin = this.time * 0.22 + ring.id * 0.3;
@@ -1009,7 +1107,11 @@ export class FlightGame {
     const x = p.x;
     const y = p.y + bob;
     const alpha = clamp(1 - box.z / 110, 0.2, 1);
-    const tint = box.reward === 'boost' ? GOLD : box.reward === 'fold' ? '#9fd6a4' : '#9fc4f0';
+          const tint = box.reward === 'boost' ? GOLD
+        : box.reward === 'fold' ? '#9fd6a4'
+          : box.reward === 'stapler' ? '#ff9a6c'
+            : box.reward === 'clip' ? '#a8c4ec'
+              : '#9fc4f0';
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1032,7 +1134,12 @@ export class FlightGame {
       ctx.fillStyle = 'rgba(37,42,54,0.7)';
       ctx.font = `800 ${size * 0.95}px ${FONT}`;
       ctx.textAlign = 'center';
-      ctx.fillText(box.reward === 'boost' ? '»' : box.reward === 'fold' ? '⌁' : '+', 0, size * 0.6);
+      const glyph = box.reward === 'boost' ? '»'
+        : box.reward === 'fold' ? '⌁'
+          : box.reward === 'stapler' ? '⊓'
+            : box.reward === 'clip' ? 'Ͻ'
+              : '+';
+      ctx.fillText(glyph, 0, size * 0.6);
     }
     ctx.restore();
   }
@@ -1072,6 +1179,327 @@ export class FlightGame {
     }
   }
 
+  /**
+   * The world under the run. Air keeps the cloud deck; water sectors get a sea
+   * with glitter, crests, islands and boats; land sectors get farmland, hedges,
+   * a road with traffic and a little town. The palette follows the sky so the
+   * two always agree about the time of day.
+   */
+  drawTerrain() {
+    const mode = this.run.mode;
+    if (mode === 'air') {
+      this.drawCloudSea();
+      return;
+    }
+    const { ctx, w, h } = this;
+    const base = this.horizon;
+    const night = this.run.sector().sky === 'night';
+    const storm = this.run.sector().sky === 'storm';
+
+    // Distant shoreline, then the element itself.
+    ctx.save();
+    if (mode === 'water') {
+      const sea = ctx.createLinearGradient(0, base, 0, h);
+      sea.addColorStop(0, night ? '#2a3d5c' : storm ? '#59777f' : '#8fd0e0');
+      sea.addColorStop(0.45, night ? '#22334f' : storm ? '#456a76' : '#4f9fc4');
+      sea.addColorStop(1, night ? '#16233c' : storm ? '#2f4c58' : '#2b7397');
+      ctx.fillStyle = sea;
+      ctx.fillRect(0, base, w, h - base);
+
+      // Sun glitter, a column of broken ellipses under the sun.
+      const sunX = w * 0.76;
+      const travel = this.run.travelled;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 26; i += 1) {
+        const t = i / 26;
+        const y = base + Math.pow(t, 1.7) * (h - base) * 1.02;
+        const wob = Math.sin(travel * 0.6 + i * 1.7) * (8 + t * 26);
+        ctx.globalAlpha = (1 - t) * (night ? 0.18 : 0.5);
+        ctx.fillStyle = night ? '#cfd8ff' : '#fff3c4';
+        ctx.beginPath();
+        ctx.ellipse(sunX + wob, y, 3 + t * 12, 1.4 + t * 3.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Long swells, nearer rows bigger and faster.
+      for (let row = 0; row < 9; row += 1) {
+        const t = (row + ((travel * 3) % 1)) / 9;
+        const y = base + Math.pow(t, 1.8) * (h - base) * 1.05;
+        const amp = 1 + t * 9;
+        ctx.globalAlpha = 0.14 + t * 0.22;
+        ctx.strokeStyle = night ? '#9fb8dd' : '#dff6ff';
+        ctx.lineWidth = 1 + t * 2.4;
+        ctx.beginPath();
+        for (let x = -20; x < w + 40; x += 28) {
+          const y2 = y + Math.sin(x * 0.03 + travel * 2 + row) * amp;
+          if (x === -20) ctx.moveTo(x, y2);
+          else ctx.lineTo(x, y2);
+        }
+        ctx.stroke();
+      }
+      // Foam dashes near the camera.
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = '#ffffff';
+      for (let i = 0; i < 5; i += 1) {
+        const y = h - (i + 1) * 16 - ((travel * 12) % 16);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(((i * 233) % w), y);
+        ctx.lineTo(((i * 233) % w) + 60 + i * 18, y - 3);
+        ctx.stroke();
+      }
+      // A couple of folded sailboats, far apart and tiny.
+      for (let i = 0; i < 3; i += 1) {
+        const bx = ((i * 0.37 + 0.12) * w + Math.sin(travel * 0.2 + i) * 12) % w;
+        const by = base + (0.16 + i * 0.13) * (h - base);
+        const s = 5 + i * 3;
+        facet(ctx, [[bx - s * 1.6, by], [bx + s * 1.6, by], [bx + s * 1.1, by + s * 0.6], [bx - s * 1.1, by + s * 0.6]], { fill: '#fdf6e6', ink: 'rgba(35,39,51,0.35)', width: 1, lit: '#ffffff', dim: '#e2d5b8' });
+        facet(ctx, [[bx, by], [bx, by - s * 2.4], [bx + s * 1.3, by - s * 0.2]], { fill: '#fffaf0', ink: 'rgba(35,39,51,0.3)', width: 1, lit: '#ffffff', dim: '#e7dcc6' });
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Land: a patchwork of fields with hedgerows, a river, a road and a town.
+    const land = ctx.createLinearGradient(0, base, 0, h);
+    land.addColorStop(0, night ? '#2c3b3f' : storm ? '#5f6f57' : '#b9d39b');
+    land.addColorStop(0.5, night ? '#243332' : storm ? '#4f6149' : '#93bf7d');
+    land.addColorStop(1, night ? '#1d2a2a' : storm ? '#40513d' : '#79aa66');
+    ctx.fillStyle = land;
+    ctx.fillRect(0, base, w, h - base);
+
+    const cols = 14;
+    const rows = 10;
+    const travel = this.run.travelled * 0.9;
+    const rowY = (t) => base + Math.pow(t, 1.85) * (h - base) * 1.04;
+
+    ctx.save();
+    // Farmland from above: a grid that narrows into the horizon. Each row has
+    // its own perspective width, so the fields converge instead of reading as
+    // horizontal bands.
+    for (let r = 0; r < rows; r += 1) {
+      const t0 = (r + 0.5) / (rows + 1);
+      const t1 = (r + 1.5) / (rows + 1);
+      const y0 = rowY(t0);
+      const y1 = rowY(t1);
+      if (y1 - y0 < 2) continue;
+      const persp = 0.32 + t0 * 1.5;
+      const cell = (w * 1.35) / cols;
+      const drift = ((travel * (0.5 + t0 * 1.6)) % (cell * 2)) - cell;
+      for (let c = -2; c <= cols + 2; c += 1) {
+        const cx0 = w / 2 + (c - cols / 2) * cell * persp - drift;
+        const cx1 = cx0 + cell * persp + 0.6;
+        if (cx1 < -20 || cx0 > w + 20) continue;
+        const seed = Math.abs((r * 13 + c * 7 + 99) % 9);
+        const palette = night
+          ? ['#2f4438', '#37493c', '#294039', '#3d4d3b', '#334736']
+          : storm
+            ? ['#5f7350', '#6b7d55', '#546b47', '#77855a', '#4d6242']
+            : ['#a9cd82', '#c3da96', '#8fbd72', '#d6dfa2', '#7fb268', '#b7d18a'];
+        const fill = palette[seed % palette.length];
+        facet(ctx, [[cx0, y0], [cx1, y0 - 1], [cx1, y1], [cx0, y1 + 1]], {
+          fill, ink: null, lit: shade(fill, 1.05), dim: shade(fill, 0.94),
+        });
+        // Hedgerow along the top edge of some fields. One line is enough to
+        // turn a colour tile into a field with a boundary.
+        if ((seed + r) % 3 === 0) {
+          ctx.strokeStyle = night ? 'rgba(130,160,120,0.28)' : 'rgba(58,90,52,0.4)';
+          ctx.lineWidth = 0.8 + t0 * 3;
+          ctx.beginPath();
+          ctx.moveTo(cx0, y0);
+          ctx.lineTo(cx1, y0 - 1);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // A river cutting across the middle distance, narrow and winding.
+    const riverY = rowY(0.34);
+    const riverW = 5 + (h - base) * 0.022;
+    ctx.beginPath();
+    ctx.moveTo(-40, riverY);
+    for (let x = -40; x < w + 80; x += 50) {
+      ctx.quadraticCurveTo(x + 25, riverY - 10 + Math.sin(x * 0.012 + travel) * 5, x + 50, riverY);
+    }
+    ctx.lineTo(w + 80, riverY + riverW);
+    for (let x = w + 80; x > -40; x -= 50) {
+      ctx.quadraticCurveTo(x - 25, riverY + riverW - 5, x - 50, riverY + riverW);
+    }
+    ctx.closePath();
+    ctx.fillStyle = night ? '#2d4763' : '#7fc4d8';
+    ctx.fill();
+    ctx.strokeStyle = night ? 'rgba(190,215,255,0.25)' : 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Road with a dashed centre line and a few folded cars, near the camera.
+    const roadY = rowY(0.72);
+    const roadW = 12 + (h - base) * 0.045;
+    ctx.fillStyle = night ? '#3a3b44' : storm ? '#545962' : '#cfcab9';
+    ctx.beginPath();
+    ctx.moveTo(-20, roadY);
+    ctx.lineTo(w + 20, roadY - 5);
+    ctx.lineTo(w + 20, roadY + roadW - 4);
+    ctx.lineTo(-20, roadY + roadW);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.strokeStyle = night ? 'rgba(250,240,210,0.35)' : 'rgba(250,246,232,0.9)';
+    ctx.lineWidth = Math.max(1.2, roadW * 0.05);
+    ctx.setLineDash([12, 11]);
+    ctx.beginPath();
+    ctx.moveTo(-20, roadY + roadW * 0.5);
+    ctx.lineTo(w + 20, roadY + roadW * 0.5 - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (let i = 0; i < 4; i += 1) {
+      const carX = ((i * 0.27 + 0.1) * w + travel * 30 * (i % 2 ? 1 : -1)) % (w + 80) - 40;
+      const carY = roadY + roadW * (i % 2 ? 0.28 : 0.62);
+      const s = 2 + (h - base) * 0.0028;
+      facet(ctx, [[carX - s * 2, carY], [carX + s * 2, carY], [carX + s * 1.6, carY - s * 1.2], [carX - s * 1.6, carY - s * 1.2]], {
+        fill: ['#e4572e', '#3f6fb5', '#fdf6e6', '#6f8f5f'][i % 4], ink: 'rgba(35,39,51,0.4)', width: 1,
+      });
+    }
+
+    // A town: little folded roofs and one windmill, near the horizon.
+    const townY = rowY(0.24);
+    for (let i = 0; i < 7; i += 1) {
+      const bx = ((i * 0.15 + 0.05) * w + Math.sin(i) * 20) % w;
+      const s = 4 + (i % 3) * 2.4;
+      facet(ctx, [[bx - s, townY], [bx + s, townY], [bx + s, townY - s * 0.9], [bx - s, townY - s * 0.9]], { fill: '#f2e8d2', ink: 'rgba(35,39,51,0.35)', width: 1, lit: '#fffaf0', dim: '#dccdb0' });
+      facet(ctx, [[bx - s * 1.2, townY - s * 0.9], [bx, townY - s * 1.8], [bx + s * 1.2, townY - s * 0.9]], { fill: night ? '#6c4b5c' : '#c96a4a', ink: 'rgba(35,39,51,0.4)', width: 1, lit: '#e98a68', dim: '#9e4a30' });
+    }
+    const millX = w * 0.82;
+    facet(ctx, [[millX - 3, townY], [millX + 3, townY], [millX + 2, townY - 22], [millX - 2, townY - 22]], { fill: '#efe3c8', ink: 'rgba(35,39,51,0.4)', width: 1 });
+    ctx.save();
+    ctx.translate(millX, townY - 22);
+    ctx.rotate(travel * 0.08);
+    for (let i = 0; i < 4; i += 1) {
+      ctx.rotate(Math.PI / 2);
+      facet(ctx, [[0, 0], [4, -13], [7, -12], [2, 0]], { fill: '#fdf6e6', ink: 'rgba(35,39,51,0.35)', width: 1 });
+    }
+    ctx.restore();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /** Rival paper planes sharing the lane, with their pins and clips drawn on. */
+  drawRivals() {
+    const { ctx } = this;
+    const colors = ['#e4572e', '#3f6fb5', '#6f8f5f'];
+    for (const [i, r] of this.run.rivals.entries()) {
+      const p = this.project(r.x, r.y, Math.max(0.6, r.z));
+      if (!p || r.z > 190) continue;
+      const s = clamp(p.s * 0.05, 2, 60);
+      const pinned = this.run.t < r.stapledUntil;
+      const clipped = this.run.t < r.clippedUntil;
+      const color = colors[i % colors.length];
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.sin(this.time * 1.8 + r.phase) * 0.12 + (clipped ? r.clipSide * 0.35 : 0));
+      // A folded dart seen from behind: two wings and a tail.
+      facet(ctx, [[0, -s * 1.4], [s * 1.9, s * 0.9], [0, s * 0.35], [-s * 1.9, s * 0.9]], {
+        fill: '#fbf3df', ink: 'rgba(35,39,51,0.55)', width: Math.max(1, s * 0.12), lit: '#ffffff', dim: '#dfd0ae',
+      });
+      facet(ctx, [[0, s * 0.1], [s * 0.8, s * 0.9], [0, s * 0.6], [-s * 0.8, s * 0.9]], {
+        fill: color, ink: 'rgba(35,39,51,0.4)', width: Math.max(1, s * 0.1), lit: shade(color, 1.2), dim: shade(color, 0.8),
+      });
+      if (pinned) {
+        // Pinned: a huge staple through the fuselage, with a chain to the side.
+        ctx.strokeStyle = '#c9d2dc';
+        ctx.lineWidth = Math.max(2, s * 0.28);
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.9, -s * 1.2);
+        ctx.lineTo(s * 0.9, -s * 1.2);
+        ctx.lineTo(s * 0.9, s * 0.2);
+        ctx.moveTo(-s * 0.9, -s * 1.2);
+        ctx.lineTo(-s * 0.9, s * 0.2);
+        ctx.stroke();
+        ctx.setLineDash([3, 5]);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(201,210,220,0.7)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo((r.x > 0 ? 1 : -1) * 240, -s * 3);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (clipped) {
+        ctx.strokeStyle = '#d7e2ea';
+        ctx.lineWidth = Math.max(1.4, s * 0.16);
+        ctx.beginPath();
+        ctx.ellipse((r.clipSide || 1) * s * 1.4, s * 0.35, s * 0.5, s * 0.9, 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // A name tag, so a rival is a who and not a what.
+      if (p.s > 22) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(253,246,231,0.9)';
+        ctx.font = `800 ${Math.max(8, s * 0.4)}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(pinned ? 'STAPLED' : clipped ? 'CLIPPED' : `RIVAL ${i + 1}`, p.x, p.y - s * 1.9);
+        ctx.restore();
+      }
+    }
+  }
+
+  drawStaples() {
+    const { ctx } = this;
+    for (const s of this.run.staples) {
+      const p = this.project(s.x, s.y, Math.max(0.4, s.z));
+      if (!p) continue;
+      const size = clamp(p.s * 0.02, 2, 26);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-0.1);
+      ctx.strokeStyle = '#e8eef6';
+      ctx.lineWidth = Math.max(1.4, size * 0.35);
+      ctx.globalAlpha = clamp(s.life * 2, 0, 1);
+      ctx.beginPath();
+      ctx.moveTo(-size, -size);
+      ctx.lineTo(size, -size);
+      ctx.lineTo(size, size);
+      ctx.moveTo(-size, -size);
+      ctx.lineTo(-size, size);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawClips() {
+    const { ctx } = this;
+    for (const c of this.run.clips) {
+      const p = this.project(c.x, c.y ?? 0, Math.max(0.4, c.z));
+      if (!p) continue;
+      const size = clamp(p.s * 0.03, 2, 34);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.strokeStyle = '#dfe8f2';
+      ctx.lineWidth = Math.max(1.2, size * 0.16);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, size * 0.5, size, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(size * 0.4, size * 0.2, size * 0.34, size * 0.7, 0.3, 0.6, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Morph shards: the paper thrown off by a fold.
+    for (const sh of this.morphShards) {
+      ctx.save();
+      ctx.translate(sh.x, sh.y);
+      ctx.rotate(sh.spin + (1 - sh.life) * 6);
+      ctx.globalAlpha = clamp(sh.life * 1.6, 0, 1);
+      facet(ctx, [[0, -sh.size], [sh.size, sh.size * 0.8], [-sh.size, sh.size * 0.8]], { fill: sh.color, ink: null });
+      ctx.restore();
+    }
+  }
+
   drawPlane() {
     const { ctx, w, h } = this;
     const plane = this.run.plane;
@@ -1094,6 +1522,12 @@ export class FlightGame {
     ctx.translate(w / 2, h * 0.63 + bob);
     ctx.rotate(tilt * 0.55);
     ctx.scale(s, s);
+    // While a fold is running the plane becomes paper for the new shape. Once
+    // the new body has taken over, the airframe is gone rather than a ghost.
+    const hidden = this.run.mode !== 'air' && this.run.morph > 0.55;
+    ctx.globalAlpha = hidden ? 0 : this.run.mode === 'air'
+      ? (this.run.modeFrom === 'air' ? 1 : this.run.morph)
+      : 1 - this.run.morph * 0.94;
 
     if (form.id === 'ball') {
       // A crumpled ball: faceted, lumpy, and much harder to aim.
@@ -1143,14 +1577,25 @@ export class FlightGame {
       facet(ctx, [[-7, -12], [-224, 84], [-186, 124], [0, 74]], { fill: '#ebdfc0', ink: INK, width: 3.5, lit: '#fbf2da', dim: '#cbbb96' });
       facet(ctx, [[7, -12], [224, 84], [186, 124], [0, 74]], { fill: '#fefaf0', ink: INK, width: 3.5, lit: '#ffffff', dim: '#e8dabc' });
       // Wing folds: two creases per wing, the thing that reads as folded paper.
-      ctx.globalAlpha = 0.5;
+      // Keep whatever fade the body is running, or the change of element looks
+      // like two planes on top of each other.
+      const bodyAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = bodyAlpha * 0.5;
       creaseLine(ctx, 7, -10, 150, 92, { alpha: 0.7, width: 1.5 });
       creaseLine(ctx, -7, -10, -150, 92, { alpha: 0.7, width: 1.5 });
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = bodyAlpha;
       facet(ctx, [[-6, -100], [-76, -44], [76, -44], [6, -100]], { fill: '#f8f2e2', ink: INK, width: 3, lit: '#ffffff', dim: '#e0d2b2' });
       facet(ctx, [[0, -128], [11, -32], [0, 104], [-11, -32]], { fill: ACCENT, ink: 'rgba(35,39,51,0.22)', width: 2, lit: '#ff9060', dim: '#c4471c' });
     }
     ctx.restore();
+
+    // Water and land bodies: the plane has folded into a hull or a kart. They
+    // are drawn on top of the fading airframe, so the change reads as a fold.
+    if (this.run.mode !== 'air') {
+      this.drawCraft(this.run.mode, s, bob, tilt);
+    } else if (this.run.morph < 0.99 && this.run.modeFrom !== 'air') {
+      this.drawCraft(this.run.modeFrom, s, bob, tilt, 1 - this.run.morph);
+    }
 
     // The dashboard pennant with the player's name, tied to the tail.
     if (this.avatar) {
@@ -1190,6 +1635,72 @@ export class FlightGame {
       }
       ctx.restore();
     }
+  }
+
+  /** The folded boat or kart the plane becomes, with the fold running through. */
+  drawCraft(mode, s, bob, tilt, alphaOverride = null) {
+    const { ctx, w, h } = this;
+    const alpha = alphaOverride ?? (mode === 'air' ? 0 : this.run.morph);
+    if (alpha <= 0.01) return;
+    const k = this.run.morph;
+    const press = 0.55 + k * 0.45;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(w / 2, h * 0.63 + bob);
+    ctx.rotate(tilt * 0.4);
+    ctx.scale(s, s * press);
+
+    if (mode === 'water') {
+      // A folded paper boat: a hull, a sail and a crease down the middle.
+      const wake = Math.sin(this.time * 3) * 3;
+      facet(ctx, [[-250, 46], [250, 46], [170, 110], [-170, 110]], {
+        fill: '#fdf7e8', ink: INK, width: 4, lit: '#ffffff', dim: '#e3d5b5', shadow: 12,
+      });
+      facet(ctx, [[-250, 46], [250, 46], [220, 74], [-220, 74]], {
+        fill: ACCENT, ink: 'rgba(35,39,51,0.35)', width: 2.4, lit: '#ff9a6c', dim: '#c4471c',
+      });
+      facet(ctx, [[-8, 40], [-8, -150], [130, 30]], {
+        fill: '#fbf4e2', ink: INK, width: 3.4, lit: '#ffffff', dim: '#e6d8b8',
+      });
+      facet(ctx, [[10, 40], [10, -96], [-120, 30]], {
+        fill: '#efe3c8', ink: INK, width: 3.2, lit: '#fdf6e6', dim: '#cbbb98',
+      });
+      creaseLine(ctx, 0, -148, 0, 44, { alpha: 0.5, width: 1.6 });
+      // Wake, in two curls behind the hull.
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 3;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(side * 150, 104);
+        ctx.quadraticCurveTo(side * 230, 120 + wake, side * 320, 108);
+        ctx.stroke();
+      }
+    } else if (mode === 'land') {
+      // A folded kart: a wedge body, four paper wheels and a spoiler.
+      facet(ctx, [[-200, 60], [200, 60], [150, -40], [-150, -40]], {
+        fill: '#fdf7e8', ink: INK, width: 4, lit: '#ffffff', dim: '#e3d5b5', shadow: 12,
+      });
+      facet(ctx, [[-150, -40], [150, -40], [96, -96], [-96, -96]], {
+        fill: ACCENT, ink: 'rgba(35,39,51,0.4)', width: 3, lit: '#ff9a6c', dim: '#c4471c',
+      });
+      facet(ctx, [[-210, -96], [210, -96], [180, -128], [-180, -128]], {
+        fill: '#efe2c6', ink: INK, width: 3, lit: '#fff8ea', dim: '#cdbd9a',
+      });
+      for (const [wx, wy, r] of [[-160, 66, 34], [160, 66, 34], [-160, 8, 26], [160, 8, 26]]) {
+        const spin = this.time * 16;
+        const pts = [];
+        for (let i = 0; i < 8; i += 1) {
+          const a = (i / 8) * Math.PI * 2 + spin;
+          pts.push([wx + Math.cos(a) * r, wy + Math.sin(a) * r * 0.9]);
+        }
+        facet(ctx, pts, { fill: '#f4ecd8', ink: INK, width: 3, lit: '#ffffff', dim: '#d6c8a8' });
+        facet(ctx, [[wx - r * 0.3, wy], [wx, wy - r * 0.3], [wx + r * 0.3, wy], [wx, wy + r * 0.3]], {
+          fill: '#c9bda2', ink: 'rgba(35,39,51,0.3)', width: 1.6,
+        });
+      }
+      creaseLine(ctx, 0, -126, 0, 62, { alpha: 0.45, width: 1.6 });
+    }
+    ctx.restore();
   }
 
   drawParticles() {
@@ -1361,6 +1872,57 @@ export class FlightGame {
     ctx.fillStyle = 'rgba(253,249,240,0.62)';
     ctx.font = `600 ${10 * u}px ${FONT}`;
     ctx.fillText(form.blurb, fx + 16 * u, fy + 60 * u);
+    // Surface strip: the run changes element at sector boundaries, and this is
+    // where the player can see it without looking away from the gates.
+    const mode = MODES[run.mode] || MODES.air;
+    panel(ctx, fx, fy - 40 * u, fw, 32 * u, { fill: 'rgba(37,42,54,0.78)', ink: 'rgba(253,249,240,0.28)', radius: 10 * u, shadowY: 2 * u });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = GOLD;
+    ctx.font = `800 ${9 * u}px ${FONT}`;
+    ctx.fillText('SURFACE', fx + 12 * u, fy - 26 * u);
+    ctx.fillStyle = '#fdf9f0';
+    ctx.font = `800 ${11 * u}px ${FONT}`;
+    ctx.fillText(`${mode.label.toUpperCase()} · ${mode.blurb.toUpperCase()}`, fx + 12 * u, fy - 14 * u);
+
+    // Item slots: what you are carrying from the boxes.
+    const slots = FLIGHT.itemSlots;
+    const sw = 40 * u;
+    for (let i = 0; i < slots; i += 1) {
+      const id = run.inventory[i];
+      const x = w / 2 - (slots * (sw + 8 * u)) / 2 + i * (sw + 8 * u);
+      const y = h - pad - 48 * u;
+      panel(ctx, x, y, sw, sw, {
+        fill: id ? 'rgba(37,42,54,0.9)' : 'rgba(37,42,54,0.35)',
+        ink: id ? PICKUPS[id]?.color || GOLD : 'rgba(253,249,240,0.2)',
+        radius: 10 * u,
+        shadowY: 3 * u,
+      });
+      ctx.textAlign = 'center';
+      if (id === 'stapler') {
+        ctx.strokeStyle = '#ff9a6c';
+        ctx.lineWidth = 2.4 * u;
+        ctx.strokeRect(x + 12 * u, y + 15 * u, 16 * u, 9 * u);
+        ctx.beginPath();
+        ctx.moveTo(x + 15 * u, y + 24 * u);
+        ctx.lineTo(x + 15 * u, y + 30 * u);
+        ctx.stroke();
+      } else if (id === 'clip') {
+        ctx.strokeStyle = '#a8c4ec';
+        ctx.lineWidth = 2 * u;
+        ctx.beginPath();
+        ctx.ellipse(x + sw / 2, y + sw / 2, 6 * u, 10 * u, 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(253,249,240,0.3)';
+        ctx.font = `800 ${11 * u}px ${FONT}`;
+        ctx.fillText('—', x + sw / 2, y + sw * 0.62);
+      }
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(37,42,54,0.6)';
+    ctx.font = `800 ${8.5 * u}px ${FONT}`;
+    ctx.fillText('E · USE', w / 2, h - pad - 63 * u);
+
     // Cooldown ring.
     const cxr = fx + fw - 26 * u;
     const cyr = fy + fh / 2;
@@ -1600,6 +2162,9 @@ export class FlightGame {
       progress: run.gateProgress ? run.gateProgress() : 0,
       combo: run.combo,
       lives: run.lives,
+      mode: run.mode,
+      items: [...run.inventory],
+      bumps: run.bumps,
       live: this.phoneLive(),
     };
   }
