@@ -2,29 +2,36 @@
  * Paper Grand Prix on the big screen.
  *
  * One canvas split into as many views as there are racers: each racer gets a
- * camera, its own pseudo-3D road and its own HUD, so four people on four phones
- * are looking at the same race from four seats. With one phone the empty seats
- * are filled by paper rivals, which keeps the mode playable solo.
+ * camera, its own stretch of circuit and its own HUD, so four people on four
+ * phones are looking at the same race from four seats. With one phone the empty
+ * seats are filled by paper rivals, which keeps the mode playable solo.
  *
- * The road is drawn the old arcade way — bands of ground projected through a
- * single focal length, with the curvature integrated as you look further ahead.
- * Everything is a flat polygon on paper, but the palette, props and lighting
- * are borrowed wholesale from the loudest kart racers: a rainbow circuit, a
- * volcano with lava seams, and a peppermint track.
+ * The circuit is real. `shared/circuit.js` supplies a closed loop of centre-line
+ * samples; this renderer projects them through the camera, so the road bends
+ * exactly where the physics says it bends, and the minimap is the same shape.
  *
- * Powerups are drawn as paper theatre: a wrecking ball on a chain, a cone of
- * flame that chars a rival from the tail forward, and a shredder that turns a
- * plane into confetti.
+ * A lap is three vehicles:
+ *   KART   tarmac, kerbs, grandstands, a drift boost
+ *   GLIDER the ramp launches you; wings out, rings to thread, cloud sea below
+ *   BOAT   splashdown into the harbour; sail trimmed, buoys, lighthouse
+ *
+ * Everything is folded paper: the stands are folded card, the crowd are paper
+ * dolls, the sea is creased tissue, the kart is a paper model with inked edges.
  */
-import { RaceRun, RACE, ITEMS, TRACKS } from '/shared/race.js';
+import { RaceRun, RACE, ITEMS, TRACKS, LEGS, legAt, legProgress } from '/shared/race.js';
+import { CIRCUIT } from '/shared/circuit.js';
 import { MotionReader } from '/shared/motion.js';
 import { PALETTES } from './avatar.js';
 
-const INK = '#232733';
+const INK = '#252a36';
 const PAPER = '#f8f2e2';
 const ACCENT = '#e4572e';
+const GOLD = '#ffc94d';
+const FONT = '"Baloo 2", ui-rounded, system-ui, sans-serif';
 
-const RAINBOW = ['#f5a3a3', '#f6c78e', '#f5e79b', '#a8d8a0', '#9cc7e8', '#b5a6e0'];
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
 
 function folded(ctx, pts, fill, stroke = 'rgba(35,39,51,0.42)', width = 1) {
   if (!pts.length) return;
@@ -32,20 +39,52 @@ function folded(ctx, pts, fill, stroke = 'rgba(35,39,51,0.42)', width = 1) {
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
   ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke(); }
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
 }
 
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const lerp = (a, b, t) => a + (b - a) * t;
+function panel(ctx, x, y, w, h, { fill = PAPER, stroke = 'rgba(35,39,51,0.18)', radius = 10, shadow = 0 } = {}) {
+  if (w <= 0 || h <= 0) return;
+  ctx.save();
+  if (shadow) {
+    ctx.shadowColor = 'rgba(20,22,30,0.28)';
+    ctx.shadowBlur = shadow;
+    ctx.shadowOffsetY = shadow * 0.35;
+  }
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function label(ctx, str, x, y, size, color, align = 'left', weight = 800) {
+  ctx.fillStyle = color;
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  ctx.textAlign = align;
+  ctx.fillText(str, x, y);
+}
 
 export class RaceGame {
-  constructor({ canvas, socket, players = [], track = 'rainbow', onEnd }) {
+  constructor({ canvas, socket, players = [], track = 'harbour', onEnd }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.socket = socket;
     this.onEnd = onEnd;
-    this.trackId = TRACKS.some((t) => t.id === track) ? track : 'rainbow';
+    this.trackId = TRACKS.some((t) => t.id === track) ? track : 'harbour';
 
     this.run = new RaceRun({
       players,
@@ -57,11 +96,12 @@ export class RaceGame {
     this.readers = new Map();
     this.tilts = new Map();
     this.lastPacket = new Map();
-    this.keys = { left: false, right: false };
+    this.keys = { left: false, right: false, drift: false };
     this.mouseTilt = 0;
     this.useMouse = false;
 
     this.particles = [];
+    this.sparks = [];
     this.floaters = [];
     this.flash = 0;
     this.shake = 0;
@@ -72,7 +112,15 @@ export class RaceGame {
     this.overShown = false;
     this.audio = null;
     this.overlay = { count: null, value: 0, lap: 0, lapUntil: 0 };
-    this.standingsUntil = 0;
+    this.legBanner = { text: '', sub: '', until: 0, color: ACCENT };
+    this.folds = new Map();
+    this.legsSeen = new Map(this.run.racers.map((r) => [r.slot, r.leg]));
+    this.legFlash = 0;
+    this.map = CIRCUIT.mapPoints(0.1);
+    this.mapLength = CIRCUIT.length;
+    // Read-only QA handle, like the flight mode's. Drop a grid onto a leg or
+    // inspect a frame from the console without changing the game.
+    window.__race = this;
 
     this.bind();
     this.resize();
@@ -82,6 +130,24 @@ export class RaceGame {
     this.lastFrame = performance.now();
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
+
+    // A QA hook: drop the grid straight onto the sky or the sea to look at a
+    // leg without driving two minutes of tarmac. Never referenced by the game.
+    const q = new URLSearchParams(location.search);
+    const startLeg = LEGS.find((l) => l.id === q.get('leg'));
+    if (startLeg) {
+      this.run.racers.forEach((r, i) => {
+        r.s = startLeg.from + 26 + i * 1.6;
+        r.leg = startLeg.id;
+      });
+      this.legBanner = {
+        text: `LEG ${LEGS.indexOf(startLeg) + 1} · ${startLeg.label.toUpperCase()}`,
+        sub: startLeg.blurb,
+        until: this.time + 2.6,
+        color: startLeg.color,
+      };
+    }
+    this.legsSeen = new Map(this.run.racers.map((r) => [r.slot, r.leg]));
   }
 
   /* ── input ─────────────────────────────────────────────────────────────── */
@@ -92,8 +158,13 @@ export class RaceGame {
       const k = e.key.toLowerCase();
       if (k === 'arrowleft' || k === 'a') this.keys.left = true;
       else if (k === 'arrowright' || k === 'd') this.keys.right = true;
-      else if (k === ' ' || k === 'enter') { e.preventDefault(); this.boost(0); }
-      else if (k === 'f' || k === 'shift') { e.preventDefault(); this.useItem(0); }
+      else if (k === ' ' || k === 'enter') {
+        e.preventDefault();
+        this.boost(0);
+      } else if (k === 'f' || k === 'shift') {
+        e.preventDefault();
+        this.useItem(0);
+      }
     };
     this.onKeyUp = (e) => {
       const k = e.key.toLowerCase();
@@ -148,22 +219,21 @@ export class RaceGame {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.w = Math.max(320, Math.round(rect.width));
     this.h = Math.max(240, Math.round(rect.height));
+    this.dpr = dpr;
     this.canvas.width = Math.round(this.w * dpr);
     this.canvas.height = Math.round(this.h * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   steerOf(racer) {
-    if (racer.human) {
-      if (this.keys.left) return -1;
-      if (this.keys.right) return 1;
-      const live = performance.now() - (this.lastPacket.get(racer.slot) || 0) < 900;
-      if (live) return this.tilts.get(racer.slot) ?? 0;
-      // A lone screen still races: the mouse is a steering wheel.
-      if (this.useMouse) return this.mouseTilt;
-      return 0;
-    }
-    return this.run.input.get(racer.slot)?.steer ?? 0;
+    if (!racer.human) return this.run.input.get(racer.slot)?.steer ?? 0;
+    if (this.keys.left) return -1;
+    if (this.keys.right) return 1;
+    const live = performance.now() - (this.lastPacket.get(racer.slot) || 0) < 900;
+    if (live) return this.tilts.get(racer.slot) ?? 0;
+    // A lone screen still races: the mouse is a steering wheel.
+    if (this.useMouse) return this.mouseTilt;
+    return 0;
   }
 
   boost(slot) {
@@ -214,7 +284,7 @@ export class RaceGame {
       this.ashBurst(e.racer, 30);
     } else if (e.type === 'lap') {
       if (e.slot === 0) this.sound('lap');
-      this.overlay.lap = e.lap;
+      this.overlay.lap = Math.min(this.run.laps, e.lap);
       this.overlay.lapUntil = this.time + 1.6;
     } else if (e.type === 'finish') {
       this.sound('finish');
@@ -223,7 +293,36 @@ export class RaceGame {
       this.overShown = true;
     } else if (e.type === 'boost') {
       if (e.slot === 0) this.sound('boost');
+    } else if (e.type === 'pad') {
+      if (e.slot === 0) {
+        this.sound('pad');
+        this.shake = Math.max(this.shake, 4);
+        this.float(e.racer, 'PAD!', GOLD);
+      }
+      this.driftBurst(e.racer, GOLD, 12);
+    } else if (e.type === 'drift') {
+      if (e.slot === 0) this.sound('drift');
+      this.float(e.racer, 'MINI-TURBO', '#7fc8ff');
+      this.driftBurst(e.racer, '#7fc8ff', 10 + Math.round(e.power * 10));
+    } else if (e.type === 'leg') {
+      const leg = LEGS.find((l) => l.id === e.leg) || LEGS[0];
+              this.folds.set(e.slot, { from: this.lastLegOf(e.slot), to: e.leg, t: 0.85, max: 0.85 });
+        this.legsSeen.set(e.slot, e.leg);
+      if (e.slot === 0) {
+        this.sound('leg');
+        this.legFlash = 0.55;
+        this.legBanner = {
+          text: `LEG ${LEGS.indexOf(leg) + 1} · ${leg.label.toUpperCase()}`,
+          sub: leg.blurb,
+          until: this.time + 2.1,
+          color: leg.color,
+        };
+      }
     }
+  }
+
+  lastLegOf(slot) {
+    return this.legsSeen.get(slot) || 'road';
   }
 
   /** A word that pops over a racer and drifts up. */
@@ -233,11 +332,12 @@ export class RaceGame {
 
   ashBurst(racer, count) {
     for (let i = 0; i < count; i += 1) {
-      const a = Math.random() * Math.PI * 2;
+      const a = Math.random() * TAU;
       const speed = 40 + Math.random() * 200;
       this.particles.push({
         slot: racer.slot,
-        x: 0, y: 0,
+        x: 0,
+        y: 0,
         vx: Math.cos(a) * speed,
         vy: Math.sin(a) * speed - 60,
         life: 0.5 + Math.random() * 0.9,
@@ -246,6 +346,22 @@ export class RaceGame {
         color: i % 4 === 0 ? '#f2a63f' : i % 4 === 1 ? ACCENT : '#3b3b40',
         spin: Math.random() * 6,
         ash: true,
+      });
+    }
+  }
+
+  driftBurst(racer, color, count) {
+    for (let i = 0; i < count; i += 1) {
+      this.sparks.push({
+        slot: racer.slot,
+        x: (Math.random() - 0.5) * 60,
+        y: 30 + Math.random() * 16,
+        vx: (Math.random() - 0.5) * 140,
+        vy: -40 - Math.random() * 120,
+        life: 0.3 + Math.random() * 0.4,
+        max: 0.7,
+        size: 1.5 + Math.random() * 2.6,
+        color,
       });
     }
   }
@@ -290,6 +406,9 @@ export class RaceGame {
     else if (kind === 'lap') sweep('triangle', 520, 780, 0.3, 0.08);
     else if (kind === 'finish') sweep('triangle', 520, 1040, 0.6, 0.09);
     else if (kind === 'boost') sweep('sawtooth', 200, 640, 0.22, 0.05);
+    else if (kind === 'pad') sweep('square', 240, 880, 0.18, 0.06);
+    else if (kind === 'drift') sweep('triangle', 420, 980, 0.24, 0.06);
+    else if (kind === 'leg') sweep('triangle', 300, 760, 0.4, 0.07);
   }
 
   /* ── loop ──────────────────────────────────────────────────────────────── */
@@ -304,7 +423,13 @@ export class RaceGame {
     }
     if (!this.ended) this.run.step(dt);
 
+    for (const [slot, f] of this.folds) {
+      f.t -= dt;
+      if (f.t <= 0) this.folds.delete(slot);
+    }
+
     this.flash = Math.max(0, this.flash - dt * 2.4);
+    this.legFlash = Math.max(0, this.legFlash - dt * 1.8);
     this.shake = Math.max(0, this.shake - dt * 22);
     this.overlay.value = Math.max(0, this.overlay.value - dt);
     for (const p of this.particles) {
@@ -315,6 +440,13 @@ export class RaceGame {
       p.life -= dt;
     }
     this.particles = this.particles.filter((p) => p.life > 0).slice(-220);
+    for (const s of this.sparks) {
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 380 * dt;
+      s.life -= dt;
+    }
+    this.sparks = this.sparks.filter((s) => s.life > 0).slice(-160);
     for (const f of this.floaters) f.life -= dt;
     this.floaters = this.floaters.filter((f) => f.life > 0);
 
@@ -333,8 +465,14 @@ export class RaceGame {
 
   /* ── layout ────────────────────────────────────────────────────────────── */
 
+  /** One camera per human seat. Bots race in the world, not on the sofa. */
+  views() {
+    const humans = this.run.racers.filter((r) => r.human);
+    return humans.length ? humans : [this.run.racers[0]];
+  }
+
   layout() {
-    const n = this.run.racers.length;
+    const n = this.views().length;
     const { w, h } = this;
     if (n <= 1) return [{ x: 0, y: 0, w, h }];
     if (n === 2) {
@@ -356,6 +494,7 @@ export class RaceGame {
 
   draw() {
     const { ctx, w, h } = this;
+    ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     ctx.save();
     if (this.shake > 0.2) {
       ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
@@ -364,14 +503,15 @@ export class RaceGame {
     ctx.fillRect(0, 0, w, h);
 
     const rects = this.layout();
-    this.run.racers.forEach((racer, i) => {
+    const views = this.views();
+    views.forEach((racer, i) => {
       const rect = rects[i];
       if (!rect) return;
       this.drawView(racer, rect, i);
     });
 
     // A seat with no racer holds the running order instead of empty paper.
-    if (this.run.racers.length === 3) {
+    if (views.length === 3) {
       this.drawStandingsCard({ x: w / 2, y: h / 2, w: w / 2, h: h / 2 });
     }
     ctx.restore();
@@ -396,15 +536,23 @@ export class RaceGame {
     ctx.clip();
     ctx.translate(rect.x, rect.y);
 
-    const near = this.roadSamples(racer, rect.w, rect.h);
-    this.drawSky(racer, rect.w, rect.h);
-    this.drawGround(racer, near, rect.w, rect.h);
-    this.drawRoad(racer, near, rect.w, rect.h);
-    this.drawProps(racer, near, rect.w, rect.h);
-    this.drawItemBoxes(racer, near, rect.w, rect.h);
-    this.drawRivals(racer, near, rect.w, rect.h);
-    this.drawOwnPlane(racer, rect.w, rect.h);
+    const frame = this.frame(racer, rect.w, rect.h);
+    this.drawSky(frame, racer);
+    this.drawTrack(frame);
+    this.drawFences(frame);
+    this.drawItemBoxes(frame);
+    this.drawProps(frame);
+    this.drawRivals(frame, racer);
+    this.drawOwnVehicle(frame, racer);
     this.drawViewHud(racer, rect.w, rect.h, index);
+
+    if (this.legFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = this.legFlash * 0.35;
+      ctx.fillStyle = '#fffdf4';
+      ctx.fillRect(0, 0, rect.w, rect.h);
+      ctx.restore();
+    }
     ctx.restore();
 
     // Hard paper frame between seats.
@@ -419,638 +567,1701 @@ export class RaceGame {
     ctx.restore();
   }
 
+  /* ── camera ────────────────────────────────────────────────────────────── */
+
   /**
-   * Project the road ahead into screen space.
+   * Project the circuit ahead of one racer.
    *
-   * `off` is the integrated curvature between the camera and each depth, so a
-   * corner bends the road across the view. Depth samples are squared so the
-   * near road gets the pixels and the far road still reaches the horizon.
+   * The camera sits at the racer's distance around the lap, looking along the
+   * track's tangent; each sample is rotated into that frame and scaled by
+   * perspective. This means corners bend because the circuit bends, not because
+   * a sine wave says so.
    */
-  roadSamples(cam, w, h) {
-    const horizon = h * 0.47;
-    const N = 44;
+  frame(racer, w, h) {
+    const origin = CIRCUIT.pointAt(racer.s);
+    const heading = origin.h;
+    const cos = Math.cos(heading);
+    const sin = Math.sin(heading);
+    const camX = racer.x * 0.55;
+    const leg = legAt(racer.s);
+    const horizon = h * (leg.id === 'air' ? 0.5 : leg.id === 'water' ? 0.47 : 0.455);
+    const N = 56;
     const samples = [];
+    // The road's lateral offset is integrated from the camera along the lap,
+    // using the real heading change. Projecting the raw world position instead
+    // folds a hairpin back through the camera and throws a screen-sized band at
+    // the viewer; integrating keeps a U-turn reading as a U-turn.
     let off = 0;
-    let prev = 0.9;
-    // The road is drawn from a camera that refuses to leave the shoulder. A
-    // racer four metres into the grass still needs to see the road they left.
-    const camX = clamp(cam.x, -RACE.halfWidth * 0.8, RACE.halfWidth * 0.8);
+    let prev = 0;
     for (let i = 1; i <= N; i += 1) {
       const t = i / N;
-      // The nearest band starts four metres out. Starting at the camera makes
-      // the first band twenty times magnified, which turns lane paint into
-      // screen-wide white slabs and every stripe into a colour field.
-      const d = 3 + Math.pow(t, 1.9) * 209;
+      const d = 2 + Math.pow(t, 1.82) * 250;
       const span = d - prev;
-      off += this.curveTerm(cam.s + prev + span * 0.5) * span * 1.15;
+      const mid = racer.s + (prev + d) * 0.5;
+      const dh = wrapAngle(CIRCUIT.headingAt(mid) - heading);
+      off += Math.sin(dh) * span;
       prev = d;
-      const scale = (h * 0.9) / d;
+      const s = racer.s + d;
+      const scale = h / d;
       samples.push({
+        s,
         d,
         off,
         x: w / 2 + (off - camX) * scale,
-        // The nearest band has to run off the bottom of the view, or the racer
-        // appears to be parked on the grass beside the road.
-        y: horizon + (h * 1.5) / d,
-        hw: RACE.halfWidth * scale,
+        y: horizon + (h * 1.32) / d,
         scale,
+        hw: RACE.halfWidth * scale,
+        leg: legAt(s).id,
+        k: CIRCUIT.curvatureAt(s),
       });
     }
-    return { samples, horizon, w, h };
+    return { ctx: this.ctx, racer, camS: racer.s, origin, heading, cos, sin, camX, horizon, samples, w, h, leg, dist: 0 };
   }
 
-  curveTerm(s) {
-    // Mirrors the physics, in the opposite sign: the road bends one way and the
-    // racer is pushed out of the corner the other.
-    return -curveOf(s);
+  /** Project a point at a known distance around the lap, on the same offset. */
+  projectS(frame, s) {
+    const d = this.ahead(frame.camS, s);
+    if (d < 1.5 || d > 248) return null;
+    const samples = frame.samples;
+    let i = 1;
+    while (i < samples.length && samples[i].d < d) i += 1;
+    const b = samples[Math.min(i, samples.length - 1)];
+    const a = samples[Math.max(0, i - 1)];
+    const k = clamp((d - a.d) / Math.max(0.001, b.d - a.d), 0, 1);
+    const off = lerp(a.off, b.off, k);
+    const scale = frame.h / d;
+    return {
+      s,
+      d,
+      off,
+      x: frame.w / 2 + (off - frame.camX) * scale,
+      y: frame.horizon + (frame.h * 1.32) / d,
+      scale,
+      hw: RACE.halfWidth * scale,
+      leg: legAt(s).id,
+      k: CIRCUIT.curvatureAt(s),
+    };
   }
 
-  drawSky(racer, w, h) {
+  ahead(from, to) {
+    return ((to - from) % this.mapLength + this.mapLength) % this.mapLength;
+  }
+
+  /* ── sky ───────────────────────────────────────────────────────────────── */
+
+  drawSky(frame, racer) {
     const { ctx } = this;
+    const { w, h, horizon, leg } = frame;
     const p = this.track.sky;
-    const g = ctx.createLinearGradient(0, 0, 0, h);
+    const g = ctx.createLinearGradient(0, 0, 0, horizon + h * 0.1);
     g.addColorStop(0, p[0]);
-    g.addColorStop(0.55, p[1]);
+    g.addColorStop(0.62, p[1]);
     g.addColorStop(1, p[2]);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
-    const horizon = h * 0.47;
+    // A soft haze along the horizon: without it the cloud sea meets the sky in
+    // a ruled line, which reads as a painted backdrop instead of distance.
+    if (leg.id === 'air' || leg.id === 'water') {
+      const haze = ctx.createLinearGradient(0, horizon - h * 0.02, 0, horizon + h * 0.12);
+      haze.addColorStop(0, 'rgba(255,250,238,0)');
+      haze.addColorStop(0.45, 'rgba(255,250,238,0.55)');
+      haze.addColorStop(1, 'rgba(255,250,238,0)');
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, horizon - h * 0.02, w, h * 0.14);
+    }
+
+    // The sun is pinned to the horizon so it never slides behind the HUD.
+    const sunX = w * 0.74;
+    const sunY = horizon - h * 0.2;
+    ctx.save();
+    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, h * 0.22);
+    glow.addColorStop(0, 'rgba(255,246,214,0.9)');
+    glow.addColorStop(0.35, 'rgba(255,240,196,0.35)');
+    glow.addColorStop(1, 'rgba(255,240,196,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+    folded(ctx, this.foldCircle(sunX, sunY, h * 0.052), 'rgba(255,244,206,0.95)', 'rgba(255,255,255,0.5)', 1);
+    ctx.restore();
+
+    const drift = racer.s * 0.7;
+    this.cloud(w * 0.2 - ((drift * 0.5) % (w * 1.1)), horizon - h * 0.24, h * 0.05, 0.85);
+    this.cloud(w * 0.62 - ((drift * 0.3) % (w * 1.1)), horizon - h * 0.3, h * 0.04, 0.6);
+    this.cloud(w * 1.02 - ((drift * 0.42) % (w * 1.3)), horizon - h * 0.18, h * 0.06, 0.7);
+
+    if (leg.id === 'water') this.drawSeaHorizon(frame);
+    else if (leg.id === 'air') this.drawCloudSea(frame);
+    else {
+      this.drawHills(frame);
+      // On the run-up to the ramp, the horizon itself turns to cloud.
+      const toRamp = this.ahead(frame.camS, LEGS[0].to);
+      if (toRamp < 260) {
+        const fade = clamp(1 - toRamp / 260, 0.2, 0.9);
+        for (let i = 0; i < 5; i += 1) {
+          this.cloud(w * (0.08 + i * 0.21), horizon + h * 0.009 + (i % 2) * h * 0.008, h * (0.028 + (i % 3) * 0.008), fade);
+        }
+      }
+    }
+
     if (this.track.motif === 'rainbow') {
-      const drift = (racer.s * 1.6) % (w * 0.7);
       ctx.save();
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = 0.5;
       for (let band = 0; band < 6; band += 1) {
         ctx.beginPath();
-        ctx.arc(w * 0.5 - drift + w * 0.3, horizon + 10, w * (0.24 - band * 0.028) + 24, Math.PI, Math.PI * 2);
-        ctx.lineWidth = Math.max(5, w * 0.017);
-        ctx.strokeStyle = RAINBOW[band];
+        ctx.arc(w * 0.5 - ((drift * 0.8) % (w * 0.7)), horizon + h * 0.02, h * (0.24 - band * 0.026) + 30, Math.PI, TAU);
+        ctx.lineWidth = Math.max(4, h * 0.016);
+        ctx.strokeStyle = ['#f5a3a3', '#f6c78e', '#f5e79b', '#a8d8a0', '#9cc7e8', '#b5a6e0'][band];
         ctx.stroke();
       }
       ctx.restore();
-      this.paperCloud(w * 0.22 + ((racer.s * 2.2) % w), horizon - h * 0.22, Math.min(w, h) * 0.06);
     } else if (this.track.motif === 'volcano') {
-      const haze = ctx.createRadialGradient(w / 2, horizon, 4, w / 2, horizon, w * 0.6);
-      haze.addColorStop(0, 'rgba(242,129,60,0.55)');
-      haze.addColorStop(1, 'rgba(242,129,60,0)');
-      ctx.fillStyle = haze;
-      ctx.fillRect(0, 0, w, h);
-      for (let i = -1; i < 4; i += 1) {
-        const x = i * w * 0.4 - ((racer.s * 3) % (w * 0.4));
-        folded(ctx, [[x, horizon + 6], [x + w * 0.16, horizon - h * 0.3], [x + w * 0.32, horizon + 6]], '#4a2f3a', 'rgba(20,16,22,0.5)', 1.5);
-        folded(ctx, [[x + w * 0.13, horizon - h * 0.22], [x + w * 0.16, horizon - h * 0.3], [x + w * 0.2, horizon - h * 0.2]], '#f2813c', null);
+      for (let i = -1; i < 5; i += 1) {
+        const x = i * w * 0.33 - ((drift * 1.4) % (w * 0.33));
+        folded(ctx, [[x, horizon + 4], [x + w * 0.14, horizon - h * 0.27], [x + w * 0.3, horizon + 4]], '#4a2f3a', 'rgba(20,16,22,0.5)', 1.5);
+        folded(ctx, [[x + w * 0.11, horizon - h * 0.19], [x + w * 0.14, horizon - h * 0.27], [x + w * 0.18, horizon - h * 0.18]], '#f2813c', null);
       }
-      // Falling paper embers.
-      ctx.save();
-      for (let i = 0; i < 14; i += 1) {
-        const t = (this.time * 22 + i * 37) % (h * 0.6);
-        ctx.globalAlpha = 0.5;
-        ctx.fillStyle = i % 3 ? '#f2a63f' : ACCENT;
-        const x = ((i * 97) % w) + Math.sin(this.time + i) * 8;
-        folded(ctx, [[x, t], [x + 4, t + 6], [x - 3, t + 5]], ctx.fillStyle, null);
-      }
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.globalAlpha = 0.5;
-      for (let i = 0; i < 5; i += 1) {
-        const x = ((i * w * 0.24) - ((racer.s * 2.4) % (w * 0.24)));
-        ctx.fillStyle = i % 2 ? '#f9b6c5' : '#fdd9a8';
+    } else if (this.track.motif === 'candy') {
+      for (let i = 0; i < 4; i += 1) {
+        const x = w * (0.12 + i * 0.26) - ((drift * 0.9) % (w * 0.26));
+        ctx.save();
+        ctx.strokeStyle = i % 2 ? '#c8556a' : '#8fc78f';
+        ctx.lineWidth = Math.max(3, h * 0.008);
         ctx.beginPath();
-        ctx.arc(x, horizon - h * 0.14, w * 0.05, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      // A folded candy cane on the horizon.
-      const cx = w * 0.78;
-      ctx.save();
-      ctx.strokeStyle = '#c8556a';
-      ctx.lineWidth = Math.max(3, w * 0.008);
-      ctx.beginPath();
-      ctx.arc(cx, horizon - h * 0.16, w * 0.05, Math.PI, Math.PI * 2.2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  paperCloud(x, y, size) {
-    const { ctx } = this;
-    folded(ctx, [
-      [x - size, y + size * 0.5], [x - size * 0.6, y - size * 0.2], [x, y + size * 0.1],
-      [x + size * 0.7, y - size * 0.3], [x + size, y + size * 0.55], [x, y + size * 0.7],
-    ], '#fdfaf2', 'rgba(35,39,51,0.16)', 1);
-  }
-
-  drawGround(racer, { samples, horizon }, w, h) {
-    const { ctx } = this;
-    const terrain = this.track.terrain;
-    ctx.fillStyle = terrain;
-    ctx.fillRect(0, horizon, w, h - horizon);
-    for (let i = samples.length - 1; i >= 1; i -= 1) {
-      const far = samples[i];
-      const near = samples[i - 1];
-      const wide = (p) => Math.max(p.hw * 5, w * 1.4);
-      folded(ctx, [
-        [far.x - wide(far), far.y], [far.x + wide(far), far.y],
-        [near.x + wide(near), near.y], [near.x - wide(near), near.y],
-      ], i % 2 ? terrain : this.shade(terrain, 0.9), null);
-    }
-
-    // Haze at the horizon: without it the ground is a flat slab of colour.
-    const hz = ctx.createLinearGradient(0, horizon, 0, horizon + h * 0.14);
-    hz.addColorStop(0, 'rgba(255,248,232,0.55)');
-    hz.addColorStop(1, 'rgba(255,248,232,0)');
-    ctx.fillStyle = hz;
-    ctx.fillRect(0, horizon, w, h * 0.14);
-  }
-
-  shade(hex, k) {
-    const n = parseInt(hex.slice(1), 16);
-    const r = clamp(Math.round(((n >> 16) & 255) * k), 0, 255);
-    const g = clamp(Math.round(((n >> 8) & 255) * k), 0, 255);
-    const b = clamp(Math.round((n & 255) * k), 0, 255);
-    return `rgb(${r},${g},${b})`;
-  }
-
-  /**
-   * The road, band by band.
-   *
-   * Every width here is in metres and multiplied by the band's projection
-   * scale, so rails and lane creases keep the same real width as they come at
-   * the camera. Sizing them off the road's pixel width instead makes a near
-   * band a screen-wide slab, which is what a first pass at this looked like.
-   */
-  drawRoad(racer, { samples }, w, h) {
-    const { ctx } = this;
-    const rainbow = this.track.motif === 'rainbow';
-    const motif = this.track.motif;
-    // A slightly stronger lane line on cream tarmac keeps the speed readable.
-    const paint = rainbow ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.8)';
-
-    for (let i = samples.length - 1; i >= 1; i -= 1) {
-      const far = samples[i];
-      const near = samples[i - 1];
-      const band = Math.floor((racer.s + far.d) / 6);
-      const stripe = band % 2;
-      let fill = this.track.road[stripe];
-      // The rainbow circuit is cream tarmac with rainbow rumble strips, not
-      // striped asphalt: a pastel road swallows the planes and reads as carpet.
-      if (rainbow) fill = stripe ? '#f4e8cd' : '#e9d9b6';
-      else if (motif === 'candy') fill = stripe ? '#fff6f8' : '#ffdbe5';
-      else if (motif === 'volcano') fill = stripe ? '#4a3f52' : '#382f3f';
-
-      folded(ctx, [
-        [far.x - far.hw, far.y], [far.x + far.hw, far.y],
-        [near.x + near.hw, near.y], [near.x - near.hw, near.y],
-      ], fill, null);
-
-      // Rumble strips: half a metre of alternating paper at each rail.
-      const eFar = 0.6 * far.scale;
-      const eNear = 0.6 * near.scale;
-      const rumble = rainbow
-        ? RAINBOW[band % RAINBOW.length]
-        : stripe
-          ? this.track.edge
-          : (motif === 'candy' ? '#ffffff' : motif === 'volcano' ? '#f2a63f' : '#f6efdd');
-      for (const side of [-1, 1]) {
-        folded(ctx, [
-          [far.x + side * far.hw, far.y],
-          [far.x + side * (far.hw - eFar), far.y],
-          [near.x + side * (near.hw - eNear), near.y],
-          [near.x + side * near.hw, near.y],
-        ], rumble, null);
-      }
-
-      // Dashed lane paint, in metres. A short dash at the near band is about
-      // ten pixels wide; a long one is a wall.
-      if (stripe === 0) {
-        for (const lane of [-2.7, 0, 2.7]) {
-          const lf = 0.085 * far.scale;
-          const ln = 0.085 * near.scale;
-          folded(ctx, [
-            [far.x + lane * far.scale - lf, far.y], [far.x + lane * far.scale + lf, far.y],
-            [near.x + lane * near.scale + ln, near.y], [near.x + lane * near.scale - ln, near.y],
-          ], motif === 'volcano' ? 'rgba(255,220,160,0.5)' : paint, null);
-        }
-      }
-
-      // A crisp ink line where the tarmac meets the rumble, so bands read as a
-      // surface with an edge instead of a stack of colour strips.
-      for (const side of [-1, 1]) {
-        const ef = 0.05 * far.scale;
-        const en = 0.05 * near.scale;
-        folded(ctx, [
-          [far.x + side * far.hw, far.y],
-          [far.x + side * far.hw + side * ef, far.y],
-          [near.x + side * near.hw + side * en, near.y],
-          [near.x + side * near.hw, near.y],
-        ], 'rgba(24,20,26,0.35)', null);
-      }
-
-      if (motif === 'volcano' && i % 5 === 0) {
-        // Lava seams on the shoulders, drawn wide so they read from far away.
-        const lwFar = 3.4 * far.scale;
-        const lwNear = 3.4 * near.scale;
-        for (const side of [-1, 1]) {
-          folded(ctx, [
-            [far.x + side * (far.hw + 0.7 * far.scale), far.y],
-            [far.x + side * (far.hw + 0.7 * far.scale + lwFar), far.y],
-            [near.x + side * (near.hw + 0.7 * near.scale + lwNear), near.y],
-            [near.x + side * (near.hw + 0.7 * near.scale), near.y],
-          ], '#f2813c', null);
-        }
+        ctx.arc(x, horizon - h * 0.14, h * 0.045, Math.PI, TAU * 0.95);
+        ctx.stroke();
+        ctx.restore();
       }
     }
+  }
 
-    // A single ink crease where the world meets the road.
+  foldCircle(x, y, r) {
+    const pts = [];
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * TAU;
+      const rr = r * (i % 2 ? 0.93 : 1);
+      pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr]);
+    }
+    return pts;
+  }
+
+  cloud(x, y, size, alpha = 1) {
+    const { ctx } = this;
     ctx.save();
-    ctx.strokeStyle = 'rgba(20,22,28,0.28)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, samples[samples.length - 1].y);
-    ctx.lineTo(w, samples[samples.length - 1].y);
-    ctx.stroke();
+    ctx.globalAlpha = alpha;
+    folded(ctx, [
+      [x - size, y + size * 0.5],
+      [x - size * 0.62, y - size * 0.2],
+      [x - size * 0.1, y + size * 0.05],
+      [x + size * 0.45, y - size * 0.35],
+      [x + size, y + size * 0.5],
+      [x + size * 0.2, y + size * 0.68],
+    ], '#fdfaf2', 'rgba(35,39,51,0.12)', 1);
     ctx.restore();
   }
 
-  /** Road offset and scale at a specific distance ahead, from the sample list. */
-  project(near, ds) {
-    const { samples } = near;
-    let idx = 0;
-    while (idx < samples.length - 1 && samples[idx].d < ds) idx += 1;
-    const a = samples[Math.max(0, idx - 1)];
-    const b = samples[idx];
-    const span = Math.max(0.001, b.d - a.d);
-    const k = clamp((ds - a.d) / span, 0, 1);
-    return {
-      x: lerp(a.x, b.x, k),
-      y: lerp(a.y, b.y, k),
-      scale: lerp(a.scale, b.scale, k),
-      hw: lerp(a.hw, b.hw, k),
-    };
+  drawHills(frame) {
+    const { ctx, w, h, horizon } = frame;
+    const scroll = frame.camS;
+    const layers = [
+      { color: '#a9c790', y: horizon - h * 0.03, amp: h * 0.1, step: w * 0.3, off: scroll * 0.6, alpha: 0.85 },
+      { color: '#8eb473', y: horizon + 1, amp: h * 0.075, step: w * 0.22, off: scroll * 1.1, alpha: 1 },
+    ];
+    for (const layerRef of layers) {
+      ctx.save();
+      ctx.globalAlpha = layerRef.alpha;
+      ctx.fillStyle = layerRef.color;
+      const shift = (layerRef.off % layerRef.step);
+      ctx.beginPath();
+      ctx.moveTo(-layerRef.step, horizon + 6);
+      for (let i = -1; i < Math.ceil(w / layerRef.step) + 2; i += 1) {
+        const baseX = i * layerRef.step - shift;
+        ctx.lineTo(baseX, horizon + 6);
+        ctx.lineTo(baseX + layerRef.step * 0.5, layerRef.y - layerRef.amp * (0.6 + ((i * 37) % 10) / 20));
+        ctx.lineTo(baseX + layerRef.step, horizon + 6);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    // A far town on the hills: the harbour has to feel lived in.
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    for (let i = 0; i < 9; i += 1) {
+      const x = ((i * 97 - scroll * 1.2) % (w + 80)) - 40;
+      const bh = h * (0.014 + ((i * 13) % 5) * 0.004);
+      ctx.fillStyle = i % 2 ? '#f6ecd6' : '#eadfc6';
+      ctx.fillRect(x, horizon - bh, bh * 0.8, bh);
+      folded(ctx, [[x - 2, horizon - bh], [x + bh * 0.4, horizon - bh - bh * 0.5], [x + bh * 0.8 + 2, horizon - bh]], '#c96f5a', null);
+    }
+    ctx.restore();
   }
 
-  drawProps(racer, near, w, h) {
-    const { ctx } = this;
-    const spacing = 96;
-    const base = Math.floor(racer.s / spacing);
-    for (let k = base; k < base + 3; k += 1) {
-      const ds = k * spacing + 40 - racer.s;
-      if (ds < 2 || ds > 190) continue;
-      const p = this.project(near, ds);
-      const tall = p.scale * 3.6;
-      ctx.save();
-      ctx.globalAlpha = clamp(1 - ds / 210, 0.15, 1);
+  drawCloudSea(frame) {
+    const { ctx, w, h, horizon } = frame;
+    const scroll = frame.camS;
+    // A blue-white floor far below the glider, not a flat white slab.
+    const g = ctx.createLinearGradient(0, horizon, 0, h);
+    g.addColorStop(0, '#c8e0f0');
+    g.addColorStop(0.35, '#e2eff8');
+    g.addColorStop(1, '#f6fafc');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, horizon, w, h - horizon);
+    const hz = ctx.createLinearGradient(0, horizon, 0, horizon + h * 0.09);
+    hz.addColorStop(0, 'rgba(255,252,244,0.9)');
+    hz.addColorStop(1, 'rgba(255,252,244,0)');
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, horizon, w, h * 0.09);
 
-      // A chevron board on the outside of the corner. These are the most
-      // reliable speed cue the road has: they arrive, they pass, they repeat.
-      const side = this.curveTerm(racer.s + ds) > 0 ? 1 : -1;
-      const bx = p.x + side * p.hw * 1.42;
-      const bw = p.scale * 1.5;
-      const bh = p.scale * 1.1;
-      if (bw > 3 && ds < 150) {
-        folded(ctx, [[bx - bw * 0.5, p.y], [bx - bw * 0.5, p.y - bh], [bx + bw * 0.5, p.y - bh], [bx + bw * 0.5, p.y]], '#fdf7e6', 'rgba(35,39,51,0.35)', 1);
-        ctx.save();
+    // Rows of cloud tops, each row closer and faster than the last.
+    ctx.save();
+    for (let row = 0; row < 4; row += 1) {
+      const y = horizon + h * (0.035 + row * 0.062);
+      const drift = scroll * (0.28 + row * 0.3);
+      const step = w * (0.24 + row * 0.06);
+      const size = h * (0.018 + row * 0.009);
+      for (let i = -1; i < w / step + 2; i += 1) {
+        const x = i * step - (drift % step);
+        ctx.fillStyle = 'rgba(150,185,210,0.22)';
         ctx.beginPath();
-        ctx.rect(bx - bw * 0.5, p.y - bh, bw, bh);
-        ctx.clip();
-        ctx.strokeStyle = ACCENT;
-        ctx.lineWidth = Math.max(1.2, bw * 0.16);
-        for (let c = 0; c < 3; c += 1) {
-          const cx = bx - bw * 0.4 + c * bw * 0.3;
+        ctx.ellipse(x, y + size * 0.55, size * 1.8, size * 0.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = row === 0 ? 'rgba(255,255,255,0.94)' : '#ffffff';
+        for (let k = 0; k < 3; k += 1) {
           ctx.beginPath();
-          ctx.moveTo(cx, p.y - bh * 0.72);
-          ctx.lineTo(cx - side * -bw * 0.12, p.y - bh * 0.5);
-          ctx.lineTo(cx, p.y - bh * 0.28);
-          ctx.stroke();
+          ctx.arc(x + (k - 1) * size * 0.8, y - (k === 1 ? size * 0.22 : 0), size * (k === 1 ? 1.05 : 0.78), 0, TAU);
+          ctx.fill();
         }
-        ctx.restore();
       }
-      if (this.track.motif === 'rainbow') {
-        // A paper arch, one colour per ring.
-        const colors = RAINBOW;
-        for (let c = 0; c < colors.length; c += 1) {
-          ctx.strokeStyle = colors[c];
-          ctx.lineWidth = Math.max(1.2, p.scale * 0.16);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.hw * (1.16 + c * 0.06), Math.PI, Math.PI * 2);
-          ctx.stroke();
+    }
+    ctx.restore();
+
+    // Paper islands drifting by, each with its own little tree line.
+    for (let i = 0; i < 3; i += 1) {
+      const x = ((i * w * 0.47 - scroll * 0.12) % (w + 240)) - 120;
+      const y = horizon - h * 0.015 - (i % 2) * h * 0.03;
+      const iw = w * (0.07 + i * 0.012);
+      folded(ctx, [[x - iw, y], [x - iw * 0.45, y - iw * 0.12], [x + iw * 0.5, y - iw * 0.1], [x + iw, y + iw * 0.06], [x, y + iw * 0.14]], '#cbd9b0', 'rgba(35,39,51,0.18)', 1);
+      folded(ctx, [[x - iw * 0.2, y - iw * 0.1], [x, y - iw * 0.42], [x + iw * 0.26, y - iw * 0.1]], '#6f9a5d', 'rgba(35,39,51,0.2)', 1);
+    }
+
+    // Birds, high enough to be silhouettes.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(52,62,80,0.4)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 4; i += 1) {
+      const x = w * (0.2 + i * 0.17) + Math.sin(this.time * 0.7 + i) * 10;
+      const y = horizon - h * (0.09 + (i % 2) * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y);
+      ctx.quadraticCurveTo(x - 2, y - 5, x, y);
+      ctx.quadraticCurveTo(x + 2, y - 5, x + 7, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawSeaHorizon(frame) {
+    const { ctx, w, h, horizon } = frame;
+    const g = ctx.createLinearGradient(0, horizon, 0, h);
+    g.addColorStop(0, this.track.sea || '#3d8fae');
+    g.addColorStop(1, '#1f6079');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, horizon, w, h - horizon);
+    // Sun path on the water.
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#ffe9b0';
+    for (let i = 0; i < 8; i += 1) {
+      const y = horizon + 6 + i * h * 0.018;
+      const ww = w * (0.03 + i * 0.012);
+      ctx.fillRect(w * 0.74 - ww / 2, y, ww, 1.6);
+    }
+    ctx.restore();
+    // A far island with a lighthouse, and two boats on the horizon.
+    ctx.save();
+    ctx.globalAlpha = 0.7;
+    folded(ctx, [[w * 0.58, horizon + 2], [w * 0.64, horizon - h * 0.035], [w * 0.7, horizon - h * 0.05], [w * 0.76, horizon - h * 0.02], [w * 0.81, horizon + 2]], '#7f9d7d', null);
+    ctx.fillStyle = '#f6efe0';
+    ctx.fillRect(w * 0.695, horizon - h * 0.088, Math.max(1.5, w * 0.004), h * 0.038);
+    ctx.fillStyle = '#d9503f';
+    ctx.fillRect(w * 0.695, horizon - h * 0.082, Math.max(1.5, w * 0.004), h * 0.008);
+    ctx.fillStyle = 'rgba(255,235,170,0.9)';
+    ctx.fillRect(w * 0.694, horizon - h * 0.09, Math.max(2, w * 0.006), h * 0.004);
+    for (const [bx, scale] of [[w * 0.3, 1], [w * 0.42, 0.65]]) {
+      const by = horizon - h * 0.004;
+      folded(ctx, [[bx - 12 * scale, by], [bx + 12 * scale, by], [bx + 8 * scale, by + 4], [bx - 8 * scale, by + 4]], '#f8f2e2', null);
+      folded(ctx, [[bx, by], [bx, by - 22 * scale], [bx + 14 * scale, by - 3]], '#fffaf0', 'rgba(35,39,51,0.2)', 0.8);
+    }
+    ctx.restore();
+
+    // Gulls.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(35,39,51,0.45)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 4; i += 1) {
+      const x = w * (0.18 + i * 0.15) + Math.sin(this.time * 0.6 + i) * 8;
+      const y = horizon - h * (0.1 + (i % 2) * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y);
+      ctx.quadraticCurveTo(x - 2, y - 4, x, y);
+      ctx.quadraticCurveTo(x + 2, y - 4, x + 6, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* ── track surface ─────────────────────────────────────────────────────── */
+
+  drawTrack(frame) {
+    const { ctx, w, h, samples, horizon } = frame;
+    for (let i = samples.length - 1; i >= 1; i -= 1) {
+      const far = samples[i];
+      const near = samples[i - 1];
+      this.drawBand(frame, far, near);
+    }
+    // The nearest band is stretched to the bottom edge so the road never
+    // appears to stop under the kart.
+    const first = samples[0];
+    if (first && first.y < h + 8) {
+      this.drawBand(frame, first, { ...first, y: h + 30, hw: first.hw * 1.12 });
+    }
+
+    // Haze at the horizon: without it the ground is a flat slab of colour.
+    const hz = ctx.createLinearGradient(0, horizon, 0, horizon + h * 0.12);
+    hz.addColorStop(0, 'rgba(255,248,232,0.55)');
+    hz.addColorStop(1, 'rgba(255,248,232,0)');
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, horizon, w, h * 0.12);
+  }
+
+  drawBand(frame, far, near) {
+    const { ctx, w } = frame;
+    const leg = far.leg;
+    // far.y is higher up the screen than near.y; the other way round means a
+    // degenerate sample and nothing worth filling.
+    if (near.y <= far.y) return;
+
+    if (leg === 'air') {
+      this.drawAirBand(frame, far, near);
+      return;
+    }
+
+    if (leg === 'water') {
+      this.drawWaterBand(frame, far, near);
+      return;
+    }
+
+    // ── grass, in wide bands that run off both sides ──
+    const wide = (p) => Math.max(p.hw * 9, w * 1.8);
+    ctx.fillStyle = Math.floor(far.s / 8) % 2 ? this.track.terrain : shade(this.track.terrain, 0.94);
+    ctx.beginPath();
+    ctx.moveTo(far.x - wide(far), far.y);
+    ctx.lineTo(far.x + wide(far), far.y);
+    ctx.lineTo(near.x + wide(near), near.y);
+    ctx.lineTo(near.x - wide(near), near.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // ── tarmac ──
+    const stripe = Math.floor(far.s / 7) % 2;
+    folded(ctx, [
+      [far.x - far.hw, far.y],
+      [far.x + far.hw, far.y],
+      [near.x + near.hw, near.y],
+      [near.x - near.hw, near.y],
+    ], stripe ? this.track.road[0] : this.track.road[1], null);
+
+    // A subtle crown: the middle of the road catches a little more light, and
+    // the two racing lines are worn a shade darker.
+    folded(ctx, [
+      [far.x - far.hw * 0.4, far.y],
+      [far.x + far.hw * 0.4, far.y],
+      [near.x + near.hw * 0.4, near.y],
+      [near.x - near.hw * 0.4, near.y],
+    ], 'rgba(255,255,255,0.04)', null);
+    for (const lane of [-1.3, 1.3]) {
+      folded(ctx, [
+        [far.x + (lane - 0.35) * far.scale, far.y],
+        [far.x + (lane + 0.35) * far.scale, far.y],
+        [near.x + (lane + 0.35) * near.scale, near.y],
+        [near.x + (lane - 0.35) * near.scale, near.y],
+      ], 'rgba(20,22,28,0.05)', null);
+    }
+
+    // ── kerbs ──
+    const kerb = 0.62;
+    const kFar = kerb * far.scale;
+    const kNear = kerb * near.scale;
+    const kerbColor = Math.floor(far.s / 5) % 2 ? this.track.edge : '#f8f1e0';
+    for (const side of [-1, 1]) {
+      folded(ctx, [
+        [far.x + side * far.hw, far.y],
+        [far.x + side * (far.hw - kFar), far.y],
+        [near.x + side * (near.hw - kNear), near.y],
+        [near.x + side * near.hw, near.y],
+      ], kerbColor, null);
+    }
+
+    // White edge line just inside the kerb.
+    const lwFar = 0.12 * far.scale;
+    const lwNear = 0.12 * near.scale;
+    for (const side of [-1, 1]) {
+      folded(ctx, [
+        [far.x + side * (far.hw - kFar - lwFar), far.y],
+        [far.x + side * (far.hw - kFar - lwFar * 2), far.y],
+        [near.x + side * (near.hw - kNear - lwNear * 2), near.y],
+        [near.x + side * (near.hw - kNear - lwNear), near.y],
+      ], 'rgba(255,255,255,0.75)', null);
+    }
+
+    // Lane paint: three lanes, dashed, sized in metres so the dashes keep
+    // their proportions all the way to the horizon.
+    if (Math.floor(far.s / 9) % 2 === 0) {
+      for (const lane of [-1.95, 0, 1.95]) {
+        const dFar = 0.1 * far.scale;
+        const dNear = 0.1 * near.scale;
+        folded(ctx, [
+          [far.x + lane * far.scale - dFar, far.y],
+          [far.x + lane * far.scale + dFar, far.y],
+          [near.x + lane * near.scale + dNear, near.y],
+          [near.x + lane * near.scale - dNear, near.y],
+        ], 'rgba(255,255,255,0.6)', null);
+      }
+    }
+    // A thin dark seam where the tarmac meets the kerb.
+    for (const side of [-1, 1]) {
+      const sf = 0.06 * far.scale;
+      const sn = 0.06 * near.scale;
+      folded(ctx, [
+        [far.x + side * (far.hw - kFar), far.y],
+        [far.x + side * (far.hw - kFar - sf), far.y],
+        [near.x + side * (near.hw - kNear - sn), near.y],
+        [near.x + side * (near.hw - kNear), near.y],
+      ], 'rgba(20,22,28,0.28)', null);
+    }
+
+    // Start / finish checkers wherever the band crosses a lap boundary.
+    const lapFar = Math.floor(far.s / this.mapLength);
+    const lapNear = Math.floor(near.s / this.mapLength);
+    if (lapFar !== lapNear) {
+      const cols = 12;
+      const rows = 2;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const k0 = r / rows;
+          const k1 = (r + 1) / rows;
+          const x0 = far.x - far.hw + (c / cols) * far.hw * 2;
+          const x1 = far.x - far.hw + ((c + 1) / cols) * far.hw * 2;
+          const nx0 = near.x - near.hw + (c / cols) * near.hw * 2;
+          const nx1 = near.x - near.hw + ((c + 1) / cols) * near.hw * 2;
+          folded(ctx, [
+            [x0 + (nx0 - x0) * k0, far.y + (near.y - far.y) * k0],
+            [x1 + (nx1 - x1) * k0, far.y + (near.y - far.y) * k0],
+            [x1 + (nx1 - x1) * k1, far.y + (near.y - far.y) * k1],
+            [x0 + (nx0 - x0) * k1, far.y + (near.y - far.y) * k1],
+          ], (r + c) % 2 ? '#f8f2e2' : '#252a36', null);
         }
-      } else if (this.track.motif === 'volcano') {
-        folded(ctx, [[p.x - p.hw * 1.4, p.y], [p.x - p.hw * 1.2, p.y - tall], [p.x - p.hw * 0.9, p.y]], '#4a2f3a', 'rgba(20,16,22,0.4)', 1);
-        folded(ctx, [[p.x + p.hw * 0.9, p.y], [p.x + p.hw * 1.2, p.y - tall * 1.3], [p.x + p.hw * 1.45, p.y]], '#4a2f3a', 'rgba(20,16,22,0.4)', 1);
-      } else {
-        // Folded lollipops.
-        for (const side of [-1, 1]) {
-          const x = p.x + side * p.hw * 1.35;
-          ctx.strokeStyle = '#fff6f8';
-          ctx.lineWidth = Math.max(1, p.scale * 0.08);
-          ctx.beginPath();
-          ctx.moveTo(x, p.y);
-          ctx.lineTo(x, p.y - tall);
-          ctx.stroke();
-          folded(ctx, [[x, p.y - tall - 8], [x + 12, p.y - tall + 6], [x, p.y - tall + 20], [x - 12, p.y - tall + 6]], side > 0 ? '#f9b6c5' : '#fdd9a8', 'rgba(35,39,51,0.3)', 1);
-        }
+      }
+    }
+  }
+
+  drawAirBand(frame, far, near) {
+    const { ctx } = frame;
+    // No ground up here — just a faint dotted line marking the racing line.
+    // The dots must be sized in pixels, not in road-widths: a near band's
+    // half-width is thousands of pixels and turns a "puff" into a paper sail.
+    if (far.d > 32 && Math.floor(far.s / 15) % 2 === 0) {
+      const size = clamp(far.d * 0.016, 1.2, 4);
+      folded(ctx, [
+        [far.x, far.y - size],
+        [far.x + size, far.y],
+        [far.x, far.y + size],
+        [far.x - size, far.y],
+      ], 'rgba(255,253,244,0.55)', null);
+    }
+  }
+
+  drawWaterBand(frame, far, near) {
+    const { ctx, w } = frame;
+    const wide = (p) => Math.max(p.hw * 9, w * 1.8);
+    const sea = this.track.sea || '#3d8fae';
+    ctx.fillStyle = Math.floor(far.s / 9) % 2 ? sea : shade(sea, 0.93);
+    ctx.beginPath();
+    ctx.moveTo(far.x - wide(far), far.y);
+    ctx.lineTo(far.x + wide(far), far.y);
+    ctx.lineTo(near.x + wide(near), near.y);
+    ctx.lineTo(near.x - wide(near), near.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // The channel: a calmer strip of water between two foam lines.
+    folded(ctx, [
+      [far.x - far.hw, far.y],
+      [far.x + far.hw, far.y],
+      [near.x + near.hw, near.y],
+      [near.x - near.hw, near.y],
+    ], 'rgba(255,255,255,0.1)', null);
+
+    // A hairline of foam at each edge — wide enough to read, thin enough not
+    // to look like a ski slope.
+    for (const side of [-1, 1]) {
+      const fw = 0.16 * far.scale;
+      const nw = 0.16 * near.scale;
+      folded(ctx, [
+        [far.x + side * far.hw, far.y],
+        [far.x + side * (far.hw - fw), far.y],
+        [near.x + side * (near.hw - nw), near.y],
+        [near.x + side * near.hw, near.y],
+      ], 'rgba(255,255,255,0.75)', null);
+    }
+
+    // Crests, drawn small and often so the channel moves.
+    if (Math.floor(far.s / 6) % 2 === 0) {
+      const size = Math.max(1, Math.min(far.hw * 0.04, 9));
+      ctx.save();
+      ctx.globalAlpha = 0.32;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(0.8, Math.min(size * 0.3, 3));
+      for (const off of [-0.5, 0.25]) {
+        ctx.beginPath();
+        ctx.moveTo(far.x + far.hw * off - size * 1.6, far.y);
+        ctx.quadraticCurveTo(far.x + far.hw * off, far.y - size * 1.9, far.x + far.hw * off + size * 1.6, far.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Dashed centre line of the harbour channel.
+    if (Math.floor(far.s / 8) % 2 === 0) {
+      const dFar = 0.12 * far.scale;
+      const dNear = 0.12 * near.scale;
+      folded(ctx, [
+        [far.x - dFar, far.y], [far.x + dFar, far.y],
+        [near.x + dNear, near.y], [near.x - dNear, near.y],
+      ], 'rgba(255,255,255,0.5)', null);
+    }
+  }
+
+  /* ── scenery ───────────────────────────────────────────────────────────── */
+
+  /** A white trackside fence: posts every 13 m and two rails between them. */
+  drawFences(frame) {
+    const { ctx } = this;
+    const step = 13;
+    const start = Math.ceil(frame.camS / step) * step;
+    for (let s = start; s < frame.camS + 190; s += step) {
+      if (legAt(s).id !== 'road') continue;
+      const a = this.projectS(frame, s);
+      const b = this.projectS(frame, s + step);
+      if (!a || !b || a.d < 3) continue;
+      ctx.save();
+      ctx.globalAlpha = clamp(1 - (a.d - 150) / 60, 0.12, 1);
+      for (const side of [-1, 1]) {
+        const ax = a.x + side * (a.hw + a.scale * 1.5);
+        const bx = b.x + side * (b.hw + b.scale * 1.5);
+        const ay = a.y - a.scale * 1.15;
+        const by = b.y - b.scale * 1.15;
+        ctx.strokeStyle = 'rgba(248,242,226,0.85)';
+        ctx.lineWidth = Math.max(0.8, a.scale * 0.07);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + a.scale * 0.36);
+        ctx.lineTo(bx, by + b.scale * 0.36);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(248,242,226,0.92)';
+        ctx.fillRect(ax - a.scale * 0.05, ay, Math.max(1, a.scale * 0.1), a.scale * 1.25);
       }
       ctx.restore();
     }
   }
 
-  drawItemBoxes(racer, near, w, h) {
+  drawPine(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * p.hw * 2.3;
+    const hgt = p.scale * 5.6;
+    if (hgt < 6) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 170) / 80, 0.12, 1);
+    ctx.fillStyle = '#6b4f33';
+    ctx.fillRect(x - p.scale * 0.1, p.y - hgt * 0.22, Math.max(1, p.scale * 0.2), hgt * 0.22);
+    for (let i = 0; i < 3; i += 1) {
+      const base = p.y - hgt * (0.18 + i * 0.26);
+      const half = p.scale * (1.45 - i * 0.32);
+      folded(ctx, [[x - half, base], [x, base - hgt * 0.36], [x + half, base]], i % 2 ? '#4f8450' : '#5e9560', 'rgba(35,39,51,0.18)', 1);
+    }
+    ctx.restore();
+  }
+
+  drawPad(frame, pad) {
+    const p = this.projectS(frame, pad.s);
+    if (!p) return;
+    const { ctx } = this;
+    const wdt = p.scale * 2.1;
+    const hgt = p.scale * 2.6;
+    if (hgt < 3) return;
+    const x = p.x + pad.x * p.scale;
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    for (let i = 0; i < 3; i += 1) {
+      const y = p.y - i * hgt * 0.34;
+      folded(ctx, [
+        [x - wdt / 2, y],
+        [x, y - hgt * 0.32],
+        [x + wdt / 2, y],
+        [x + wdt * 0.3, y - hgt * 0.02],
+        [x, y - hgt * 0.2],
+        [x - wdt * 0.3, y - hgt * 0.02],
+      ], i === 0 ? '#ffd75e' : '#ffc94d', null);
+    }
+    ctx.restore();
+  }
+
+  drawChevronBoard(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * p.hw * 1.55;
+    const wdt = p.scale * 2.6;
+    const hgt = p.scale * 1.25;
+    if (hgt < 3) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 170) / 80, 0.12, 1);
+    ctx.fillStyle = '#3a3244';
+    ctx.fillRect(x - p.scale * 0.08, p.y - hgt * 0.4, Math.max(1, p.scale * 0.16), hgt * 0.4);
+    folded(ctx, [[x - wdt / 2, p.y - hgt], [x + wdt / 2, p.y - hgt], [x + wdt / 2, p.y], [x - wdt / 2, p.y]], '#f8f2e2', 'rgba(35,39,51,0.4)', Math.max(0.6, p.scale * 0.05));
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = Math.max(1, hgt * 0.18);
+    for (let i = 0; i < 3; i += 1) {
+      const cx = x - wdt * 0.26 + i * wdt * 0.24;
+      ctx.beginPath();
+      ctx.moveTo(cx - side * wdt * 0.09, p.y - hgt * 0.72);
+      ctx.lineTo(cx + side * wdt * 0.05, p.y - hgt * 0.5);
+      ctx.lineTo(cx - side * wdt * 0.09, p.y - hgt * 0.28);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawProps(frame) {
+    const props = [];
+    const camS = frame.camS;
+    const push = (s, d, draw) => {
+      if (d > 2 && d < 250) props.push({ d, draw });
+    };
+
+    // Start gantry and the grandstands that line the main straight.
+    for (const s of [48, 12, 92, 138]) {
+      const d = this.ahead(camS, s);
+      if (d < 3 || d > 240) continue;
+      if (s === 48) push(s, d, () => this.drawGantry(frame, s));
+      else push(s, d, () => this.drawGrandstand(frame, s, s % 92 === 46 ? 1 : -1));
+    }
+
+    // The ramp at the end of the tarmac, and the quay where the sea ends.
+    for (const leg of LEGS) {
+      if (leg.id === 'road') {
+        const d = this.ahead(camS, leg.to);
+        if (d > 2 && d < 220) props.push({ d, draw: () => this.drawRamp(frame, leg.to) });
+      }
+
+      if (leg.id === 'air') {
+        const d = this.ahead(camS, leg.to);
+        if (d > 2 && d < 220) props.push({ d, draw: () => this.drawSplash(frame, leg.to) });
+      }
+    }
+
+    // Palms and advertising, only alongside the tarmac.
+    for (let s = Math.ceil(camS / 38) * 38; s < camS + 240; s += 38) {
+      const d = this.ahead(camS, s);
+      if (legAt(s).id !== 'road') continue;
+      if (s % 76 < 2) continue;
+      push(s, d, () => this.drawPalm(frame, s, s % 76 < 38 ? 1 : -1));
+    }
+    for (let s = Math.ceil(camS / 72) * 72; s < camS + 240; s += 72) {
+      const d = this.ahead(camS, s);
+      if (legAt(s).id !== 'road') continue;
+      push(s, d, () => this.drawBoard(frame, s, Math.round(s / 72) % 2 ? 1 : -1, Math.round(s / 72) % 3));
+    }
+
+    // Painted boost pads: the one bit of the track that gives something back.
+    for (const pad of this.run.pads) {
+      const d = this.ahead(camS, pad.s);
+      if (d > 3 && d < 180) props.push({ d, draw: () => this.drawPad(frame, pad) });
+    }
+
+    // Tyre stacks lean on the outside of every real corner.
+    for (let s = Math.ceil(camS / 26) * 26; s < camS + 220; s += 26) {
+      const d = this.ahead(camS, s);
+      const p = this.projectS(frame, s);
+      if (!p || p.leg !== 'road' || Math.abs(p.k) < 0.023) continue;
+      push(s, d, () => this.drawTyres(frame, s, -Math.sign(p.k)));
+      if (Math.round(s / 26) % 2 === 0) {
+        push(s, d, () => this.drawChevronBoard(frame, s, -Math.sign(p.k)));
+      }
+    }
+
+    // Pines and palms behind the fence give the straights a skyline.
+    for (let s = Math.ceil(camS / 47) * 47; s < camS + 240; s += 47) {
+      if (legAt(s).id !== 'road') continue;
+      push(s, this.ahead(camS, s), () => this.drawPine(frame, s, Math.round(s / 47) % 2 ? 1 : -1));
+    }
+
+    // Sky rings and harbour buoys.
+    const air = LEGS[1];
+    for (let s = air.from + 92; s < air.to - 20; s += 62) {
+      const d = this.ahead(camS, s);
+      if (d > 2 && d < 220) props.push({ d, draw: () => this.drawRing(frame, s) });
+    }
+    const water = LEGS[2];
+    for (let s = water.from + 24; s < water.to + 24; s += 44) {
+      const d = this.ahead(camS, s);
+      if (d > 2 && d < 220) props.push({ d, draw: () => this.drawBuoys(frame, s) });
+    }
+    {
+      const lighthouse = water.from + 70;
+      const d = this.ahead(camS, lighthouse);
+      if (d > 45 && d < 240) props.push({ d, draw: () => this.drawLighthouse(frame, lighthouse) });
+      const quay = water.to;
+      const dq = this.ahead(camS, quay);
+      if (dq > 2 && dq < 240) props.push({ d: dq, draw: () => this.drawQuay(frame, quay) });
+    }
+
+    props.sort((a, b) => b.d - a.d);
+    for (const prop of props) prop.draw();
+  }
+
+  drawGantry(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const hw = p.hw * 1.28;
+    const top = p.y - p.scale * 7.2;
+    const post = Math.max(2, p.scale * 0.5);
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 150) / 120, 0.15, 1);
+
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#2c3040';
+      ctx.fillRect(p.x + side * hw - post / 2, top, post, p.y - top);
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(p.x + side * hw - post / 2, top, post * 0.3, p.y - top);
+    }
+    // Banner with a checkered border and the league wordmark.
+    const bh = Math.max(8, p.scale * 1.5);
+    panel(ctx, p.x - hw, top, hw * 2, bh, { fill: '#2c3040', radius: 2, shadow: 6 });
+    const check = Math.max(2, bh * 0.22);
+    for (let c = 0; c < Math.floor((hw * 2) / check); c += 1) {
+      if (c % 2 === 0) continue;
+      ctx.fillStyle = c % 4 === 0 ? PAPER : '#e9ddc4';
+      ctx.fillRect(p.x - hw + c * check, top + bh - check, check, check);
+    }
+    const fs = Math.max(6, bh * 0.58);
+    label(ctx, 'PAPER LEAGUE', p.x, top + bh * 0.64, fs, PAPER, 'center');
+    // Five start lights.
+    const lightR = Math.max(1.5, bh * 0.11);
+    for (let i = 0; i < 5; i += 1) {
+      const lx = p.x - lightR * 6 + i * lightR * 3;
+      const ly = top - lightR * 1.8;
+      ctx.beginPath();
+      ctx.arc(lx, ly, lightR, 0, TAU);
+      ctx.fillStyle = this.run.state === 'racing' ? '#6fe08c' : i < Math.ceil(this.run.countdown) ? '#ff5a4e' : '#4b4f5a';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawGrandstand(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * p.hw * 2.05;
+    const wdt = p.scale * 22;
+    const hgt = p.scale * 7;
+    if (wdt < 8 || p.d < 22) return;
+    const y = p.y;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 160) / 100, 0.15, 1);
+
+    // The stepped card of the stand.
+    panel(ctx, x - wdt / 2, y - hgt, wdt, hgt, { fill: '#efe4cc', radius: Math.max(1, hgt * 0.04), shadow: 4 });
+    const rows = 5;
+    for (let r = 0; r < rows; r += 1) {
+      const ry = y - hgt + (r / rows) * hgt * 0.82;
+      ctx.fillStyle = r % 2 ? 'rgba(37,42,54,0.1)' : 'rgba(37,42,54,0.04)';
+      ctx.fillRect(x - wdt / 2, ry, wdt, (hgt / rows) * 0.82);
+      // The crowd: little folded people, in team colours.
+      const perRow = Math.max(6, Math.round(wdt / Math.max(2.5, p.scale * 0.42)));
+      for (let c = 0; c < perRow; c += 1) {
+        const cx = x - wdt / 2 + ((c + 0.5) / perRow) * wdt;
+        const cy = ry + (hgt / rows) * 0.42;
+        const size = Math.max(0.8, p.scale * 0.1);
+        ctx.fillStyle = ['#e4572e', '#3f7fb5', '#f0c04a', '#6a9f5c', '#d9d3c4'][(c + r * 3 + Math.round(s)) % 5];
+        ctx.beginPath();
+        ctx.arc(cx, cy, size, 0, TAU);
+        ctx.fill();
+      }
+    }
+    // Roof and flags.
+    ctx.fillStyle = '#c8556a';
+    ctx.fillRect(x - wdt / 2 - p.scale * 0.3, y - hgt - p.scale * 0.5, wdt + p.scale * 0.6, Math.max(2, p.scale * 0.5));
+    ctx.fillStyle = '#2c3040';
+    ctx.fillRect(x - wdt / 2, y - hgt - p.scale * 0.5, wdt, Math.max(1, p.scale * 0.16));
+    for (let f = 0; f < 3; f += 1) {
+      const fx = x - wdt * 0.4 + f * wdt * 0.4;
+      ctx.strokeStyle = 'rgba(37,42,54,0.5)';
+      ctx.lineWidth = Math.max(0.6, p.scale * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(fx, y - hgt - p.scale * 0.5);
+      ctx.lineTo(fx, y - hgt - p.scale * 1.4);
+      ctx.stroke();
+      folded(ctx, [
+        [fx, y - hgt - p.scale * 1.4],
+        [fx + p.scale * 0.8, y - hgt - p.scale * 1.2],
+        [fx, y - hgt - p.scale * 1.0],
+      ], ['#e4572e', '#f0c04a', '#3f7fb5'][f], null);
+    }
+    ctx.restore();
+  }
+
+  drawPalm(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * p.hw * 1.55;
+    const hgt = p.scale * 6.4;
+    if (hgt < 6) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 180) / 90, 0.1, 1);
+    ctx.strokeStyle = '#8a6a45';
+    ctx.lineWidth = Math.max(1, p.scale * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(x, p.y);
+    ctx.quadraticCurveTo(x + side * p.scale * 0.35, p.y - hgt * 0.55, x + side * p.scale * 0.2, p.y - hgt);
+    ctx.stroke();
+    const tx = x + side * p.scale * 0.2;
+    const ty = p.y - hgt;
+    for (let i = 0; i < 6; i += 1) {
+      const a = -Math.PI / 2 + (i / 5 - 0.5) * 2.4;
+      const len = p.scale * (1.8 + (i % 2) * 0.5);
+      folded(ctx, [
+        [tx, ty],
+        [tx + Math.cos(a) * len, ty + Math.sin(a) * len * 0.62],
+        [tx + Math.cos(a + 0.35) * len * 0.55, ty + Math.sin(a + 0.35) * len * 0.4],
+      ], i % 2 ? '#5f9e5c' : '#79b56c', 'rgba(35,39,51,0.15)', 1);
+    }
+    ctx.restore();
+  }
+
+  drawBoard(frame, s, side, variant) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * p.hw * 1.72;
+    const wdt = p.scale * 3.4;
+    const hgt = p.scale * 1.5;
+    if (hgt < 3) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 180) / 90, 0.1, 1);
+    ctx.fillStyle = '#3a3244';
+    ctx.fillRect(x - p.scale * 0.12, p.y - hgt * 0.6, p.scale * 0.24, hgt * 0.6);
+    const words = ['FOLD', 'STAPLE', 'CREASE'];
+    folded(ctx, [[x - wdt / 2, p.y - hgt], [x + wdt / 2, p.y - hgt], [x + wdt / 2, p.y], [x - wdt / 2, p.y]], variant === 0 ? '#f4e3c4' : variant === 1 ? '#e4572e' : '#3f7fb5', 'rgba(35,39,51,0.4)', Math.max(0.6, p.scale * 0.05));
+    label(ctx, words[variant], x, p.y - hgt * 0.32, Math.max(3, hgt * 0.4), variant === 1 ? PAPER : INK, 'center');
+    ctx.restore();
+  }
+
+  drawTyres(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + side * (p.hw + p.scale * 1.0);
+    const r = Math.max(1.5, p.scale * 0.55);
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 170) / 90, 0.12, 1);
+    for (let i = 0; i < 3; i += 1) {
+      const yy = p.y - r * 1.6 * i - r;
+      ctx.beginPath();
+      ctx.ellipse(x, yy, r, r * 0.72, 0, 0, TAU);
+      ctx.fillStyle = i % 2 ? '#2b2b31' : '#36363d';
+      ctx.fill();
+      ctx.strokeStyle = '#e9ddc4';
+      ctx.lineWidth = Math.max(0.5, r * 0.13);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawRing(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    if (p.d < 22) return;
+    // A gate has to stay a gate: close up, it is clamped rather than allowed
+    // to swallow the view.
+    const r = Math.min(p.hw * 1.35, Math.min(frame.w, frame.h) * 0.2);
+    if (r < 4) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 170) / 100, 0.15, 1) * clamp((p.d - 22) / 16, 0, 1);
+    ctx.translate(p.x, p.y - r * 0.85);
+    ctx.rotate(Math.sin(this.time * 0.5 + s) * 0.05);
+    for (let i = 0; i < 2; i += 1) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r - i * r * 0.09, (r - i * r * 0.09) * 0.62, 0, 0, TAU);
+      ctx.strokeStyle = i ? 'rgba(255,255,255,0.85)' : '#3f8fc4';
+      ctx.lineWidth = Math.max(1.5, r * 0.11);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.92, r * 0.57, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawBuoys(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const r = Math.max(1.4, p.scale * 0.36);
+    for (const side of [-1, 1]) {
+      const x = p.x + side * (p.hw + r * 1.5);
+      ctx.save();
+      ctx.globalAlpha = clamp(1 - (p.d - 170) / 80, 0.12, 1);
+      folded(ctx, [
+        [x, p.y - r * 2.4],
+        [x + r * 0.8, p.y - r * 0.6],
+        [x + r * 0.5, p.y],
+        [x - r * 0.5, p.y],
+        [x - r * 0.8, p.y - r * 0.6],
+      ], side > 0 ? '#e4572e' : '#f3e3c6', 'rgba(35,39,51,0.4)', Math.max(0.5, r * 0.14));
+      ctx.strokeStyle = 'rgba(37,42,54,0.45)';
+      ctx.lineWidth = Math.max(0.5, r * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(x, p.y - r * 2.4);
+      ctx.lineTo(x, p.y - r * 3.4);
+      ctx.stroke();
+      ctx.fillStyle = GOLD;
+      ctx.fillRect(x, p.y - r * 3.4, r * 0.9, r * 0.5);
+      ctx.restore();
+    }
+  }
+
+  drawLighthouse(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + p.hw * 3.4;
+    const hgt = p.scale * 13;
+    const wdt = p.scale * 1.7;
+    if (hgt < 8) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 180) / 90, 0.2, 1);
+    // Rock.
+    folded(ctx, [[x - wdt * 2.2, p.y], [x - wdt * 0.6, p.y - hgt * 0.32], [x + wdt * 1.4, p.y - hgt * 0.28], [x + wdt * 2.4, p.y]], '#6d6a63', 'rgba(20,22,28,0.3)', 1);
+    // Tower with red bands.
+    for (let i = 0; i < 5; i += 1) {
+      const y0 = p.y - hgt * 0.3 - (i / 5) * hgt * 0.6;
+      const y1 = p.y - hgt * 0.3 - ((i + 1) / 5) * hgt * 0.6;
+      folded(ctx, [[x - wdt * 0.5, y0], [x + wdt * 0.5, y0], [x + wdt * 0.42, y1], [x - wdt * 0.42, y1]], i % 2 ? '#f4e6cd' : '#d9503f', null);
+    }
+    ctx.fillStyle = '#2c3040';
+    ctx.fillRect(x - wdt * 0.55, p.y - hgt * 0.95, wdt * 1.1, hgt * 0.06);
+    ctx.fillStyle = 'rgba(255,226,150,0.95)';
+    ctx.fillRect(x - wdt * 0.3, p.y - hgt * 0.9, wdt * 0.6, hgt * 0.05);
+    ctx.restore();
+  }
+
+  drawRamp(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const hw = p.hw;
+    const lip = p.y - p.scale * 2.8;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 190) / 80, 0.15, 1);
+
+    // Clouds ahead of the lip, so the road dissolves into sky rather than
+    // ending against a flat cream band.
+    for (let i = 0; i < 4; i += 1) {
+      this.cloud(p.x + (i - 1.5) * hw * 0.7, lip - p.scale * (0.5 + (i % 2) * 0.4), Math.max(6, p.scale * 1.2), 0.8);
+    }
+
+    // The deck, tilted away from the camera.
+    folded(ctx, [
+      [p.x - hw * 1.15, p.y],
+      [p.x + hw * 1.15, p.y],
+      [p.x + hw * 0.82, lip],
+      [p.x - hw * 0.82, lip],
+    ], '#e9dcc2', '#252a36', Math.max(1, p.scale * 0.06));
+    // Chevrons running up the deck.
+    for (let i = 0; i < 4; i += 1) {
+      const k = (i + 0.5) / 4;
+      const y = p.y + (lip - p.y) * k;
+      const half = hw * (1.12 - k * 0.3);
+      folded(ctx, [
+        [p.x - half, y], [p.x, y - p.scale * 0.5], [p.x + half, y],
+        [p.x + half * 0.75, y + p.scale * 0.12], [p.x, y - p.scale * 0.28], [p.x - half * 0.75, y + p.scale * 0.12],
+      ], i % 2 ? '#e4572e' : '#ffd75e', null);
+    }
+    // Side rails.
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = '#2c3040';
+      ctx.lineWidth = Math.max(1.5, p.scale * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(p.x + side * hw * 1.18, p.y);
+      ctx.lineTo(p.x + side * hw * 0.84, lip);
+      ctx.stroke();
+      for (let i = 0; i < 3; i += 1) {
+        const k = (i + 0.5) / 3;
+        ctx.fillStyle = '#f8f2e2';
+        ctx.fillRect(p.x + side * hw * (1.18 - k * 0.34) - p.scale * 0.05, p.y + (lip - p.y) * k, Math.max(1, p.scale * 0.1), p.scale * 0.7);
+      }
+    }
+    // Checkered lip.
+    const check = Math.max(3, p.scale * 0.5);
+    const lipH = Math.max(2, p.scale * 0.42);
+    for (let i = 0; i < Math.floor((hw * 1.64) / check); i += 1) {
+      ctx.fillStyle = i % 2 ? '#252a36' : '#f8f2e2';
+      ctx.fillRect(p.x - hw * 0.82 + i * check, lip - lipH, check, lipH);
+    }
+    label(ctx, 'LAUNCH', p.x, lip - lipH - p.scale * 0.4, Math.max(5, p.scale * 0.6), PAPER, 'center');
+    ctx.restore();
+  }
+
+  drawSplash(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const r = p.hw * 1.5;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 190) / 80, 0.15, 1);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(1.2, p.scale * 0.12);
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r, r * 0.3, 0, 0, TAU);
+    ctx.stroke();
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * TAU;
+      folded(ctx, [
+        [p.x + Math.cos(a) * r * 0.9, p.y + Math.sin(a) * r * 0.22],
+        [p.x + Math.cos(a) * r * 1.2, p.y - p.scale * 1.4 - Math.sin(a) * p.scale * 0.4],
+        [p.x + Math.cos(a) * r * 1.05, p.y + Math.sin(a) * r * 0.3],
+      ], i % 2 ? 'rgba(255,255,255,0.8)' : 'rgba(220,245,250,0.65)', null);
+    }
+    ctx.restore();
+  }
+
+  drawQuay(frame, s) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const hw = p.hw;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (p.d - 190) / 80, 0.15, 1);
+    // A stone harbour wall the sea runs into.
+    ctx.fillStyle = '#b9ac93';
+    ctx.fillRect(p.x - hw * 2.6, p.y - p.scale * 0.6, hw * 5.2, p.scale * 0.6);
+    for (let i = 0; i < 16; i += 1) {
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.16)' : 'rgba(37,42,54,0.12)';
+      ctx.fillRect(p.x - hw * 2.6 + i * (hw * 5.2 / 16), p.y - p.scale * 0.6, hw * 5.2 / 16, p.scale * 0.6);
+    }
+    ctx.fillStyle = '#e4572e';
+    ctx.fillRect(p.x - hw * 2.6, p.y - p.scale * 0.72, hw * 5.2, Math.max(1, p.scale * 0.12));
+    ctx.restore();
+  }
+
+  /* ── objects on the course ─────────────────────────────────────────────── */
+
+  drawItemBoxes(frame) {
     const { ctx } = this;
     for (const box of this.run.boxes) {
-      const ds = box.s - racer.s;
-      if (ds < 1 || ds > 170) continue;
+      const d = this.ahead(frame.camS, box.s);
+      if (d < 2 || d > 190) continue;
       if (this.run.t - box.takenAt < 9) continue;
-      const p = this.project(near, ds);
-      const size = Math.max(3, p.scale * 0.85);
+      const p = this.projectS(frame, box.s);
+      if (!p) continue;
+      if (d < 8) continue;
+      const size = clamp(p.scale * 0.85, 3, Math.min(frame.w, frame.h) * 0.042);
       const x = p.x + box.x * p.scale;
-      const y = p.y - size * 1.1;
+      const y = p.y - size * 1.5;
       const bob = Math.sin(this.time * 3 + box.id) * size * 0.18;
       const tilt = Math.sin(this.time * 1.7 + box.id) * 0.14;
       ctx.save();
       ctx.translate(x, y + bob);
       ctx.rotate(tilt);
-      ctx.globalAlpha = clamp(1 - ds / 200, 0.35, 1);
-      folded(ctx, [[-size, -size], [0, -size * 1.35], [size, -size], [size, size], [0, size * 1.35], [-size, size]], '#fff8e8', 'rgba(35,39,51,0.55)', Math.max(1, size * 0.1));
-      folded(ctx, [[-size * 0.55, -size * 0.55], [0, -size * 0.85], [size * 0.55, -size * 0.55], [0, size * 0.85]], this.track.accent, null);
-      ctx.fillStyle = '#fffdf6';
-      ctx.font = `800 ${Math.max(6, size * 1.1)}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('?', 0, size * 0.35);
+      ctx.globalAlpha = clamp(1 - (d - 150) / 60, 0.25, 1);
+      folded(ctx, [
+        [-size, -size], [0, -size * 1.35], [size, -size], [size, size], [0, size * 1.35], [-size, size],
+      ], '#fff8e8', 'rgba(35,39,51,0.55)', Math.max(1, size * 0.1));
+      folded(ctx, [
+        [-size * 0.55, -size * 0.55], [0, -size * 0.85], [size * 0.55, -size * 0.55], [0, size * 0.85],
+      ], box.leg === 'air' ? '#3f8fc4' : box.leg === 'water' ? '#2f8f8a' : this.track.accent, null);
+      label(ctx, '?', 0, size * 0.3, Math.max(5, size * 1.1), '#fffdf6', 'center');
       ctx.restore();
     }
   }
 
-  drawRivals(racer, near, w, h) {
+  drawRivals(frame, racer) {
     const mine = racer.s;
     const others = this.run.racers
       .filter((r) => r !== racer)
-      .map((r) => ({ r, ds: r.s - mine }))
-      .filter((o) => o.ds > 6 && o.ds < 175)
-      .sort((a, b) => b.ds - a.ds);
+      .map((r) => ({ r, d: this.ahead(mine, r.s) }))
+      .filter((o) => o.d > 7 && o.d < 190)
+      .sort((a, b) => b.d - a.d);
 
-    for (const { r, ds } of others) {
-      const p = this.project(near, Math.max(1, ds));
+    for (const { r, d } of others) {
+      const p = this.projectS(frame, r.s);
+      if (!p) continue;
       const x = p.x + r.x * p.scale;
-      const size = clamp(p.scale * 0.5, 6, 120);
-      const y = p.y - size * 0.45;
-      const burning = this.run.t < r.burnUntil;
-      const stunned = this.run.t < r.stunUntil;
-      ctxSave(this.ctx, () => {
-        this.ctx.globalAlpha = clamp(1 - ds / 210, 0.2, 1);
-        this.planeSprite(x, y, size, r, { burning, stunned });
-        this.ctx.fillStyle = 'rgba(248,242,226,0.92)';
-        this.ctx.font = `700 ${Math.max(6, size * 0.3)}px ui-sans-serif, system-ui, sans-serif`;
-        this.ctx.textAlign = 'center';
-        this.ctx.fillText(r.name.slice(0, 9), x, y - size * 0.85);
+      // A rival is 2.4 m wide. Capped, so a kart tucked under the camera does
+      // not become a wall of paper across the screen.
+      const size = clamp(p.scale * 1.2, 4, Math.min(frame.w, frame.h) * 0.17);
+      const y = p.y - size * 0.55;
+      const leg = legAt(r.s);
+      const fold = this.folds.get(r.slot);
+      this.ctx.save();
+      this.ctx.globalAlpha = clamp((d - 7) / 8, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
+      this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
+      // Name tags are screen furniture, not part of the world: they keep a
+      // readable size even when a rival fills half the view.
+      const tag = r.name.slice(0, 9).toUpperCase();
+      const tagSize = clamp(size * 0.26, 8, 14);
+      this.ctx.font = `700 ${tagSize}px ${FONT}`;
+      const tw = this.ctx.measureText(tag).width;
+      panel(this.ctx, x - tw / 2 - 4, y - size * 1.28, tw + 8, tagSize + 6, {
+        fill: 'rgba(248,242,226,0.92)', radius: 4, shadow: 0,
       });
+      label(this.ctx, tag, x, y - size * 1.28 + tagSize + 1, tagSize, INK, 'center', 700);
+      this.ctx.restore();
 
-      // The chain: a wrecking ball on a swinging tether.
-      if (this.run.t < r.ballUntil) {
-        const swing = Math.sin(this.run.t * 7.2) * 2.8;
-        const bp = this.project(near, Math.max(1, ds + 1.2));
-        const bx = bp.x + (r.x + swing) * bp.scale;
-        const by = bp.y - bp.scale * 1.5;
-        this.ctx.save();
-        this.ctx.strokeStyle = 'rgba(35,39,51,0.7)';
-        this.ctx.lineWidth = Math.max(1, size * 0.05);
-        this.ctx.beginPath();
-        this.ctx.moveTo(x, y - size * 0.2);
-        this.ctx.lineTo(bx, by);
-        this.ctx.stroke();
-        folded(this.ctx, [[bx, by - size * 0.32], [bx + size * 0.32, by], [bx, by + size * 0.32], [bx - size * 0.32, by]], '#5c6b7a', INK, Math.max(1, size * 0.06));
-        this.ctx.restore();
-      }
-
-      // A live flamethrower, aimed down the road ahead of the rival.
-      if (this.run.t < r.flameUntil) {
-        const tip = this.project(near, Math.max(1, ds + 11));
-        const tx = tip.x + r.x * tip.scale;
-        const ty = tip.y - tip.scale * 0.6;
-        this.ctx.save();
-        this.ctx.globalAlpha = 0.85;
-        folded(this.ctx, [[x - size * 0.2, y], [tx, ty], [x + size * 0.2, y]], '#f2a63f', 'rgba(228,87,46,0.6)', 1);
-        folded(this.ctx, [[x - size * 0.1, y], [tx, ty * 0.999 + 2], [x + size * 0.1, y]], '#ffd27a', null);
-        this.ctx.restore();
-      }
+      // The weapons read from behind: a swung ball, a flame cone.
+      if (this.run.t < r.ballUntil) this.drawBallTail(frame, r, size);
+      if (this.run.t < r.flameUntil) this.drawFlame(frame, r, size);
     }
   }
 
-  drawOwnPlane(racer, w, h) {
+  drawBallTail(frame, r, size) {
+    const p = this.projectS(frame, r.s + 1.4);
+    if (!p) return;
+    const swing = Math.sin(this.run.t * 7.2) * 2.8;
+    const bx = p.x + (r.x + swing) * p.scale;
+    const by = p.y - p.scale * 1.4;
     const { ctx } = this;
-    const size = Math.min(w, h) * 0.19;
-    const bob = Math.sin(this.time * 7 + racer.bobPhase) * size * 0.03;
-    const lean = this.steerOf(racer);
-    const burning = this.run.t < racer.burnUntil;
-    const stunned = this.run.t < racer.stunUntil;
-    this.planeSprite(w / 2 + lean * size * 0.18, h * 0.82 + bob, size, racer, { burning, stunned, own: true });
+    ctx.save();
+    ctx.strokeStyle = 'rgba(35,39,51,0.65)';
+    ctx.lineWidth = Math.max(1, size * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(p.x + r.x * p.scale, p.y - size * 0.6);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    folded(ctx, [[bx, by - size * 0.4], [bx + size * 0.4, by], [bx, by + size * 0.4], [bx - size * 0.4, by]], '#5c6b7a', INK, Math.max(1, size * 0.06));
+    ctx.restore();
+  }
 
-    // Flamethrower cone from our own nose.
-    if (this.run.t < racer.flameUntil) {
-      const t = this.time * 14;
+  drawFlame(frame, r, size) {
+    const p = this.projectS(frame, r.s + 9);
+    if (!p) return;
+    const { ctx } = this;
+    const x = p.x + r.x * p.scale;
+    const y = p.y - p.scale * 0.4;
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    folded(ctx, [
+      [p.x + r.x * p.scale - size * 0.25, p.y - size * 0.4],
+      [x, y],
+      [p.x + r.x * p.scale + size * 0.25, p.y - size * 0.4],
+    ], '#f2a63f', 'rgba(228,87,46,0.6)', 1);
+    ctx.restore();
+  }
+
+  /* ── vehicles ──────────────────────────────────────────────────────────── */
+
+  drawOwnVehicle(frame, racer) {
+    const { ctx, w, h } = frame;
+    const leg = legAt(racer.s);
+    const size = Math.min(w, h) * (leg.id === 'air' ? 0.24 : leg.id === 'water' ? 0.26 : 0.235);
+    const steer = this.steerOf(racer);
+    const bob = Math.sin(this.time * 6 + racer.bobPhase) * size * 0.025;
+    const x = w / 2 + steer * size * 0.16;
+    const y = h * 0.845 + bob;
+    const fold = this.folds.get(racer.slot);
+
+    // A ground shadow that tracks the kart, not the paper. A glider has no
+    // ground to cast one onto; a boat gets a ripple instead.
+    if (leg.id !== 'air') {
       ctx.save();
-      for (let i = 0; i < 5; i += 1) {
-        const spread = (i - 2) * size * 0.12;
-        const length = size * (1.6 + Math.sin(t + i) * 0.25);
-        folded(ctx, [
-          [w / 2 + spread * 0.4, h * 0.78],
-          [w / 2 + spread, h * 0.78 - length],
-          [w / 2 + spread * 0.5 + size * 0.09, h * 0.8 - length * 0.55],
-        ], i % 3 === 0 ? '#ffd27a' : i % 3 === 1 ? '#f2813c' : ACCENT, 'rgba(35,39,51,0.15)', 1);
+      ctx.globalAlpha = leg.id === 'water' ? 0.16 : 0.25;
+      ctx.fillStyle = leg.id === 'water' ? '#0b2e3c' : '#10131a';
+      ctx.beginPath();
+      ctx.ellipse(w / 2 + steer * size * 0.12, h * 0.9, size * 0.7, size * 0.12, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Speed streaks at the edges of the view, never over the vehicle.
+    if (racer.v > 24) {
+      ctx.save();
+      ctx.globalAlpha = clamp((racer.v - 24) / 55, 0, 0.3);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 10; i += 1) {
+        const side = i % 2 ? 1 : -1;
+        const t = ((this.time * 1.4 + i * 0.13) % 1);
+        const yy = h * (0.2 + t * 0.6);
+        const xx = w / 2 + side * (w * (0.18 + t * 0.28) + Math.sin(i * 3.1) * w * 0.05);
+        ctx.beginPath();
+        ctx.moveTo(xx, yy);
+        ctx.lineTo(xx + side * (12 + t * 26), yy + 26 + t * 30);
+        ctx.stroke();
       }
       ctx.restore();
     }
 
+    this.vehicleSprite(leg.id, x, y, size, racer, {
+      own: true,
+      steer,
+      fold,
+      drift: racer.drift,
+      boosting: this.time - racer.boostAt < 0.9,
+      number: racer.slot + 1,
+    });
+
+    // Wake and spray for the sailing leg.
+    if (leg.id === 'water') {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      for (let i = 0; i < 4; i += 1) {
+        const yy = h * 0.885 + i * size * 0.055;
+        const half = size * (0.75 + i * 0.18);
+        ctx.lineWidth = Math.max(1, 2.4 - i * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(w / 2 - half, yy);
+        ctx.quadraticCurveTo(w / 2, yy - size * 0.05, w / 2 + half, yy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (racer.drift > 0.45) {
+      for (let i = 0; i < 4; i += 1) {
+        const side = i % 2 ? 1 : -1;
+        ctx.save();
+        ctx.globalAlpha = 0.35 + Math.random() * 0.4;
+        ctx.fillStyle = racer.drift > 0.85 ? '#7fc8ff' : '#ffd27a';
+        ctx.beginPath();
+        ctx.arc(w / 2 + side * size * 0.55 + (Math.random() - 0.5) * 8, h * 0.88 + Math.random() * 10, 1 + Math.random() * 2.6, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (this.run.t < racer.flameUntil) {
+      const t = this.time * 14;
+      for (let i = 0; i < 5; i += 1) {
+        const spread = (i - 2) * size * 0.12;
+        const length = size * (1.2 + Math.sin(t + i) * 0.22);
+        folded(ctx, [
+          [w / 2 + spread * 0.4, h * 0.86],
+          [w / 2 + spread, h * 0.86 - length],
+          [w / 2 + spread * 0.5 + size * 0.08, h * 0.88 - length * 0.55],
+        ], i % 3 === 0 ? '#ffd27a' : i % 3 === 1 ? '#f2813c' : ACCENT, 'rgba(35,39,51,0.12)', 1);
+      }
+    }
+
     if (this.run.t < racer.ballUntil) {
-      const swing = Math.sin(this.run.t * 7.2) * size * 0.55;
+      const swing = Math.sin(this.run.t * 7.2) * size * 0.7;
       const bx = w / 2 + swing;
-      const by = h * 0.72 + Math.abs(swing) * 0.25;
+      const by = h * 0.74 + Math.abs(swing) * 0.2;
       ctx.save();
       ctx.strokeStyle = 'rgba(35,39,51,0.8)';
       ctx.lineWidth = Math.max(1.5, size * 0.05);
       ctx.beginPath();
-      ctx.moveTo(w / 2, h * 0.8 - size * 0.2);
+      ctx.moveTo(w / 2, h * 0.84 - size * 0.2);
       ctx.lineTo(bx, by);
       ctx.stroke();
-      folded(ctx, [[bx, by - size * 0.3], [bx + size * 0.3, by], [bx, by + size * 0.3], [bx - size * 0.3, by]], '#5c6b7a', INK, 2);
+      folded(ctx, [[bx, by - size * 0.32], [bx + size * 0.32, by], [bx, by + size * 0.32], [bx - size * 0.32, by]], '#5c6b7a', INK, 2);
       ctx.strokeStyle = 'rgba(255,255,255,0.5)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(bx, by, size * 0.17, 0, Math.PI * 2);
+      ctx.arc(bx, by, size * 0.17, 0, TAU);
       ctx.stroke();
       ctx.restore();
     }
   }
 
   /**
-   * One paper plane. Burning is a four-stage read: charred fill, flame tongues
-   * along the leading edge, embers, then a curl of ash where the wing was.
+   * The vehicle for a leg, drawn from behind. The fold between legs is a paper
+   * trick: the old model squashes to a crease while the new one unfolds out of
+   * it, so the kart never simply pops into a boat.
    */
-  planeSprite(x, y, size, racer, { burning = false, stunned = false, own = false, mirror = false } = {}) {
+  vehicleSprite(leg, x, y, size, racer, { own = false, steer = 0, fold = null, drift = 0, boosting = false, number = 1 } = {}) {
     const { ctx } = this;
+    const pal = PALETTES[(racer.avatar?.palette ?? 0) % PALETTES.length];
     ctx.save();
     ctx.translate(x, y);
-    if (stunned) ctx.rotate(Math.sin(this.time * 26) * 0.35);
-    if (mirror) ctx.scale(-1, -1);
-    ctx.scale(size / 100, size / 100);
-
-    // Every racer flies their own stock, so four planes in four corners are
-    // four different colours instead of four identical white darts.
-    const pal = PALETTES[(racer.avatar?.palette ?? 0) % PALETTES.length];
-    const paper = burning ? '#2f2a2a' : pal.paper;
-    const shade = burning ? '#463736' : pal.shade;
-    const ink = burning ? '#1a1616' : INK;
-    const accent = burning ? '#8a3b22' : pal.accent;
-
-    // Wings first, then the fuselage over them.
-    folded(ctx, [[-6, -8], [-96, 40], [-78, 58], [0, 34]], shade, ink, 3);
-    folded(ctx, [[6, -8], [96, 40], [78, 58], [0, 34]], burning ? '#3a2f2d' : pal.paper, ink, 3);
-    folded(ctx, [[0, -66], [20, 24], [0, 62], [-20, 24]], paper, ink, 3.5);
-    folded(ctx, [[-4, -56], [-34, -22], [34, -22], [4, -56]], burning ? '#332b2a' : shade, ink, 2.4);
-    folded(ctx, [[0, -66], [6, -14], [0, 62], [-6, -14]], accent, 'rgba(35,39,51,0.25)', 1.6);
-
-    if (burning) {
-      const t = this.time * 13;
-
-      // The sheet is eaten from the outside in: scorch rings creep toward the
-      // nose, each one a little hotter than the last.
-      for (let i = 0; i < 3; i += 1) {
-        const k = (i + 1) / 4;
-        folded(ctx, [
-          [-74 + k * 26, 30 - k * 6], [0, 24 - k * 12], [74 - k * 26, 30 - k * 6], [0, 48 - k * 8],
-        ], `rgba(24,16,14,${0.3 + k * 0.24})`, null);
+    if (fold && fold.t > 0) {
+      const k = 1 - fold.t / fold.max;
+      if (k < 0.5) {
+        const squash = 1 - k * 1.6;
+        ctx.globalAlpha = 1 - k * 1.4;
+        ctx.scale(1 + k * 0.2, Math.max(0.15, squash));
+        if (fold.from !== fold.to) this.drawForm(fold.from, size, pal, { own, steer, drift, boosting, number });
+      } else {
+        const grow = (k - 0.5) * 2;
+        ctx.globalAlpha = grow;
+        ctx.scale(1 - (1 - grow) * 0.2, 0.2 + grow * 0.8);
+        this.drawForm(fold.to, size, pal, { own, steer, drift, boosting, number });
       }
-
-      // Hot seams: a bright ember line where the next fold is about to go.
-      ctx.globalAlpha = 0.85;
-      for (let i = 0; i < 2; i += 1) {
-        const y = 18 + i * 16 + Math.sin(t + i) * 3;
-        folded(ctx, [[-52 + i * 8, y], [0, y - 6], [52 - i * 8, y], [0, y + 6]], i ? '#f2813c' : '#ffe6a8', null);
-      }
-      ctx.globalAlpha = 1;
-
-      // Flames: long tongues off the tail and both wing roots, each with a
-      // white-hot core so the fire reads even when the plane is 20 px wide.
-      for (let i = 0; i < 10; i += 1) {
-        const a = -Math.PI * 0.95 + (i / 9) * Math.PI * 1.9;
-        const flick = 0.55 + Math.sin(t * 1.5 + i * 1.9) * 0.45;
-        const r0 = 40 + (i % 3) * 8;
-        const tip = r0 + 42 + 52 * flick;
-        const bx = Math.cos(a) * r0;
-        const by = Math.sin(a) * r0 * 0.72 + 16;
-        folded(ctx, [
-          [bx, by],
-          [Math.cos(a + 0.17) * (r0 + 10), Math.sin(a + 0.17) * (r0 + 10) * 0.72 + 16],
-          [Math.cos(a + 0.08) * tip, Math.sin(a + 0.08) * tip * 0.8 + 16],
-        ], i % 3 === 0 ? '#ffe6a8' : i % 3 === 1 ? '#f2813c' : ACCENT, null);
-      }
-
-      // Smoke: folded grey wedges climbing off the wreck.
-      for (let i = 0; i < 3; i += 1) {
-        const rise = ((this.time * 34 + i * 30) % 70);
-        const px = -22 + i * 22 + Math.sin(t * 0.6 + i) * 10;
-        const py = -44 - rise;
-        ctx.globalAlpha = 0.5 - rise / 160;
-        folded(ctx, [[px, py], [px + 14, py - 8], [px + 26, py + 2], [px + 12, py + 9]], '#6b6462', null);
-      }
-      ctx.globalAlpha = 1;
-
-      // Ash flakes falling away from the burn.
-      if (!own) {
-        ctx.globalAlpha = 0.8;
-        for (let i = 0; i < 6; i += 1) {
-          const px = -70 + ((this.time * 46 + i * 23) % 140);
-          const py = -60 - ((this.time * 52 + i * 19) % 80);
-          folded(ctx, [[px, py], [px + 5, py + 4], [px - 3, py + 6]], i % 2 ? '#4b4140' : '#8a5a3a', null);
-        }
-        ctx.globalAlpha = 1;
-      }
+      ctx.restore();
+      return;
     }
+    if (leg === 'road') ctx.rotate(steer * 0.045 + drift * 0.06);
+    else if (leg === 'air') ctx.rotate(steer * 0.08);
+    else ctx.rotate(steer * 0.06 + Math.sin(this.time * 2.4 + racer.bobPhase) * 0.02);
+    this.drawForm(leg, size, pal, { own, steer, drift, boosting, number });
     ctx.restore();
   }
+
+  drawForm(leg, size, pal, { own = false, steer = 0, drift = 0, boosting = false, number = 1 } = {}) {
+    const { ctx } = this;
+    ctx.save();
+    ctx.scale(size / 100, size / 100);
+    if (leg === 'air') this.drawGlider(pal, { steer, boosting });
+    else if (leg === 'water') this.drawBoat(pal, { steer, boosting });
+    else this.drawKart(pal, { steer, drift, boosting, number });
+    ctx.restore();
+
+    if (own && boosting) {
+      for (let i = 0; i < 3; i += 1) {
+        const t = (this.time * 9 + i * 0.4) % 1;
+        ctx.save();
+        ctx.globalAlpha = 1 - t;
+        folded(ctx, [
+          [(-18 + i * 18) * (size / 100), (30 + t * 26) * (size / 100)],
+          [(6 + i * 18) * (size / 100), (34 + t * 20) * (size / 100)],
+          [(2 + i * 18) * (size / 100), (52 + t * 22) * (size / 100)],
+        ], i % 2 ? '#ffd27a' : '#f2813c', null);
+        ctx.restore();
+      }
+    }
+  }
+
+  /** Rear view of the kart: wide rear tyres, a paper body, a wing, a driver. */
+  drawKart(pal, { steer = 0, drift = 0, boosting = false, number = 1 } = {}) {
+    const { ctx } = this;
+    const paper = pal.paper;
+    const shade = pal.shade;
+    const accent = pal.accent;
+
+    // Rear tyres.
+    for (const side of [-1, 1]) {
+      const x = side * 66;
+      panel(ctx, x - 15, 4, 30, 46, { fill: '#2a2a31', radius: 6, stroke: 'rgba(10,12,16,0.6)' });
+      panel(ctx, x - 9, 10, 18, 30, { fill: '#3a3a44', radius: 4, stroke: null });
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(x - 12, 8, 5, 26);
+    }
+
+    // Chassis and side pods.
+    folded(ctx, [[-46, -10], [46, -10], [58, 40], [-58, 40]], paper, INK, 3);
+    folded(ctx, [[-60, 8], [-44, 4], [-40, 34], [-58, 36]], accent, INK, 2);
+    folded(ctx, [[60, 8], [44, 4], [40, 34], [58, 36]], accent, INK, 2);
+    folded(ctx, [[-32, 6], [32, 6], [40, 40], [-40, 40]], shade, 'rgba(35,39,51,0.22)', 1.5);
+    folded(ctx, [[-20, 16], [20, 16], [26, 38], [-26, 38]], 'rgba(35,39,51,0.16)', null);
+
+    // Rear wing on two struts.
+    ctx.fillStyle = '#2c3040';
+    ctx.fillRect(-42, -26, 5, 16);
+    ctx.fillRect(37, -26, 5, 16);
+    folded(ctx, [[-62, -34], [62, -34], [66, -22], [-66, -22]], accent, INK, 2.5);
+    folded(ctx, [[-66, -34], [-56, -34], [-56, -14], [-66, -22]], accent, INK, 2);
+    folded(ctx, [[66, -34], [56, -34], [56, -14], [66, -22]], accent, INK, 2);
+
+    // Engine block and exhausts.
+    folded(ctx, [[-16, 6], [16, 6], [18, 24], [-18, 24]], '#3a3a44', INK, 1.5);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(side * 10, 27, 6, 4, 0, 0, TAU);
+      ctx.fillStyle = '#1d1d22';
+      ctx.fill();
+    }
+
+    // Driver: shoulders, helmet, a stripe in the team colour.
+    folded(ctx, [[-22, -8], [22, -8], [26, 8], [-26, 8]], shade, INK, 2);
+    ctx.beginPath();
+    ctx.arc(0, -28, 17, 0, TAU);
+    ctx.fillStyle = paper;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -28, 17, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    // Goggles.
+    ctx.fillStyle = 'rgba(35,39,51,0.85)';
+    ctx.beginPath();
+    ctx.roundRect(-11, -26, 22, 7, 3);
+    ctx.fill();
+
+    // Number plate.
+    ctx.fillStyle = PAPER;
+    ctx.beginPath();
+    ctx.roundRect(-11, 30, 22, 13, 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(35,39,51,0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    label(ctx, String(number), 0, 40, 10, INK, 'center');
+
+    if (drift > 0.2) {
+      ctx.globalAlpha = 0.5 + drift * 0.4;
+      for (let i = 0; i < 3; i += 1) {
+        ctx.fillStyle = drift > 0.75 ? '#7fc8ff' : '#ffd27a';
+        ctx.beginPath();
+        ctx.arc(-70 - i * 4, 42 - i * 5 + Math.random() * 4, 2.4 - i * 0.4, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (boosting) {
+      for (const side of [-1, 1]) {
+        folded(ctx, [[side * 10, 30], [side * 4, 52], [side * 16, 46]], '#ffd27a', null);
+      }
+    }
+  }
+
+  /** Glider seen from behind: swept wings, a creased fuselage, wingtip fins. */
+  drawGlider(pal, { steer = 0 } = {}) {
+    const { ctx } = this;
+    const paper = pal.paper;
+    const shade = pal.shade;
+    const accent = pal.accent;
+    folded(ctx, [[-8, -16], [-92, 26], [-62, 40], [0, 18]], shade, INK, 2.5);
+    folded(ctx, [[8, -16], [92, 26], [62, 40], [0, 18]], paper, INK, 2.5);
+    folded(ctx, [[-6, -52], [10, 8], [0, 44], [-10, 8]], paper, INK, 3);
+    folded(ctx, [[0, -52], [5, 0], [0, 46], [-5, 0]], accent, null);
+    folded(ctx, [[-4, -46], [-26, -18], [26, -18], [4, -46]], shade, INK, 2);
+    for (const side of [-1, 1]) {
+      folded(ctx, [[side * 78, 22], [side * 92, 26], [side * 86, 8], [side * 72, 12]], accent, INK, 1.5);
+    }
+    label(ctx, 'FOLD AIR', 0, 34, 9, 'rgba(35,39,51,0.55)', 'center');
+    // Banking vapour.
+    ctx.globalAlpha = 0.35;
+    for (let i = 0; i < 2; i += 1) {
+      const side = i ? 1 : -1;
+      folded(ctx, [[side * 80, 30], [side * 100, 42], [side * 72, 44]], 'rgba(255,255,255,0.7)', null);
+    }
+  }
+
+  /** Paper boat from behind: V hull, deck stripe, billowing sail, pennant. */
+  drawBoat(pal, { steer = 0 } = {}) {
+    const { ctx } = this;
+    const paper = pal.paper;
+    const accent = pal.accent;
+    // Sail and mast.
+    ctx.strokeStyle = '#6b5537';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.lineTo(0, -88);
+    ctx.stroke();
+    folded(ctx, [[6, -84], [52, -18], [6, -18]], paper, 'rgba(35,39,51,0.35)', 2);
+    folded(ctx, [[6, -84], [52, -18], [6, -18]], 'rgba(255,255,255,0.35)', null);
+    folded(ctx, [[-6, -70], [-42, -16], [-6, -16]], accent, 'rgba(35,39,51,0.25)', 1.5);
+    folded(ctx, [[0, -88], [16, -80], [0, -74]], GOLD, null);
+    // Hull, seen from the stern.
+    folded(ctx, [[-72, 12], [72, 12], [52, 46], [-52, 46]], paper, INK, 3);
+    folded(ctx, [[-72, 12], [72, 12], [66, 22], [-66, 22]], accent, INK, 1.5);
+    folded(ctx, [[-24, 4], [24, 4], [30, 14], [-30, 14]], shade(paper), null);
+    // A folded paper nameplate.
+    ctx.fillStyle = 'rgba(35,39,51,0.75)';
+    ctx.beginPath();
+    ctx.roundRect(-24, 28, 48, 12, 2);
+    ctx.fill();
+    label(ctx, 'SEA FOLD', 0, 37, 7, PAPER, 'center');
+    // Wake.
+    ctx.globalAlpha = 0.5;
+    for (let i = 0; i < 3; i += 1) {
+      const side = i % 2 ? 1 : -1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(side * (46 + i * 8), 44);
+      ctx.lineTo(side * (70 + i * 14), 58 + i * 6);
+      ctx.stroke();
+    }
+  }
+
+  /* ── HUD ───────────────────────────────────────────────────────────────── */
 
   drawViewHud(racer, w, h, index) {
     const { ctx } = this;
     const table = this.run.standings();
     const mine = table.find((r) => r.slot === racer.slot);
     const place = mine ? mine.place : this.run.racers.indexOf(racer) + 1;
-    const pad = Math.max(10, w * 0.016);
-    const size = Math.max(8, Math.round(Math.min(w, h) * 0.028));
+    const pad = Math.max(7, Math.min(w, h) * 0.028);
+    const size = Math.max(7, Math.round(Math.min(w, h) * 0.034));
+    const leg = legAt(racer.s);
+    const compact = w < 420 || h < 330;
 
     ctx.save();
-    // A scrim behind the bottom line: white paper text on a rainbow road is
-    // unreadable without it.
-    const grad = ctx.createLinearGradient(0, h - size * 3.2, 0, h);
-    grad.addColorStop(0, 'rgba(20,22,28,0)');
-    grad.addColorStop(1, 'rgba(20,22,28,0.55)');
-    ctx.fillStyle = grad;
+    // Top scrim.
+    const topFade = ctx.createLinearGradient(0, 0, 0, size * 3.4);
+    topFade.addColorStop(0, 'rgba(20,22,28,0.45)');
+    topFade.addColorStop(1, 'rgba(20,22,28,0)');
+    ctx.fillStyle = topFade;
+    ctx.fillRect(0, 0, w, size * 3.4);
+    const botFade = ctx.createLinearGradient(0, h - size * 3.2, 0, h);
+    botFade.addColorStop(0, 'rgba(20,22,28,0)');
+    botFade.addColorStop(1, 'rgba(20,22,28,0.6)');
+    ctx.fillStyle = botFade;
     ctx.fillRect(0, h - size * 3.2, w, size * 3.2);
-    ctx.textAlign = 'left';
-    // Seat tag.
-    const tag = racer.human
-      ? (index === 0 ? 'YOU' : `P${index + 1} · ${racer.name.toUpperCase()}`)
-      : `CPU · ${racer.name.toUpperCase()}`;
-    ctx.font = `800 ${Math.max(8, size * 0.86)}px ui-sans-serif, system-ui, sans-serif`;
-    const tw = ctx.measureText(tag).width + pad * 2;
-    ctx.fillStyle = racer.human ? 'rgba(35,39,51,0.86)' : 'rgba(248,242,226,0.92)';
-    ctx.fillRect(pad, pad, tw, size * 1.7);
-    ctx.fillStyle = racer.human ? PAPER : INK;
-    ctx.fillText(tag, pad + pad * 0.55, pad + size * 1.18);
 
-    // Position: a dark paper chip, so it reads against a pale sky.
+    // Position.
     const placeText = `${place}${['st', 'nd', 'rd', 'th'][Math.min(3, place - 1)]}`;
-    ctx.font = `800 ${size * 1.7}px ui-sans-serif, system-ui, sans-serif`;
-    const pw = ctx.measureText(placeText).width + pad * 1.6;
-    const ph = size * 2.3;
-    ctx.fillStyle = place === 1 ? 'rgba(255,201,77,0.95)' : 'rgba(35,39,51,0.82)';
-    ctx.beginPath();
-    ctx.roundRect(w - pad - pw, pad, pw, ph, size * 0.5);
-    ctx.fill();
-    ctx.textAlign = 'right';
-    ctx.fillStyle = place === 1 ? INK : PAPER;
-    ctx.fillText(placeText, w - pad - pad * 0.55, pad + size * 1.62);
+    const pw = size * 2.4;
+    const ph = size * 2.2;
+    panel(ctx, pad, pad, pw, ph, { fill: place === 1 ? GOLD : 'rgba(35,39,51,0.85)', radius: size * 0.5, stroke: null, shadow: 4 });
+    label(ctx, placeText, pad + pw / 2, pad + size * 1.65, size * 1.5, place === 1 ? INK : PAPER, 'center');
 
-    // Lap + speed along the bottom.
-    ctx.textAlign = 'left';
-    ctx.font = `800 ${size * 0.9}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = 'rgba(248,242,226,0.94)';
-    ctx.fillText(`LAP ${Math.min(this.run.laps, racer.lap)}/${this.run.laps}`, pad, h - pad);
-    ctx.textAlign = 'right';
-    ctx.fillText(`${Math.round(racer.v * 3.6)} KM/H`, w - pad, h - pad);
-
-    // Item slot: a paper envelope under the position, so it never sits on the
-    // speed readout.
-    const iw = size * 3.4;
-    const ih = size * 2;
-    const ix = w - pad - iw;
-    const iy = pad + size * 2.7;
-    folded(ctx, [[ix, iy], [ix + iw, iy], [ix + iw, iy + ih], [ix, iy + ih]], 'rgba(248,242,226,0.92)', 'rgba(35,39,51,0.5)', 1.4);
-    const item = racer.item ? ITEMS[racer.item] : null;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = item ? ACCENT : 'rgba(35,39,51,0.26)';
-    ctx.font = `800 ${size * 1}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillText(item ? item.icon : '·', ix + iw / 2, iy + size * 0.95);
-    ctx.font = `700 ${Math.max(6, size * 0.52)}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = item ? INK : 'rgba(35,39,51,0.28)';
-    ctx.fillText(item ? item.label.toUpperCase() : 'EMPTY', ix + iw / 2, iy + size * 1.7);
-
-    // Off-road warning: the grass is slow and the phone should say why.
-    if (this.run.state === 'racing' && Math.abs(racer.x) > RACE.halfWidth - 0.35) {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(255,240,210,0.95)';
-      ctx.font = `800 ${size * 0.95}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.fillText('OFF THE FOLD', w / 2, h - pad - size * 2.6);
+    // Lap and the three-leg strip.
+    const lapX = pad + pw + size * 0.6;
+    label(ctx, `LAP ${Math.min(this.run.laps, racer.lap)}/${this.run.laps}`, lapX, pad + size * 0.95, size * 0.82, PAPER, 'left');
+    const stripW = Math.min(w * 0.34, size * 9);
+    const stripY = pad + size * 1.32;
+    // A dark chip behind the three legs: grey-on-sky was unreadable on the
+    // cloud leg, and this is the one HUD element that says what you are driving.
+    panel(ctx, lapX - size * 0.35, stripY - size * 0.28, stripW + size * 0.7, size * 1.55, {
+      fill: 'rgba(20,22,28,0.5)', radius: size * 0.32, stroke: null, shadow: 0,
+    });
+    const segW = (stripW - size * 0.5) / 3;
+    for (let i = 0; i < LEGS.length; i += 1) {
+      const x = lapX + i * (segW + size * 0.25);
+      const active = LEGS[i].id === leg.id;
+      const done = LEGS.findIndex((l) => l.id === leg.id) > i;
+      ctx.fillStyle = active ? LEGS[i].color : done ? 'rgba(248,242,226,0.6)' : 'rgba(20,22,28,0.45)';
+      ctx.beginPath();
+      ctx.roundRect(x, stripY, segW, Math.max(3, size * 0.34), size * 0.17);
+      ctx.fill();
+      if (active) {
+        const prog = legProgress(racer.s);
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.beginPath();
+        ctx.roundRect(x, stripY, Math.max(2, segW * prog), Math.max(3, size * 0.34), size * 0.17);
+        ctx.fill();
+      }
+      if (!compact) {
+        label(ctx, LEGS[i].tag, x + segW / 2, stripY + size * 1.05, Math.max(5, size * 0.5), active ? PAPER : 'rgba(248,242,226,0.5)', 'center', 700);
+      }
     }
 
-    // Burn warning.
+    // Item slot.
+    const iw = size * 4.2;
+    const ih = size * 2.4;
+    const ix = w - pad - iw;
+    const iy = pad;
+    const item = racer.item ? ITEMS[racer.item] : null;
+    panel(ctx, ix, iy, iw, ih, {
+      fill: item ? 'rgba(248,242,226,0.96)' : 'rgba(35,39,51,0.55)',
+      radius: size * 0.45,
+      stroke: item ? 'rgba(228,87,46,0.7)' : 'rgba(248,242,226,0.25)',
+      shadow: 4,
+    });
+    label(ctx, item ? item.icon : '·', ix + iw / 2, iy + ih * 0.52, size * (item ? 1.15 : 1.4), item ? ACCENT : 'rgba(248,242,226,0.4)', 'center');
+    label(ctx, item ? 'ITEM' : 'ITEM', ix + iw / 2, iy + ih * 0.84, Math.max(5, size * 0.46), item ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
+
+    // Speed + drift.
+    label(ctx, `${Math.round(racer.v * 3.6)}`, w - pad, h - pad - size * 0.6, size * 2.1, PAPER, 'right');
+    label(ctx, 'KM/H', w - pad, h - pad, Math.max(5, size * 0.62), 'rgba(248,242,226,0.7)', 'right', 700);
+    if (racer.drift > 0.02) {
+      const dw = size * 4;
+      const dx = w - pad - dw;
+      const dy = h - pad - size * 2.1;
+      ctx.fillStyle = 'rgba(20,22,28,0.5)';
+      ctx.beginPath();
+      ctx.roundRect(dx, dy, dw, Math.max(3, size * 0.3), size * 0.15);
+      ctx.fill();
+      ctx.fillStyle = racer.drift > 0.8 ? '#7fc8ff' : GOLD;
+      ctx.beginPath();
+      ctx.roundRect(dx, dy, Math.max(2, dw * racer.drift), Math.max(3, size * 0.3), size * 0.15);
+      ctx.fill();
+    }
+
+    // Minimap.
+    this.drawMinimap(racer, pad, h - pad - size * 4.4, Math.min(w * 0.3, h * 0.3, size * 7));
+
+    // Off-road / surface warning.
+    if (leg.id === 'road' && this.run.state === 'racing' && Math.abs(racer.x) > RACE.halfWidth - 0.35) {
+      label(ctx, 'OFF THE TRACK', w / 2, h * 0.7, size * 0.95, '#ffe9b0', 'center');
+    }
     if (this.run.t < racer.burnUntil) {
-      ctx.fillStyle = 'rgba(228,87,46,0.9)';
-      ctx.font = `800 ${size * 0.9}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('BURNING', w / 2, h - pad - size * 2.4);
+      label(ctx, 'BURNING', w / 2, h * 0.66, size * 0.9, ACCENT, 'center');
+    }
+    if (racer === this.run.racers[0] && this.run.racers.length > 1 && !compact) {
+          label(ctx, racer.name.toUpperCase(), pad + pw / 2, pad + ph + size * 0.9, Math.max(5, size * 0.52), PAPER, 'center', 700);
     }
     ctx.restore();
+  }
+
+  drawMinimap(racer, x, y, size) {
+    if (size < 40) return;
+    const { ctx } = this;
+    const pad = 6;
+    panel(ctx, x, y, size, size, { fill: 'rgba(24,26,34,0.72)', radius: size * 0.08, stroke: 'rgba(248,242,226,0.22)' });
+    const inner = size - pad * 2;
+    const px = (p) => x + pad + p.x * inner;
+    const py = (p) => y + pad + p.y * inner;
+
+    for (const leg of LEGS) {
+      ctx.beginPath();
+      let started = false;
+      for (const p of this.map) {
+        if (p.s < leg.from || p.s >= leg.to) continue;
+        if (!started) {
+          ctx.moveTo(px(p), py(p));
+          started = true;
+        } else ctx.lineTo(px(p), py(p));
+      }
+      ctx.strokeStyle = leg.color;
+      ctx.lineWidth = Math.max(2, size * 0.035);
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = 0.9;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Start / finish tick.
+    const start = this.map[0];
+    ctx.beginPath();
+    ctx.arc(px(start), py(start), Math.max(1.6, size * 0.022), 0, TAU);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+
+    for (const r of this.run.racers) {
+      const f = (r.s % this.mapLength) / this.mapLength;
+      const idx = Math.min(this.map.length - 1, Math.floor(f * this.map.length));
+      const p = this.map[idx];
+      if (!p) continue;
+      const big = r === racer;
+      ctx.beginPath();
+      ctx.arc(px(p), py(p), big ? Math.max(2.6, size * 0.038) : Math.max(1.8, size * 0.026), 0, TAU);
+      ctx.fillStyle = big ? ACCENT : r.human ? PAPER : 'rgba(248,242,226,0.6)';
+      ctx.fill();
+      if (big) {
+        ctx.strokeStyle = PAPER;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    }
   }
 
   drawStandingsCard(rect) {
@@ -1063,21 +2274,21 @@ export class RaceGame {
     ctx.fillStyle = '#20232d';
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
     ctx.fillStyle = PAPER;
-    ctx.font = `700 ${Math.max(10, rect.w * 0.03)}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.font = `700 ${Math.max(10, rect.w * 0.03)}px ${FONT}`;
     ctx.fillText('RUNNING ORDER', rect.x + pad, rect.y + pad + 12);
     const rows = this.run.standings();
     rows.forEach((r, i) => {
       const y = rect.y + pad + 42 + i * 26;
       ctx.fillStyle = r.place === 1 ? '#ffd27a' : 'rgba(248,242,226,0.88)';
-      ctx.font = `700 ${Math.max(9, rect.w * 0.026)}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `700 ${Math.max(9, rect.w * 0.026)}px ${FONT}`;
       ctx.fillText(`${r.place}. ${r.name}${r.human ? ' (you)' : ''}`, rect.x + pad, y);
       ctx.fillStyle = 'rgba(248,242,226,0.5)';
-      ctx.font = `600 ${Math.max(8, rect.w * 0.022)}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.fillText(`LAP ${r.lap}`, rect.x + rect.w - pad - 40, y);
+      ctx.font = `600 ${Math.max(8, rect.w * 0.022)}px ${FONT}`;
+      ctx.fillText(`${r.leg.toUpperCase()}`, rect.x + rect.w - pad - 42, y);
     });
-    const tip = 'ITEM on your phone · swing to boost';
+    const tip = 'SWING boost · ITEM on your phone';
     ctx.fillStyle = 'rgba(248,242,226,0.45)';
-    ctx.font = `600 ${Math.max(8, rect.w * 0.02)}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.font = `600 ${Math.max(8, rect.w * 0.02)}px ${FONT}`;
     ctx.fillText(tip, rect.x + pad, rect.y + rect.h - pad);
     ctx.restore();
   }
@@ -1092,15 +2303,31 @@ export class RaceGame {
       ctx.fillStyle = PAPER;
       ctx.shadowColor = 'rgba(0,0,0,0.4)';
       ctx.shadowBlur = 20;
-      ctx.font = `800 ${Math.min(w, h) * (this.overlay.count === 'GO' ? 0.16 : 0.2)}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `800 ${Math.min(w, h) * (this.overlay.count === 'GO' ? 0.16 : 0.2)}px ${FONT}`;
       ctx.fillText(this.overlay.count, w / 2, h * 0.55);
       ctx.restore();
     }
+
+    if (this.time < this.legBanner.until) {
+      const left = this.legBanner.until - this.time;
+      const k = clamp(left / 0.6, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = k;
+      const boxW = Math.min(w * 0.7, 560);
+      const boxH = Math.min(h * 0.16, 108);
+      panel(ctx, (w - boxW) / 2, h * 0.2, boxW, boxH, { fill: 'rgba(24,26,34,0.9)', radius: 14, stroke: '#f8f2e2', shadow: 20 });
+      ctx.fillStyle = this.legBanner.color;
+      ctx.fillRect((w - boxW) / 2, h * 0.2, boxW, 5);
+      label(ctx, this.legBanner.text, w / 2, h * 0.2 + boxH * 0.52, Math.min(26, h * 0.045), PAPER, 'center');
+      label(ctx, this.legBanner.sub.toUpperCase(), w / 2, h * 0.2 + boxH * 0.8, Math.min(12, h * 0.022), 'rgba(248,242,226,0.7)', 'center', 700);
+      ctx.restore();
+    }
+
     if (this.overlay.lapUntil > this.time) {
       ctx.save();
       ctx.textAlign = 'center';
       ctx.fillStyle = PAPER;
-      ctx.font = `800 ${Math.min(w, h) * 0.06}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `800 ${Math.min(w, h) * 0.06}px ${FONT}`;
       ctx.fillText(`LAP ${this.overlay.lap}`, w / 2, h * 0.16);
       ctx.restore();
     }
@@ -1118,15 +2345,16 @@ export class RaceGame {
       ctx.lineWidth = 2;
       ctx.strokeRect(bx, by, boxW, boxH);
       ctx.fillStyle = ACCENT;
-      ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
+      ctx.font = `800 12px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.fillText('FINISH', w / 2, by + 30);
       ctx.fillStyle = PAPER;
-      ctx.font = '700 20px ui-sans-serif, system-ui, sans-serif';
-      ctx.fillText(rows[0]?.name ? `${rows[0].name} takes the fold` : 'Race over', w / 2, by + 58);
+      ctx.font = `700 20px ${FONT}`;
+      const winner = rows[0]?.name;
+      ctx.fillText(winner ? `${winner} ${winner === 'You' ? 'take' : 'takes'} the fold` : 'Race over', w / 2, by + 58);
       rows.forEach((r, i) => {
         ctx.textAlign = 'left';
-        ctx.font = `${r.slot === 0 ? '800' : '600'} 14px ui-sans-serif, system-ui, sans-serif`;
+        ctx.font = `${r.slot === 0 ? '800' : '600'} 14px ${FONT}`;
         ctx.fillStyle = r.slot === 0 ? '#ffd27a' : 'rgba(248,242,226,0.8)';
         ctx.fillText(`${r.place}. ${r.name}`, bx + 26, by + 88 + i * 26);
         ctx.textAlign = 'right';
@@ -1139,8 +2367,9 @@ export class RaceGame {
   drawParticles() {
     const { ctx } = this;
     const rects = this.layout();
+    const views = this.views();
     for (const p of this.particles) {
-      const rect = rects[this.run.racers.findIndex((r) => r.slot === p.slot)] || rects[0];
+      const rect = rects[views.findIndex((r) => r.slot === p.slot)];
       if (!rect) continue;
       const origin = this.particleOrigin(p.slot, rect);
       if (!origin) continue;
@@ -1151,40 +2380,48 @@ export class RaceGame {
       folded(ctx, [[0, -p.size], [p.size, p.size * 0.8], [-p.size, p.size * 0.8]], p.color, null);
       ctx.restore();
     }
+    for (const s of this.sparks) {
+      const rect = rects[views.findIndex((r) => r.slot === s.slot)];
+      if (!rect) continue;
+      const origin = this.particleOrigin(s.slot, rect);
+      if (!origin) continue;
+      ctx.save();
+      ctx.globalAlpha = clamp(s.life / s.max, 0, 1);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(origin.x + s.x, origin.y + s.y, s.size, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   particleOrigin(slot, rect) {
     const racer = this.run.racers.find((r) => r.slot === slot);
     if (!racer) return null;
-    if (racer === this.run.racers[0] && this.layout().length === 1) {
-      return { x: rect.x + rect.w / 2, y: rect.y + rect.h * 0.78 };
-    }
-    if (racer.human || racer.slot === 0) {
-      return { x: rect.x + rect.w / 2, y: rect.y + rect.h * 0.78 };
-    }
-    // A rival that is ahead of the camera on screen; fall back to its seat.
-    return { x: rect.x + rect.w / 2, y: rect.y + rect.h * 0.62 };
+    return { x: rect.x + rect.w / 2, y: rect.y + rect.h * 0.84 };
   }
 
   drawFloaters() {
     const { ctx } = this;
     const rects = this.layout();
+    const views = this.views();
     for (const f of this.floaters) {
-      const idx = this.run.racers.findIndex((r) => r.slot === f.slot);
+      const idx = views.findIndex((r) => r.slot === f.slot);
       const rect = rects[idx];
       if (!rect) continue;
       const k = 1 - f.life / f.max;
       ctx.save();
       ctx.globalAlpha = clamp(f.life / f.max, 0, 1);
       ctx.textAlign = 'center';
-      ctx.fillStyle = f.color;
-      ctx.strokeStyle = 'rgba(248,242,226,0.9)';
-      ctx.lineWidth = 3;
-      const size = Math.max(12, rect.w * 0.045);
-      ctx.font = `800 ${size}px ui-sans-serif, system-ui, sans-serif`;
+      const size = clamp(rect.w * 0.026, 11, 22);
+      ctx.font = `800 ${size}px ${FONT}`;
       const x = rect.x + rect.w / 2;
-      const y = rect.y + rect.h * (0.56 - k * 0.2);
-      ctx.strokeText(f.text, x, y);
+      const y = rect.y + rect.h * (0.64 - k * 0.12);
+      const tw = ctx.measureText(f.text).width;
+      panel(ctx, x - tw / 2 - 8, y - size, tw + 16, size + 8, {
+        fill: 'rgba(24,26,34,0.78)', radius: (size + 8) / 2, stroke: 'rgba(248,242,226,0.3)', shadow: 0,
+      });
+      ctx.fillStyle = f.color;
       ctx.fillText(f.text, x, y);
       ctx.restore();
     }
@@ -1206,13 +2443,17 @@ export class RaceGame {
   }
 }
 
-function ctxSave(ctx, fn) {
-  ctx.save();
-  fn();
-  ctx.restore();
+function wrapAngle(a) {
+  while (a > Math.PI) a -= TAU;
+  while (a < -Math.PI) a += TAU;
+  return a;
 }
 
-/** The renderer's copy of the physics curve, kept in one place. */
-function curveOf(s) {
-  return Math.sin(s / 128) * 0.85 + Math.sin(s / 46 + 1.1) * 0.28;
+/** A darker or lighter paper tone, without a colour library. */
+function shade(hex, k = 0.88) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp(Math.round(((n >> 16) & 255) * k), 0, 255);
+  const g = clamp(Math.round(((n >> 8) & 255) * k), 0, 255);
+  const b = clamp(Math.round((n & 255) * k), 0, 255);
+  return `rgb(${r},${g},${b})`;
 }

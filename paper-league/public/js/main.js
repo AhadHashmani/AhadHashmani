@@ -30,7 +30,7 @@ const state = {
   mode: 'tennis',
   draft: null,
   rival: null,
-  track: 'rainbow',
+  track: 'harbour',
 };
 
 /* ── api ────────────────────────────────────────────────────────────────── */
@@ -576,7 +576,7 @@ function finishRace(summary) {
       <h2>${pun(summary.place === 1 ? 'win' : 'loss', Math.floor(Math.random() * 5))}</h2>
       <p class="scoreline">${summary.place}${['st', 'nd', 'rd', 'th'][Math.min(3, summary.place - 1)]} place</p>
       <ol class="race-order">
-        ${rows.map((r) => `<li class="${r.human ? 'me' : ''}"><b>${r.place}</b> ${r.name}${r.human ? ' <i>you</i>' : ''}</li>`).join('')}
+        ${rows.map((r) => `<li class="${r.human ? 'me' : ''}"><b>${r.place}</b> ${r.name}${r.human && !/^you$/i.test(r.name) ? ' <i>you</i>' : ''}</li>`).join('')}
       </ol>
       <div class="result-stats">
         <div><span>Track</span><strong>${summary.trackName}</strong></div>
@@ -701,7 +701,7 @@ function boot() {
     }
     const track = e.target.closest('[data-track]');
     if (track) {
-      state.track = ['rainbow', 'volcano', 'candy'].includes(track.dataset.track) ? track.dataset.track : 'rainbow';
+      state.track = ['harbour', 'rainbow', 'volcano', 'candy'].includes(track.dataset.track) ? track.dataset.track : 'harbour';
       for (const btn of document.querySelectorAll('[data-track]')) {
         btn.classList.toggle('sel', btn.dataset.track === state.track);
       }

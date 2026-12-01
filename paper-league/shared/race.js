@@ -1,50 +1,81 @@
 /**
- * Paper Grand Prix — four paper planes, one creased circuit.
+ * Paper Grand Prix — four paper racers, one real circuit.
  *
- * This is the multi-player model behind the split screen: every racer is a
- * plane on a shared course, the course curves so the road has to be steered,
- * and the item boxes hand out the three things the brief asked for — a
- * wrecking ball on a chain, a flamethrower and a paper shredder — plus a jet
- * fold for the straight bits.
+ * The course is no longer an abstract sine wave: `shared/circuit.js` lays out a
+ * closed loop with a start straight, a hairpin and a back section, and the
+ * physics here drives along it. A lap has three legs — kart on tarmac, glider
+ * through the sky, boat across the harbour — each with its own speed, grip and
+ * camera feel. The paper folds between them instead of stopping.
  *
  * Pure simulation: no DOM, no canvas, no sockets, deterministic when given an
  * rng, so the whole race can be replayed in a test.
  *
- * Units: metres, seconds. `s` is distance around the course, `x` is lateral
- * offset from the centre line (+ is right).
+ * Units: metres, seconds. `s` is distance around the lap, `x` is lateral offset
+ * from the centre line (+ is right).
  */
+
+import { CIRCUIT, LEGS, legAt, legIndexAt, legProgress } from './circuit.js';
+
+export { LEGS, legAt, legIndexAt, legProgress };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export const RACE = {
-  length: 880,          // metres a lap
+  length: CIRCUIT.length, // metres a lap, measured from the spline
   laps: 2,
-  halfWidth: 5.4,
+  halfWidth: 5.7,
   baseSpeed: 25,
-  maxSpeed: 41,
-  steer: 9.2,
-  itemSpacing: 108,
-  itemRadius: 2.1,
+  maxSpeed: 45,
+  steer: 9.5,
+  itemSpacing: 96,
+  itemRadius: 2.4,
   burnTime: 2.6,
   stunTime: 1.3,
   ballTime: 4.2,
   flameTime: 1.7,
-  jetTime: 2.2,
+  jetTime: 2.4,
   countdown: 3,
   slots: 4,
+  legs: LEGS,
+};
+
+/**
+ * How each surface drives. The kart is quick to turn and punished on the grass;
+ * the glider carries speed but floats wide; the boat is heavy and leans into
+ * the swell.
+ */
+export const DRIVE = {
+  road: { base: 26, max: 46, accel: 2.8, brake: 4.6, grip: 1, lean: 1, lane: 1, offRoad: 11, drift: 1 },
+  air: { base: 34, max: 58, accel: 1.8, brake: 3.1, grip: 0.78, lean: 0.55, lane: 1.65, offRoad: 0, drift: 0 },
+  water: { base: 23, max: 36, accel: 1.7, brake: 3.4, grip: 0.64, lean: 0.85, lane: 1.3, offRoad: 9, drift: 0 },
 };
 
 export const TRACKS = [
+  {
+    id: 'harbour',
+    name: 'Harbour Crease',
+    blurb: 'A seaside circuit: grandstands, palms, a ramp into the sky and a harbour finish.',
+    sky: ['#79c4e8', '#d3ecf6', '#fbeecd'],
+    road: ['#726e79', '#686470'],
+    edge: '#e4572e',
+    terrain: '#86b965',
+    accent: '#2f7fa8',
+    sea: '#3d8fae',
+    sand: '#f0d9a8',
+    motif: 'harbour',
+  },
   {
     id: 'rainbow',
     name: 'Rainbow Crease',
     blurb: 'A creased rainbow, lit from underneath. Nothing grips.',
     sky: ['#ffe9f3', '#dceaff', '#f7f2df'],
-    road: ['#fffaf0', '#efe6f6'],
+    road: ['#f4e8cd', '#e9d9b6'],
     edge: '#e4572e',
     terrain: '#cfe2d7',
     accent: '#7b5cc4',
+    sea: '#7fb6d6',
+    sand: '#f6e7c8',
     motif: 'rainbow',
   },
   {
@@ -52,10 +83,12 @@ export const TRACKS = [
     name: 'Paper Volcano',
     blurb: 'Folded magma, hot glue and very little margin.',
     sky: ['#3a2b3f', '#7b3f45', '#e8894f'],
-    road: ['#3f3644', '#332c39'],
+    road: ['#4a3f52', '#382f3f'],
     edge: '#f2813c',
     terrain: '#57323a',
     accent: '#f2a63f',
+    sea: '#7a3f3a',
+    sand: '#5f3a35',
     motif: 'volcano',
   },
   {
@@ -67,6 +100,8 @@ export const TRACKS = [
     edge: '#c8556a',
     terrain: '#e9a7b7',
     accent: '#6f8f5f',
+    sea: '#8fc7d8',
+    sand: '#fbe4d2',
     motif: 'candy',
   },
 ];
@@ -86,25 +121,24 @@ export const ITEMS = {
 
 export const ITEM_ORDER = ['ball', 'flame', 'shredder', 'jet'];
 
-/**
- * The circuit's shape. Positive bends one way, negative the other; the renderer
- * integrates it into road offsets and the physics leans racers outward.
- */
+/** The physics' bend. Same shape as the old sine, now measured from the loop. */
 export function curveAt(s) {
-  return Math.sin(s / 128) * 0.85 + Math.sin(s / 46 + 1.1) * 0.28;
+  return CIRCUIT.curveAt(s);
 }
 
+const LANES = [-2.8, 2.8, -1.0, 1.0];
+
 function makeRacer(player, i, rng) {
-  const lane = [-1.5, 1.5, -3.1, 3.1][i % 4];
   return {
     slot: Number.isInteger(player.slot) ? player.slot : i,
     name: String(player.name || RIVAL_NAMES[i % RIVAL_NAMES.length]).slice(0, 14),
     avatar: player.avatar || null,
     human: Boolean(player.human),
-    s: i * 0.4,
-    x: lane,
-    v: RACE.baseSpeed * 0.5,
+    s: i * 1.6,
+    x: LANES[i % 4],
+    v: RACE.baseSpeed * 0.35,
     lap: 1,
+    leg: 'road',
     item: null,
     itemAt: -99,
     jetUntil: -99,
@@ -114,6 +148,9 @@ function makeRacer(player, i, rng) {
     stunUntil: -99,
     smackAt: -99,
     burnTick: -99,
+    padAt: -99,
+    drift: 0,
+    driftAt: -99,
     finishedAt: null,
     place: null,
     boostAt: -99,
@@ -128,7 +165,7 @@ function makeRacer(player, i, rng) {
 }
 
 export class RaceRun {
-  constructor({ rng = Math.random, onEvent = () => {}, players = [], track = 'rainbow', laps = RACE.laps } = {}) {
+  constructor({ rng = Math.random, onEvent = () => {}, players = [], track = 'harbour', laps = RACE.laps } = {}) {
     this.rng = rng;
     this.onEvent = onEvent;
     this.track = TRACKS.find((t) => t.id === track) || TRACKS[0];
@@ -142,19 +179,25 @@ export class RaceRun {
     this.input = new Map();
     this.hazards = [];
     this.nextHazard = 1;
+    this.pads = [];
+    for (let s = 170, i = 0; s < CIRCUIT.length * 0.5 - 40; s += 168, i += 1) {
+      this.pads.push({ id: i + 1, s, x: i % 2 ? -2.4 : 2.4 });
+    }
     this.finished = 0;
     this.overAt = null;
     this.lastLap = 0;
 
     this.boxes = [];
+    const perLap = Math.floor(RACE.length / RACE.itemSpacing);
     let id = 1;
     for (let lap = 0; lap < this.laps; lap += 1) {
-      const perLap = Math.floor(RACE.length / RACE.itemSpacing);
       for (let i = 0; i < perLap; i += 1) {
+        const s = lap * RACE.length + 120 + i * RACE.itemSpacing;
         this.boxes.push({
           id: id++,
-          s: lap * RACE.length + 150 + i * RACE.itemSpacing,
-          x: ((i % 3) - 1) * 3.3,
+          s,
+          x: ((i % 3) - 1) * 3.2,
+          leg: legAt(s).id,
           takenAt: -99,
         });
       }
@@ -177,7 +220,8 @@ export class RaceRun {
     if (!r || r.finishedAt !== null) return;
     if (this.t - r.boostAt < 0.25) return;
     r.boostAt = this.t;
-    r.v = Math.min(RACE.maxSpeed * 1.45, r.v + 5.5);
+    const cap = DRIVE[r.leg].max * 1.4;
+    r.v = Math.min(cap, r.v + 5.5);
     this.onEvent({ type: 'boost', slot });
   }
 
@@ -195,7 +239,7 @@ export class RaceRun {
       r.flameUntil = this.t + RACE.flameTime;
     } else if (item === 'jet') {
       r.jetUntil = this.t + RACE.jetTime;
-      r.v = Math.min(RACE.maxSpeed * 1.5, r.v + 9);
+      r.v = Math.min(DRIVE[r.leg].max * 1.5, r.v + 9);
     } else if (item === 'shredder') {
       this.hazards.push({
         id: this.nextHazard++,
@@ -233,29 +277,63 @@ export class RaceRun {
     for (const r of this.racers) {
       if (r.finishedAt !== null) continue;
 
+      const leg = legAt(r.s);
+      if (r.leg !== leg.id) {
+        r.leg = leg.id;
+        r.drift = 0;
+        this.onEvent({ type: 'leg', leg: leg.id, slot: r.slot, racer: r });
+      }
+      const drive = DRIVE[leg.id];
+
       let steer = this.input.get(r.slot)?.steer ?? 0;
       if (!r.human) steer = this.botSteer(r, step);
 
-      let target = RACE.baseSpeed + Math.min(7, r.lap * 1.6);
+      let target = drive.base + Math.min(7, r.lap * 1.6);
       if (!r.human) target *= r.ai;
-      if (r.s < 70) target *= lerp(0.55, 1, r.s / 70);
-      if (this.t < r.jetUntil) target = RACE.maxSpeed * 1.16;
+      if (r.s < 70 && r.lap === 1) target *= lerp(0.4, 1, r.s / 70);
+      if (this.t < r.jetUntil) target = drive.max * 1.16;
       if (this.t < r.burnUntil) target *= 0.5;
       if (this.t < r.ballUntil) target *= 0.94;
       if (this.t < r.stunUntil) target = Math.min(target, 2.5);
-      if (Math.abs(r.x) > RACE.halfWidth - 0.35) target = Math.min(target, 11);
-      if (this.t - (r.boostAt || -99) < 0.9) target = Math.max(target, RACE.maxSpeed * 1.18);
+      if (drive.offRoad && Math.abs(r.x) > RACE.halfWidth - 0.35) target = Math.min(target, drive.offRoad);
+      if (this.t - (r.boostAt || -99) < 0.9) target = Math.max(target, drive.max * 1.18);
 
-      r.v = lerp(r.v, target, clamp(step * (target > r.v ? 2.4 : 4.2), 0, 1));
+      // Drift: hold a hard lock through a corner and the tyres load up. Let go
+      // on the exit and the paper snaps straight with a mini-turbo behind it.
+      const wasDrift = r.drift || 0;
+      const locking = drive.drift > 0 && Math.abs(steer) > 0.55 && r.v > 19 && this.t > r.stunUntil;
+      r.drift = clamp(wasDrift + (locking ? step * 0.9 : -step * 2.4), 0, 1);
+      if (!locking && wasDrift > 0.4 && Math.abs(steer) < 0.35 && this.t - r.boostAt > 0.4) {
+        r.v = Math.min(drive.max * 1.3, r.v + 3.6 + wasDrift * 4.4);
+        r.boostAt = this.t;
+        r.driftAt = this.t;
+        this.onEvent({ type: 'drift', slot: r.slot, power: wasDrift });
+      }
+
+      r.v = lerp(r.v, target, clamp(step * (target > r.v ? drive.accel : drive.brake), 0, 1));
+      const prevS = r.s;
       r.s += r.v * step;
 
-      // Steering authority fades at a crawl so a stunned plane cannot spin.
-      const authority = clamp(r.v / 26, 0.3, 1.4);
-      r.x += steer * RACE.steer * step * authority;
+      // Steering authority fades at a crawl so a stunned kart cannot spin.
+      const authority = clamp(r.v / 26, 0.3, 1.4) * drive.grip;
+      r.x += steer * RACE.steer * step * authority * (1 + r.drift * 0.25);
       // A corner pushes you wide, but never harder than a full lean can
-      // correct — otherwise the whole grid ends up on the grass.
-      r.x += curveAt(r.s) * r.v * step * 0.16;
-      r.x = clamp(r.x, -RACE.halfWidth - 2.4, RACE.halfWidth + 2.4);
+      // correct — otherwise the whole grid ends up in the hedge.
+      r.x += curveAt(r.s) * r.v * step * 0.16 * drive.lean;
+      const limit = RACE.halfWidth * drive.lane + 2.2;
+      r.x = clamp(r.x, -limit, limit);
+
+      // Boost pads are painted on the tarmac, not on the sky or the sea.
+      if (leg.id === 'road') {
+        for (const pad of this.pads) {
+          if (prevS < pad.s && r.s >= pad.s && Math.abs(r.x - pad.x) < 2.7 && this.t - r.padAt > 1) {
+            r.padAt = this.t;
+            r.v = Math.min(drive.max * 1.35, r.v + 7);
+            this.onEvent({ type: 'pad', slot: r.slot, racer: r });
+            break;
+          }
+        }
+      }
 
       const lap = Math.floor(r.s / RACE.length) + 1;
       if (lap > r.lap) {
@@ -288,7 +366,7 @@ export class RaceRun {
 
   /** Bots aim for the racing line, dodge shredders, and drift a little. */
   botSteer(r, step) {
-    let want = r.aiBias * 1.4 - r.x * 0.18;
+    let want = r.aiBias * 1.6 - r.x * 0.16;
     for (const h of this.hazards) {
       const ds = h.s - r.s;
       if (ds > 0 && ds < 22 && Math.abs(h.x - r.x) < 2.6) want = (r.x > h.x ? 1 : -1) * 1.2;
@@ -301,7 +379,8 @@ export class RaceRun {
     }
     // Feed-forward: counter the corner before it has pushed us out, then trim
     // toward the line. Without the first term the bots surf the grass.
-    const counter = -curveAt(r.s) * (r.v * 0.16) / RACE.steer;
+    const drive = DRIVE[legAt(r.s).id];
+    const counter = -curveAt(r.s) * (r.v * 0.16 * drive.lean) / (RACE.steer * drive.grip);
     return clamp((want - r.x) * 0.55 + counter * 1.4, -1, 1) * power;
   }
 
@@ -310,7 +389,7 @@ export class RaceRun {
       if (r.finishedAt !== null || r.item) continue;
       for (const box of this.boxes) {
         if (this.t - box.takenAt < 9) continue;
-        if (Math.abs(box.s - r.s) > 2.6) continue;
+        if (Math.abs(box.s - r.s) > 2.8) continue;
         if (Math.abs(box.x - r.x) > RACE.itemRadius) continue;
         box.takenAt = this.t;
         r.item = ITEM_ORDER[Math.floor(this.rng() * ITEM_ORDER.length)];
@@ -407,6 +486,7 @@ export class RaceRun {
         place: i + 1,
         finished: r.finishedAt !== null,
         v: r.v,
+        leg: r.leg,
         item: r.item,
       }));
   }
@@ -426,6 +506,7 @@ export class RaceRun {
       track: this.track.id,
       trackName: this.track.name,
       laps: this.laps,
+      length: Math.round(RACE.length),
       score: Math.max(0, Math.round(racer.s) + (order.length - place + 1) * 500),
       knockouts: racer.hits,
       burned: racer.burned,
