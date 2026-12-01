@@ -3296,8 +3296,8 @@ export class RaceGame {
       // A stroke instead of a shadow: a 20 px blur on 160 px type every frame
       // is one of the most expensive fills Canvas2D can do.
       ctx.font = `800 ${Math.min(w, h) * (this.overlay.count === 'GO' ? 0.16 : 0.2)}px ${FONT}`;
-      ctx.strokeStyle = 'rgba(20,22,30,0.55)';
-      ctx.lineWidth = Math.max(3, Math.min(w, h) * 0.012);
+      ctx.strokeStyle = 'rgba(20,22,30,0.82)';
+      ctx.lineWidth = Math.max(4, Math.min(w, h) * 0.018);
       ctx.strokeText(this.overlay.count, w / 2, h * 0.55);
       ctx.fillStyle = PAPER;
       ctx.fillText(this.overlay.count, w / 2, h * 0.55);
