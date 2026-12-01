@@ -223,3 +223,29 @@ test('a painted pad shoves the kart once, on the road only', () => {
   const count = events.filter((e) => e.type === 'pad').length;
   assert.equal(count, 1, 'no double-dipping on the same pad');
 });
+
+test('the grace clock ends the race and tells the renderer exactly once', () => {
+  const seen = [];
+  const run = new RaceRun({ rng: seeded(7), players: roster(2), laps: 1, onEvent: (e) => seen.push(e.type) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = RACE.length - 0.5;
+  for (let i = 0; i < 120 && r.finishedAt === null; i += 1) run.step(1 / 60);
+  assert.ok(r.finishedAt !== null, 'the player crosses the line');
+  for (let i = 0; i < 420; i += 1) run.step(1 / 60);
+  assert.equal(run.state, 'over');
+  assert.equal(seen.filter((e) => e === 'over').length, 1, 'one over event, not zero or two');
+});
+
+test('a grid slot behind the line does not shorten the race', () => {
+  const run = new RaceRun({ rng: seeded(11), players: roster(4), laps: 1 });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const front = run.racers[3];
+  assert.ok(front.gridS > 0, 'the front row starts ahead of the line');
+  front.s = RACE.length + front.gridS - 2;
+  run.step(1 / 60);
+  assert.equal(front.finishedAt, null, 'a full lap from its grid slot is still owed');
+  front.s = RACE.length + front.gridS + 1;
+  run.step(1 / 60);
+  assert.ok(front.finishedAt !== null, 'then it finishes, without the head start counting');
+});

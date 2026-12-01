@@ -288,6 +288,11 @@ export class RaceGame {
       this.overlay.lapUntil = this.time + 1.6;
     } else if (e.type === 'finish') {
       this.sound('finish');
+      if (e.slot === 0) {
+        const suffix = e.place === 1 ? 'st' : e.place === 2 ? 'nd' : e.place === 3 ? 'rd' : 'th';
+        this.overlay.finish = `FINISH · ${e.place}${suffix}`;
+        this.overlay.finishUntil = this.time + 3.2;
+      }
     } else if (e.type === 'over') {
       this.ended = true;
       this.overShown = true;
@@ -422,6 +427,12 @@ export class RaceGame {
       if (racer.human) this.run.setSteer(racer.slot, this.steerOf(racer));
     }
     if (!this.ended) this.run.step(dt);
+    // Belt and braces: if a state change ever lands without its event, the
+    // finish card and the result hand-off must still happen.
+    if (this.run.state === 'over' && !this.ended) {
+      this.ended = true;
+      this.overShown = true;
+    }
 
     for (const [slot, f] of this.folds) {
       f.t -= dt;
@@ -1392,7 +1403,7 @@ export class RaceGame {
     const p = this.projectS(frame, s);
     if (!p) return;
     const { ctx } = this;
-    const x = p.x + side * p.hw * 2.05;
+    const x = p.x + side * p.hw * 3.4;
     const wdt = p.scale * 22;
     const hgt = p.scale * 7;
     if (wdt < 8 || p.d < 14) return;
@@ -1724,7 +1735,7 @@ export class RaceGame {
     const others = this.run.racers
       .filter((r) => r !== racer)
       .map((r) => ({ r, d: this.ahead(mine, r.s) }))
-      .filter((o) => o.d > 3.5 && o.d < 190)
+      .filter((o) => o.d > 2.6 && o.d < 190)
       .sort((a, b) => b.d - a.d);
 
     for (const { r, d } of others) {
@@ -1738,7 +1749,7 @@ export class RaceGame {
       const leg = legAt(r.s);
       const fold = this.folds.get(r.slot);
       this.ctx.save();
-      this.ctx.globalAlpha = clamp((d - 3.5) / 4, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
+      this.ctx.globalAlpha = clamp((d - 2.6) / 1.2, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
       this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
       // Name tags are screen furniture, not part of the world: they keep a
       // readable size even when a rival fills half the view.
@@ -2334,7 +2345,9 @@ export class RaceGame {
       ctx.restore();
     }
 
-    if (this.time < this.legBanner.until) {
+    // A leg call-out would sit on top of the finish call-out when the last
+    // leg change and the line are close together.
+    if (this.time < this.legBanner.until && this.overlay.finishUntil <= this.time) {
       const left = this.legBanner.until - this.time;
       const k = clamp(left / 0.6, 0, 1);
       ctx.save();
@@ -2349,6 +2362,17 @@ export class RaceGame {
       ctx.restore();
     }
 
+    if (this.overlay.finishUntil > this.time) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${Math.min(w, h) * 0.075}px ${FONT}`;
+      ctx.lineWidth = Math.max(3, Math.min(w, h) * 0.009);
+      ctx.strokeStyle = 'rgba(20,22,30,0.55)';
+      ctx.strokeText(this.overlay.finish, w / 2, h * 0.34);
+      ctx.fillStyle = GOLD;
+      ctx.fillText(this.overlay.finish, w / 2, h * 0.34);
+      ctx.restore();
+    }
     if (this.overlay.lapUntil > this.time) {
       ctx.save();
       ctx.textAlign = 'center';
