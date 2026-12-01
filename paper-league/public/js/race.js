@@ -1279,6 +1279,12 @@ export class RaceGame {
     // Start gantry and the grandstands that line the main straight. They sit
     // on tarmac, so a boat looking back at the harbour must not see them
     // floating on the sea.
+    // The line itself is under the start/finish arch. At the lights the
+    // camera is inside it, so it appears on the approach — including the last
+    // stretch of water, where the finish is already in sight.
+    const archD = this.ahead(camS, 0);
+    if (archD > 20 && archD < 240) push(0, archD, () => this.drawGantry(frame, 0, true));
+
     for (const s of frame.leg.id === 'road' ? [48, 66, 112, 164] : []) {
       const d = this.ahead(camS, s);
       if (d < 3 || d > 240) continue;
@@ -1359,7 +1365,7 @@ export class RaceGame {
     for (const prop of props) prop.draw();
   }
 
-  drawGantry(frame, s) {
+  drawGantry(frame, s, finish = false) {
     const p = this.projectS(frame, s);
     if (!p) return;
     const { ctx } = this;
@@ -1385,7 +1391,8 @@ export class RaceGame {
       ctx.fillRect(p.x - hw + c * check, top + bh - check, check, check);
     }
     const fs = Math.max(6, bh * 0.58);
-    label(ctx, 'PAPER LEAGUE', p.x, top + bh * 0.64, fs, PAPER, 'center');
+    label(ctx, finish ? 'FINISH' : 'PAPER LEAGUE', p.x, top + bh * 0.64, fs, PAPER, 'center');
+    if (finish) { ctx.restore(); return; }
     // Five start lights.
     const lightR = Math.max(1.5, bh * 0.11);
     for (let i = 0; i < 5; i += 1) {
@@ -1757,10 +1764,11 @@ export class RaceGame {
       const tagSize = clamp(size * 0.26, 8, 14);
       this.ctx.font = `700 ${tagSize}px ${FONT}`;
       const tw = this.ctx.measureText(tag).width;
-      panel(this.ctx, x - tw / 2 - 4, y - size * 1.28, tw + 8, tagSize + 6, {
+      const tagY = y - size * 1.28 - (r.slot % 2) * (tagSize + 8);
+      panel(this.ctx, x - tw / 2 - 4, tagY, tw + 8, tagSize + 6, {
         fill: 'rgba(248,242,226,0.92)', radius: 4, shadow: 0,
       });
-      label(this.ctx, tag, x, y - size * 1.28 + tagSize + 1, tagSize, INK, 'center', 700);
+      label(this.ctx, tag, x, tagY + tagSize + 1, tagSize, INK, 'center', 700);
       this.ctx.restore();
 
       // The weapons read from behind: a swung ball, a flame cone.
@@ -2368,9 +2376,9 @@ export class RaceGame {
       ctx.font = `800 ${Math.min(w, h) * 0.075}px ${FONT}`;
       ctx.lineWidth = Math.max(3, Math.min(w, h) * 0.009);
       ctx.strokeStyle = 'rgba(20,22,30,0.55)';
-      ctx.strokeText(this.overlay.finish, w / 2, h * 0.34);
+      ctx.strokeText(this.overlay.finish, w / 2, h * 0.26);
       ctx.fillStyle = GOLD;
-      ctx.fillText(this.overlay.finish, w / 2, h * 0.34);
+      ctx.fillText(this.overlay.finish, w / 2, h * 0.26);
       ctx.restore();
     }
     if (this.overlay.lapUntil > this.time) {
