@@ -111,3 +111,76 @@ test('longest rally is tracked across points', () => {
   assert.ok(m.longestRally >= 1);
   assert.equal(m.longestRally, Math.max(m.longestRally, m.rally));
 });
+
+/* ── shot shapes, pickups and grace ──────────────────────────────────────── */
+
+import { SHOTS, POWERUPS, TOKEN_Y } from '../shared/tennis.js';
+
+test('a lob launches far higher than a drive to the same spot', () => {
+  const m = make();
+  const from = { x: 0, y: 0.9, z: -9.4 };
+  const target = { x: 0, z: 6 };
+  m.launch(from, target, { speed: 18, by: 0, kind: 'flat' });
+  const flatVy = m.ball.vy;
+  m.launch(from, target, { speed: 18, by: 0, kind: 'lob', clearance: SHOTS.lob.clearance });
+  assert.ok(m.ball.vy > flatVy * 1.8, 'the lob climbs much harder');
+});
+
+test('a slice bends the ball sideways, a drive does not', () => {
+  const m = make();
+  m.launch({ x: 0, y: 0.9, z: -9.4 }, { x: 1.2, z: 6 }, { speed: 18, by: 0, kind: 'slice' });
+  assert.notEqual(m.ball.curve, 0);
+  const vx0 = m.ball.vx;
+  for (let i = 0; i < 20; i += 1) m.step(DT);
+  assert.ok(m.ball.vx > vx0, 'side-spin pushes the ball further across');
+});
+
+test('a hoop on the flight path folds into the tray', () => {
+  const events = [];
+  const m = make((e) => events.push(e));
+  m.tokens = [{ id: 1, x: 0, y: TOKEN_Y, z: 3, reward: 'fan', taken: false, born: 0 }];
+  m.ball = { x: 0, y: 0, z: 2.85, vx: 0, vy: 0, vz: 10, live: true, bounces: 0, curve: 0, dip: 0, owner: 0, kind: 'flat' };
+  m.step(DT);
+  assert.equal(m.tokens[0].taken, true);
+  assert.deepEqual(m.tray[0], ['fan']);
+  assert.ok(events.some((e) => e.type === 'token' && e.reward === 'fan'));
+});
+
+test('spending a powerup arms its effect and empties the tray', () => {
+  const m = make();
+  m.tray[0] = ['fan', 'magnet'];
+  const power = m.usePowerup(0);
+  assert.equal(power.id, 'fan');
+  assert.ok(m.fanUntil[0] > m.t, 'the fan window is open');
+  assert.deepEqual(m.tray[0], ['magnet']);
+  m.usePowerup(0);
+  assert.ok(m.assistUntil[0] > m.t, 'the magnet window is open');
+  assert.equal(m.usePowerup(0), null, 'an empty tray pays nothing');
+});
+
+test('a feather freezes the rival so it cannot return', () => {
+  const m = make();
+  m.tray[0] = ['feather'];
+  m.usePowerup(0);
+  assert.ok(m.freezeUntil[1] > m.t);
+});
+
+test('a swing just outside reach still connects inside the grace band', () => {
+  const events = [];
+  const m = make((e) => events.push(e));
+  m.state = 'rally';
+  m.ball = { x: 2.25, y: 0.8, z: -8.9, vx: 0, vy: 0, vz: -10, live: true, bounces: 0, curve: 0, dip: 0, owner: 1, kind: 'flat' };
+  m.player.x = 0;
+  m.swing({ tilt: 0, power: 0.8 });
+  for (let i = 0; i < 12 && !events.some((e) => e.type === 'hit' || e.type === 'point'); i += 1) m.step(DT);
+  assert.ok(events.some((e) => e.type === 'hit' && e.by === 0), 'grace turns a whiff into a return');
+  assert.equal(m.lastPoint, null);
+});
+
+test('every point deals two hoops, one for each half', () => {
+  const m = make();
+  assert.equal(m.tokens.length, 2);
+  assert.ok(m.tokens.some((t) => t.z > 0));
+  assert.ok(m.tokens.some((t) => t.z < 0));
+  for (const t of m.tokens) assert.ok(POWERUPS[t.reward], 'a hoop always pays a known powerup');
+});

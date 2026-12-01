@@ -10,3 +10,6 @@ shots/
 # noise
 *.log
 .DS_Store
+
+# local copies of reference repos used for research
+paper-league/.ref/

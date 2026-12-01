@@ -6,8 +6,8 @@
  * with a small pinhole camera computed once per resize, so everything drawn in
  * metres lands in the right place at any window size.
  */
-import { TennisMatch, COURT } from '/shared/tennis.js';
-import { MotionReader, strokeFromSwing, kindFromSwing } from '/shared/motion.js';
+import { TennisMatch, COURT, SHOTS, POWERUPS } from '/shared/tennis.js';
+import { MotionReader, strokeFromSwing, shotFromGesture } from '/shared/motion.js';
 import { drawAvatar, idlePose, swingPose, paletteOf } from './avatar.js';
 import { glow, paperGrain } from './paper.js';
 import { Camera, Clock, Debris, Floaters, Sfx, clamp, easeOutBack, rand } from './juice.js';
@@ -78,6 +78,11 @@ export class TennisGame {
     this.lastFrame = 0;
     this.audio = null;
     this.chip = false;
+    this.shotArmed = null;      // a shot picked on the phone or with 1–6
+    this.shotIndex = 0;
+    this.lastAim = { x: 0, y: 0 };
+    this.tokenPulse = 0;
+    this.lastToken = null;
     this.project = makeProjector(1280, 720);
 
     // Feel: an impact camera, a scaled clock, paper debris and a synth.
@@ -119,7 +124,9 @@ export class TennisGame {
       else if (k === ' ' || k === 'enter') { e.preventDefault(); this.swing(); }
       else if (k === 'shift') this.chip = true;
       else if (k === 't') this.toggleHand();
-      else if (k === 'c') this.reader.tilt = 0;
+      else if (k === 'e') this.usePowerup();
+      else if (k === 'c') this.reader.recentre();
+      else if (/^[1-6]$/.test(k)) this.armShot(SHOTS[['flat', 'topspin', 'slice', 'lob', 'drop', 'smash'][Number(k) - 1]].id);
     };
     this.onKeyUp = (e) => {
       const k = e.key.toLowerCase();
@@ -162,7 +169,9 @@ export class TennisGame {
         this.packetCount = 0;
         this.rateAt = now;
       }
-      const { tilt, swing } = this.reader.update(sample, now);
+      const { tilt, swing, aim } = this.reader.update(sample, now);
+      this.lastAim = aim;
+      if (Number.isFinite(sample.precision)) this.reader.setPrecision(sample.precision);
       // The phone reports which hand holds it, so a sweep left can mean a
       // forehand for one player and a backhand for the other.
       if (sample.hand === 'left' || sample.hand === 'right') {
@@ -172,7 +181,7 @@ export class TennisGame {
       if (swing) {
         this.swing(this.reader.power(swing), {
           stroke: strokeFromSwing(swing, this.match.player.hand),
-          kind: kindFromSwing(swing),
+          kind: shotFromGesture(swing, sample.shot || this.shotArmed),
         });
       }
       this.match.setTilt(tilt);
@@ -182,7 +191,10 @@ export class TennisGame {
       if (cmd.type === 'button' && cmd.button === 'A') this.swing();
       else if (cmd.type === 'button' && cmd.button === 'B') this.chip = !this.chip;
       else if (cmd.type === 'hand') this.toggleHand();
-      else if (cmd.type === 'recentre') this.reader.tilt = 0;
+      else if (cmd.type === 'recentre') this.reader.recentre();
+      else if (cmd.type === 'shot') this.armShot(cmd.shot);
+      else if (cmd.type === 'use') this.usePowerup();
+      else if (cmd.type === 'precision') this.reader.setPrecision(cmd.value);
     };
 
     this.socket?.on('motion', this.onMotion);
@@ -207,16 +219,33 @@ export class TennisGame {
     this.flash(next === 'right' ? 'RIGHT HAND' : 'LEFT HAND');
   }
 
+  /** Arm a specific shot: on the phone, with 1–6, or with the chip key. */
+  armShot(shot) {
+    if (!shot || !SHOTS[shot]) return;
+    this.shotArmed = shot;
+    this.chip = shot === 'slice';
+    this.flash(`${SHOTS[shot].label.toUpperCase()} ARMED`);
+  }
+
+  usePowerup() {
+    const power = this.match.usePowerup(0);
+    if (!power) return false;
+    this.sfx.chime([520, 780], { dur: 0.14, vol: 0.1 });
+    this.floaters.add(this.w / 2, this.h * 0.58, power.label.toUpperCase(), { color: power.color, size: 22, life: 1.1 });
+    return true;
+  }
+
   swing(power, { stroke = null, kind = null } = {}) {
     if (this.ended) return;
     this.unlockAudio();
     const tilt = this.phoneLive() ? this.reader.tilt : this.currentTilt();
-    const shot = kind || (this.chip ? 'slice' : 'flat');
+    const shot = kind || this.shotArmed || (this.chip ? 'slice' : 'flat');
     this.match.swing({
       tilt,
       power: power ?? Math.max(0.6, Math.abs(tilt) * 0.35 + 0.6),
       kind: shot,
       stroke,
+      aim: this.lastAim?.y || 0,
     });
     this.swingAnim = 0.42;
     this.swingSide = stroke === 'backhand' ? -1 : 1;
@@ -247,7 +276,8 @@ export class TennisGame {
     if (e.type === 'hit') {
       const grade = perfect ? 'PERFECT' : 'GOOD';
       const stroke = e.stroke === 'backhand' ? 'BACKHAND' : 'FOREHAND';
-      this.grade = { text: `${grade} ${stroke}`, at: this.time, side: e.early ? 'early' : '', perfect };
+      const shot = SHOTS[e.kind]?.label.toUpperCase() || 'DRIVE';
+      this.grade = { text: `${stroke} · ${shot}`, sub: `${grade} · ${e.speedKmh || 0} km/h${e.assist ? ' · ASSIST' : ''}`, at: this.time, side: e.early ? 'early' : '', perfect };
       this.sound('hit', perfect);
       this.feedback(perfect ? 'perfect' : 'hit');
       this.swingAnim = Math.max(this.swingAnim, 0.18);
@@ -268,6 +298,25 @@ export class TennisGame {
         this.ballSquash = 1;
         if (perfect) this.floaters.add(at.x, at.y - 26, 'PERFECT', { color: ACCENT, size: Math.max(16, this.w * 0.018) });
       }
+    } else if (e.type === 'token') {
+      this.tokenPulse = 1;
+      this.lastToken = e.token;
+      const power = POWERUPS[e.reward];
+      this.sound('pin', true);
+      this.cam.bump(0.3);
+      this.clock.hitstop(0.04);
+      if (at) {
+        this.debris.burst(at.x, at.y, {
+          count: 20, speed: 260, colors: [power.color, '#fdfcf6', '#ffd45e'], size: [2.4, 6], gravity: 120,
+        });
+        this.floaters.add(at.x, at.y - 30, `${power.short} +1`, { color: power.color, size: Math.max(17, this.w * 0.019), life: 1.2 });
+      }
+      this.feedback('slice');
+    } else if (e.type === 'powerup') {
+      const power = POWERUPS[e.reward] || { label: 'Powerup', color: PAPER };
+      this.sound('pin');
+      this.floaters.add(this.w / 2, this.h * 0.5, power.label.toUpperCase(), { color: power.color, size: 24, life: 1.2 });
+      this.cam.bump(0.18);
     } else if (e.type === 'bounce') {
       this.sound('bounce');
       this.cam.bump(0.07);
@@ -329,6 +378,9 @@ export class TennisGame {
       this.sfx.chime([523, 784, 1046], { dur: 0.18, vol: 0.12 });
     } else if (kind === 'lose') {
       this.sfx.tone({ type: 'sawtooth', from: 240, to: 110, dur: 0.3, vol: 0.07 });
+    } else if (kind === 'pin') {
+      this.sfx.tone({ type: 'square', from: 880, to: 1320, dur: 0.09, vol: 0.07 });
+      this.sfx.chime([660, 990], { dur: 0.12, vol: 0.08 });
     } else {
       this.sfx.chime([440, 660], { dur: 0.12, vol: 0.08 });
     }
@@ -353,6 +405,7 @@ export class TennisGame {
     this.pointFlash = Math.max(0, this.pointFlash - raw * 1.7);
     this.crowdHype = Math.max(0, this.crowdHype - raw * 0.8);
     this.ballSquash = Math.max(0, this.ballSquash - raw * 5);
+    this.tokenPulse = Math.max(0, this.tokenPulse - raw * 3);
     this.zoom += (1 + this.pointFlash * 0.04 - this.zoom) * Math.min(1, raw * 7);
     this.debris.update(dt || raw * 0.3);
     this.floaters.update(raw);
@@ -395,6 +448,9 @@ export class TennisGame {
       progress: clamp(m.rally / 12, 0, 1),
       hand: m.player.hand,
       live: this.phoneLive(),
+      shot: this.shotArmed || 'flat',
+      tray: [...m.tray[0]],
+      tokens: m.stats.tokens,
     };
   }
 
@@ -449,6 +505,8 @@ export class TennisGame {
 
     this.drawPaperWorld();
     this.drawLines();
+    this.drawTokens();
+    this.drawForeground();
 
     this.drawPlayer(this.match.ai.x, 9.4, this.rival, true, false);
     this.drawNet();
@@ -1001,6 +1059,124 @@ export class TennisGame {
     }
   }
 
+  /**
+   * The near touchline. On a tall window the court cannot fill the frame without
+   * cropping the sidelines, so the leftover band is a broadcast hoarding rather
+   * than a slab of empty paper.
+   */
+  drawForeground() {
+    const { ctx, w, h } = this;
+    const edge = this.project(0, 0, -COURT.length - 4);
+    const nearTop = edge ? edge.y + 4 : h * 0.9;
+    const top = Math.min(Math.max(h * 0.7, nearTop), h * 0.79);
+    if (top >= h - 2) return;
+
+    const g = ctx.createLinearGradient(0, top, 0, h);
+    g.addColorStop(0, '#2c2038');
+    g.addColorStop(1, '#1a1326');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, top, w, h - top);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top, w, h - top);
+    ctx.clip();
+    // A paper strip along the top edge, with a fold notch every so often.
+    ctx.fillStyle = ACCENT;
+    ctx.fillRect(0, top, w, Math.max(3, h * 0.006));
+    ctx.fillStyle = 'rgba(248,242,226,0.06)';
+    for (let x = -h; x < w + h; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, top + 8);
+      ctx.lineTo(x + 26, top + 8);
+      ctx.lineTo(x + 8, h);
+      ctx.lineTo(x - 18, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(248,242,226,0.22)';
+    ctx.font = `800 ${Math.max(12, Math.round(w * 0.032))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    ctx.fillText('PAPER LEAGUE', w - 16, top + 26);
+    ctx.fillStyle = 'rgba(248,242,226,0.4)';
+    ctx.font = `700 ${Math.max(9, Math.round(w * 0.018))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    ctx.fillText('FIRST FOLD · CENTRE COURT', w - 16, top + 26 + Math.max(14, w * 0.028));
+    ctx.restore();
+  }
+
+  /**
+   * The pickups are low crease hoops with a paper tag: aim the return through
+   * one and it folds into your tray. They are drawn on the ground plane so the
+   * bounce and the collection read as the same event.
+   */
+  drawTokens() {
+    const { ctx } = this;
+    for (const token of this.match.tokens) {
+      if (token.taken) continue;
+      const p = this.project(token.x, 0, token.z);
+      const tag = this.project(token.x, 1.55, token.z);
+      if (!p) continue;
+      const power = POWERUPS[token.reward] || { color: ACCENT, short: '?' };
+      const pulse = 0.78 + Math.sin(this.time * 3.2 + token.id * 1.7) * 0.12 + this.tokenPulse * 0.35;
+      const r = Math.max(8, p.s * 0.3);
+
+      ctx.save();
+      // A ring lying on the court.
+      ctx.translate(p.x, p.y);
+      ctx.scale(1, 0.34);
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = power.color;
+      ctx.lineWidth = Math.max(2.5, r * 0.12);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * pulse * 0.6, 0, Math.PI * 2);
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = 'rgba(253,246,231,0.85)';
+      ctx.lineWidth = Math.max(1.2, r * 0.05);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // A small column of chevrons, so it is findable above the court.
+      ctx.save();
+      ctx.globalAlpha = 0.75;
+      for (let i = 1; i <= 3; i += 1) {
+        const q = this.project(token.x, (i / 4) * 1.35, token.z);
+        if (!q) continue;
+        const size = Math.max(3, q.s * 0.05) * (0.7 + i * 0.1);
+        ctx.beginPath();
+        ctx.moveTo(q.x - size, q.y + size * 0.6);
+        ctx.lineTo(q.x, q.y - size * 0.5);
+        ctx.lineTo(q.x + size, q.y + size * 0.6);
+        ctx.strokeStyle = power.color;
+        ctx.lineWidth = Math.max(1.4, size * 0.32);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // The tag names the reward.
+      if (tag) {
+        const s = Math.max(9, tag.s * 0.05);
+        ctx.save();
+        ctx.translate(tag.x, tag.y);
+        ctx.beginPath();
+        ctx.roundRect(-s * 1.6, -s * 1.1, s * 3.2, s * 1.7, s * 0.35);
+        ctx.fillStyle = 'rgba(253,246,231,0.95)';
+        ctx.fill();
+        ctx.strokeStyle = power.color;
+        ctx.lineWidth = Math.max(1.4, s * 0.14);
+        ctx.stroke();
+        ctx.fillStyle = power.color;
+        ctx.font = `800 ${Math.round(s * 1.05)}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(power.short, 0, s * 0.42);
+        ctx.restore();
+      }
+    }
+  }
+
   drawBall() {
     const { ctx } = this;
     const b = this.match.ball;
@@ -1179,11 +1355,39 @@ export class TennisGame {
     ctx.textAlign = 'right';
     ctx.fillText('P', bx + pb, by + pb + 12);
 
-    if (this.chip) {
+    // Shot chips: what is armed, and the tray of pickups waiting to be spent.
+    const armed = this.shotArmed || (this.chip ? 'slice' : 'flat');
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(253,246,231,0.55)';
+    ctx.font = `700 10px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    ctx.fillText('SHOT', w / 2, py + pillH + 17);
+    ctx.fillStyle = ACCENT;
+    ctx.font = `800 13px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    ctx.fillText(SHOTS[armed]?.label.toUpperCase() || 'DRIVE', w / 2, py + pillH + 33);
+
+    const tray = this.match.tray[0];
+    const chipW = 46;
+    const chipH = 26;
+    const trayY = h - pad - 66;
+    for (let i = 0; i < 3; i += 1) {
+      const x = pad + i * (chipW + 6);
+      const id = tray[i];
+      ctx.beginPath();
+      ctx.roundRect(x, trayY, chipW, chipH, 8);
+      ctx.fillStyle = id ? POWERUPS[id].color : 'rgba(35,39,51,0.4)';
+      ctx.globalAlpha = id ? 0.95 : 0.6;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = id ? '#fdf6e7' : 'rgba(253,246,231,0.55)';
+      ctx.font = `800 11px "Baloo 2", ui-rounded, system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = ACCENT;
-      ctx.font = `800 13px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-      ctx.fillText('CHIP ARMED', w / 2, py + pillH + 20);
+      ctx.fillText(id ? POWERUPS[id].short : '—', x + chipW / 2, trayY + 18);
+    }
+    if (tray.length) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(253,246,231,0.75)';
+      ctx.font = `700 10px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+      ctx.fillText('E · USE', pad, trayY - 7);
     }
 
     // Controls fade out once you have had a chance to read them.
@@ -1193,7 +1397,7 @@ export class TennisGame {
       ctx.globalAlpha = hint * 0.92;
       ctx.font = `700 12px "Baloo 2", ui-rounded, system-ui, sans-serif`;
       ctx.textAlign = 'left';
-      const hintText = '← → tilt    SPACE swing    SHIFT chip    T hand';
+      const hintText = '← → tilt    SPACE swing    1–6 shot    E powerup    T hand';
       const hw = ctx.measureText(hintText).width + 22;
       ctx.beginPath();
       ctx.roundRect(pad, h - pad - 30, hw, 26, 10);
@@ -1225,6 +1429,11 @@ export class TennisGame {
     ctx.strokeText(this.grade.text, 0, 0);
     ctx.fillStyle = perfect ? ACCENT : '#fdf6e7';
     ctx.fillText(this.grade.text, 0, 0);
+    if (this.grade.sub) {
+      ctx.font = `700 ${Math.round(w * 0.013)}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(253,246,231,0.78)';
+      ctx.fillText(this.grade.sub, 0, Math.round(w * 0.026));
+    }
 
     if (perfect) {
       // Perfect shots get a fan of paper rays behind the word.

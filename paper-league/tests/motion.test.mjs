@@ -104,3 +104,36 @@ test('a one-sample spike is not a swing', () => {
   }
   assert.equal(swing, null);
 });
+
+import { OneEuroFilter, shapeAim, shotFromGesture, aimFromSample } from '../shared/motion.js';
+
+test('the one-euro filter smooths jitter but follows a fast flick', () => {
+  const filter = new OneEuroFilter({ minCutoff: 1, beta: 0.08 });
+  let slow = 0;
+  for (let i = 0; i < 30; i += 1) slow = filter.filter(0.5 + (i % 2 ? 0.02 : -0.02), 0.016);
+  assert.ok(Math.abs(slow - 0.5) < 0.02, 'a steady hold settles close to the truth');
+
+  filter.reset();
+  filter.filter(0, 0.016);
+  const fast = filter.filter(1, 0.016);
+  assert.ok(fast > 0.1, 'a flick survives the filter instead of being smeared away');
+});
+
+test('aim has a deadzone in the middle and expo toward the edges', () => {
+  assert.equal(shapeAim(0.01), 0);
+  assert.equal(shapeAim(-0.01), 0);
+  assert.ok(shapeAim(0.5) < 0.5, 'the middle is finer than the raw tilt');
+  assert.ok(shapeAim(1) > 0.95, 'full lock still reaches the edge');
+  const aim = aimFromSample({ a: { x: 6, y: -7.5, z: 0 }, beta: 0 });
+  assert.ok(aim.x > 0.1);
+});
+
+test('the swing shape names the shot, and an armed shot wins', () => {
+  assert.equal(shotFromGesture({ peak: 700, lateral: 0.5, lift: 30 }), 'smash');
+  assert.equal(shotFromGesture({ peak: 260, lateral: 0.3, lift: 40 }), 'lob');
+  assert.equal(shotFromGesture({ peak: 250, lateral: 0.3, lift: -40 }), 'drop');
+  assert.equal(shotFromGesture({ peak: 400, lateral: 0.3, lift: 20 }), 'topspin');
+  assert.equal(shotFromGesture({ peak: 400, lateral: 0.3, lift: -20 }), 'slice');
+  assert.equal(shotFromGesture({ peak: 400, lateral: 0.9, lift: 0 }), 'flat');
+  assert.equal(shotFromGesture({ peak: 700, lateral: 0.5, lift: 30 }, 'lob'), 'lob');
+});

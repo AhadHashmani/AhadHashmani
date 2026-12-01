@@ -34,6 +34,9 @@ let profileCache = null;
 let formLabel = 'DART';
 let heldItem = null;
 let dragTilt = null;
+let shot = localStorage.getItem('paper-league-shot') || 'auto';
+let precision = Number(localStorage.getItem('paper-league-gyro')) || 1;
+const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH' };
 
 const socket = window.io({ transports: ['websocket', 'polling'] });
 
@@ -167,7 +170,13 @@ function flush() {
   lastEmit = now;
   // `hand` travels with every sample: the screen needs both halves of the
   // stroke, the hand and the direction the phone is moving.
-  const packet = { ...(latest || {}), ...(motion || {}), hand, cal: calOffset, t: now };
+  const packet = {
+    ...(latest || {}), ...(motion || {}), hand, cal: calOffset, t: now,
+    // The shot the player armed on the phone, and how twitchy they want the
+    // gyro to be. The screen applies both; the phone stays a sensor.
+    shot: shot === 'auto' ? null : shot,
+    precision,
+  };
   // No working sensors (or a refused permission) still gets a controller: the
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
   if (!sensorEvents && dragTilt !== null) packet.gamma = dragTilt * 34;
@@ -288,9 +297,42 @@ function setMode(next) {
   paintAction();
 }
 
-tap($('swing'), () => socket.emit('command', { type: 'button', button: 'A' }));
+function paintShot() {
+  document.querySelectorAll('#shots button').forEach((b) => b.classList.toggle('on', b.dataset.shot === shot));
+  $('shot-name').textContent = SHOT_LABELS[shot] || 'AUTO';
+}
+
+document.querySelectorAll('#shots button').forEach((b) => {
+  b.addEventListener('click', () => {
+    shot = b.dataset.shot || 'auto';
+    localStorage.setItem('paper-league-shot', shot);
+    navigator.vibrate?.(8);
+    paintShot();
+    socket.emit('command', { type: 'shot', shot: shot === 'auto' ? null : shot });
+  });
+});
+
+$('precision')?.addEventListener('input', (e) => {
+  precision = Number(e.target.value) / 100;
+  localStorage.setItem('paper-league-gyro', String(precision));
+  $('precision-v').textContent = `${precision.toFixed(2)}×`;
+  socket.emit('command', { type: 'precision', value: precision });
+});
+
+function paintPrecision() {
+  const input = $('precision');
+  if (!input) return;
+  input.value = String(Math.round(precision * 100));
+  $('precision-v').textContent = `${precision.toFixed(2)}×`;
+}
+
+paintShot();
+paintPrecision();
+
+ tap($('swing'), () => socket.emit('command', { type: 'button', button: 'A' }));
 tap($('chip'), () => socket.emit('command', { type: 'button', button: 'B' }));
 tap($('pause'), () => socket.emit('command', { type: 'pause' }));
+tap($('use'), () => socket.emit('command', { type: 'use' }));
 tap($('hand'), () => {
   hand = hand === 'right' ? 'left' : 'right';
   localStorage.setItem(HAND_KEY, hand);
