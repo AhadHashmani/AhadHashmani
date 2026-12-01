@@ -450,6 +450,14 @@ export class RaceGame {
     for (const f of this.floaters) f.life -= dt;
     this.floaters = this.floaters.filter((f) => f.life > 0);
 
+    // The model only emits a count when the ceiled second changes, which
+    // skips the opening 3. Painting the live countdown fixes that and keeps
+    // the overlay honest even if a packet stalls.
+    if (this.run.state === 'countdown') {
+      this.overlay.count = String(Math.max(1, Math.ceil(this.run.countdown)));
+      this.overlay.value = 1;
+    }
+
     this.draw();
 
     if (this.ended && this.overShown && this.onEnd) {
@@ -659,6 +667,8 @@ export class RaceGame {
     g.addColorStop(1, p[2]);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
+    // Only the glow's bounding box, not a full-screen radial fill: a radial
+    // gradient across 1280x800 every frame is the most expensive thing here.
 
     // A soft haze along the horizon: without it the cloud sea meets the sky in
     // a ruled line, which reads as a painted backdrop instead of distance.
@@ -675,12 +685,13 @@ export class RaceGame {
     const sunX = w * 0.74;
     const sunY = horizon - h * 0.2;
     ctx.save();
-    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, h * 0.22);
+    const glowR = h * 0.22;
+    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, glowR);
     glow.addColorStop(0, 'rgba(255,246,214,0.9)');
     glow.addColorStop(0.35, 'rgba(255,240,196,0.35)');
     glow.addColorStop(1, 'rgba(255,240,196,0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(sunX - glowR, sunY - glowR, glowR * 2, glowR * 2);
     folded(ctx, this.foldCircle(sunX, sunY, h * 0.052), 'rgba(255,244,206,0.95)', 'rgba(255,255,255,0.5)', 1);
     ctx.restore();
 
@@ -1254,8 +1265,10 @@ export class RaceGame {
       if (d > 2 && d < 250) props.push({ d, draw });
     };
 
-    // Start gantry and the grandstands that line the main straight.
-    for (const s of [48, 12, 92, 138]) {
+    // Start gantry and the grandstands that line the main straight. They sit
+    // on tarmac, so a boat looking back at the harbour must not see them
+    // floating on the sea.
+    for (const s of frame.leg.id === 'road' ? [48, 66, 112, 164] : []) {
       const d = this.ahead(camS, s);
       if (d < 3 || d > 240) continue;
       if (s === 48) push(s, d, () => this.drawGantry(frame, s));
@@ -1353,7 +1366,7 @@ export class RaceGame {
     }
     // Banner with a checkered border and the league wordmark.
     const bh = Math.max(8, p.scale * 1.5);
-    panel(ctx, p.x - hw, top, hw * 2, bh, { fill: '#2c3040', radius: 2, shadow: 6 });
+    panel(ctx, p.x - hw, top, hw * 2, bh, { fill: '#2c3040', radius: 2, stroke: null, shadow: 0 });
     const check = Math.max(2, bh * 0.22);
     for (let c = 0; c < Math.floor((hw * 2) / check); c += 1) {
       if (c % 2 === 0) continue;
@@ -1382,13 +1395,13 @@ export class RaceGame {
     const x = p.x + side * p.hw * 2.05;
     const wdt = p.scale * 22;
     const hgt = p.scale * 7;
-    if (wdt < 8 || p.d < 22) return;
+    if (wdt < 8 || p.d < 14) return;
     const y = p.y;
     ctx.save();
     ctx.globalAlpha = clamp(1 - (p.d - 160) / 100, 0.15, 1);
 
     // The stepped card of the stand.
-    panel(ctx, x - wdt / 2, y - hgt, wdt, hgt, { fill: '#efe4cc', radius: Math.max(1, hgt * 0.04), shadow: 4 });
+    panel(ctx, x - wdt / 2, y - hgt, wdt, hgt, { fill: '#efe4cc', radius: Math.max(1, hgt * 0.04), stroke: 'rgba(35,39,51,0.18)', shadow: 0 });
     const rows = 5;
     for (let r = 0; r < rows; r += 1) {
       const ry = y - hgt + (r / rows) * hgt * 0.82;
@@ -1711,7 +1724,7 @@ export class RaceGame {
     const others = this.run.racers
       .filter((r) => r !== racer)
       .map((r) => ({ r, d: this.ahead(mine, r.s) }))
-      .filter((o) => o.d > 7 && o.d < 190)
+      .filter((o) => o.d > 3.5 && o.d < 190)
       .sort((a, b) => b.d - a.d);
 
     for (const { r, d } of others) {
@@ -1725,7 +1738,7 @@ export class RaceGame {
       const leg = legAt(r.s);
       const fold = this.folds.get(r.slot);
       this.ctx.save();
-      this.ctx.globalAlpha = clamp((d - 7) / 8, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
+      this.ctx.globalAlpha = clamp((d - 3.5) / 4, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
       this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
       // Name tags are screen furniture, not part of the world: they keep a
       // readable size even when a rival fills half the view.
@@ -2130,7 +2143,7 @@ export class RaceGame {
     const placeText = `${place}${['st', 'nd', 'rd', 'th'][Math.min(3, place - 1)]}`;
     const pw = size * 2.4;
     const ph = size * 2.2;
-    panel(ctx, pad, pad, pw, ph, { fill: place === 1 ? GOLD : 'rgba(35,39,51,0.85)', radius: size * 0.5, stroke: null, shadow: 4 });
+    panel(ctx, pad, pad, pw, ph, { fill: place === 1 ? GOLD : 'rgba(35,39,51,0.85)', radius: size * 0.5, stroke: null, shadow: 0 });
     label(ctx, placeText, pad + pw / 2, pad + size * 1.65, size * 1.5, place === 1 ? INK : PAPER, 'center');
 
     // Lap and the three-leg strip.
@@ -2169,15 +2182,17 @@ export class RaceGame {
     const ih = size * 2.4;
     const ix = w - pad - iw;
     const iy = pad;
-    const item = racer.item ? ITEMS[racer.item] : null;
+    const rolling = racer.item && this.run.t < racer.itemRevealAt;
+    const rollIcon = ['◍', '▲', '▤', '➤'][Math.floor(this.run.t * 16) % 4];
+    const item = racer.item ? (rolling ? { icon: rollIcon, label: 'rolling' } : ITEMS[racer.item]) : null;
     panel(ctx, ix, iy, iw, ih, {
       fill: item ? 'rgba(248,242,226,0.96)' : 'rgba(35,39,51,0.55)',
       radius: size * 0.45,
       stroke: item ? 'rgba(228,87,46,0.7)' : 'rgba(248,242,226,0.25)',
-      shadow: 4,
+      shadow: 0,
     });
     label(ctx, item ? item.icon : '·', ix + iw / 2, iy + ih * 0.52, size * (item ? 1.15 : 1.4), item ? ACCENT : 'rgba(248,242,226,0.4)', 'center');
-    label(ctx, item ? 'ITEM' : 'ITEM', ix + iw / 2, iy + ih * 0.84, Math.max(5, size * 0.46), item ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
+    label(ctx, rolling ? 'SPINNING' : 'ITEM', ix + iw / 2, iy + ih * 0.84, Math.max(5, size * 0.46), item ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
 
     // Speed + drift.
     label(ctx, `${Math.round(racer.v * 3.6)}`, w - pad, h - pad - size * 0.6, size * 2.1, PAPER, 'right');
@@ -2206,8 +2221,16 @@ export class RaceGame {
     if (this.run.t < racer.burnUntil) {
       label(ctx, 'BURNING', w / 2, h * 0.66, size * 0.9, ACCENT, 'center');
     }
-    if (racer === this.run.racers[0] && this.run.racers.length > 1 && !compact) {
-          label(ctx, racer.name.toUpperCase(), pad + pw / 2, pad + ph + size * 0.9, Math.max(5, size * 0.52), PAPER, 'center', 700);
+        if (racer === this.run.racers[0] && this.run.racers.length > 1 && !compact) {
+      label(ctx, racer.name.toUpperCase(), pad + pw / 2, pad + ph + size * 0.9, Math.max(5, size * 0.52), PAPER, 'center', 700);
+    }
+    // Current lap time under the position chip: a race is also a clock. Not
+    // during the countdown — a clock that starts before the lights is a lie.
+    const lapT = Math.max(0, this.run.t - (racer.lapAt || 0));
+    const mm = Math.floor(lapT / 60);
+    const ss = (lapT % 60).toFixed(1).padStart(4, '0');
+    if (this.run.state !== 'countdown') {
+      label(ctx, `LAP ${mm}:${ss}`, pad + pw / 2, pad + ph + size * (this.run.racers.length > 1 && !compact ? 1.7 : 1.05), Math.max(6, size * 0.58), 'rgba(248,242,226,0.85)', 'center', 700);
     }
     ctx.restore();
   }
@@ -2300,10 +2323,13 @@ export class RaceGame {
       ctx.save();
       ctx.globalAlpha = k;
       ctx.textAlign = 'center';
-      ctx.fillStyle = PAPER;
-      ctx.shadowColor = 'rgba(0,0,0,0.4)';
-      ctx.shadowBlur = 20;
+      // A stroke instead of a shadow: a 20 px blur on 160 px type every frame
+      // is one of the most expensive fills Canvas2D can do.
       ctx.font = `800 ${Math.min(w, h) * (this.overlay.count === 'GO' ? 0.16 : 0.2)}px ${FONT}`;
+      ctx.strokeStyle = 'rgba(20,22,30,0.55)';
+      ctx.lineWidth = Math.max(3, Math.min(w, h) * 0.012);
+      ctx.strokeText(this.overlay.count, w / 2, h * 0.55);
+      ctx.fillStyle = PAPER;
       ctx.fillText(this.overlay.count, w / 2, h * 0.55);
       ctx.restore();
     }
@@ -2315,7 +2341,7 @@ export class RaceGame {
       ctx.globalAlpha = k;
       const boxW = Math.min(w * 0.7, 560);
       const boxH = Math.min(h * 0.16, 108);
-      panel(ctx, (w - boxW) / 2, h * 0.2, boxW, boxH, { fill: 'rgba(24,26,34,0.9)', radius: 14, stroke: '#f8f2e2', shadow: 20 });
+      panel(ctx, (w - boxW) / 2, h * 0.2, boxW, boxH, { fill: 'rgba(24,26,34,0.9)', radius: 14, stroke: '#f8f2e2', shadow: 0 });
       ctx.fillStyle = this.legBanner.color;
       ctx.fillRect((w - boxW) / 2, h * 0.2, boxW, 5);
       label(ctx, this.legBanner.text, w / 2, h * 0.2 + boxH * 0.52, Math.min(26, h * 0.045), PAPER, 'center');
@@ -2328,7 +2354,7 @@ export class RaceGame {
       ctx.textAlign = 'center';
       ctx.fillStyle = PAPER;
       ctx.font = `800 ${Math.min(w, h) * 0.06}px ${FONT}`;
-      ctx.fillText(`LAP ${this.overlay.lap}`, w / 2, h * 0.16);
+      ctx.fillText(this.overlay.lap >= this.run.laps ? 'FINAL LAP' : `LAP ${this.overlay.lap}`, w / 2, h * 0.16);
       ctx.restore();
     }
     if (this.ended) {

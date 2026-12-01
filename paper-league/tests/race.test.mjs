@@ -36,9 +36,10 @@ test('the race starts from a countdown and only then moves', () => {
 test('steering pushes against the corner, and off-road kills your speed', () => {
   const run = new RaceRun({ rng: seeded(3), players: roster(1), laps: 1 });
   while (run.state === 'countdown') run.step(1 / 60);
+  const x0 = run.racers[0].x;
   run.setSteer(0, 1);
   for (let i = 0; i < 60; i += 1) run.step(1 / 60);
-  assert.ok(run.racers[0].x > 1, 'leaning right moves right');
+  assert.ok(run.racers[0].x > x0 + 1, 'leaning right moves right');
   for (let i = 0; i < 120; i += 1) run.step(1 / 60);
   assert.ok(Math.abs(run.racers[0].x) <= RACE.halfWidth + 2.4);
   assert.ok(run.racers[0].v < RACE.baseSpeed, 'grass is slow');

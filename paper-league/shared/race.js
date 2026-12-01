@@ -134,13 +134,17 @@ function makeRacer(player, i, rng) {
     name: String(player.name || RIVAL_NAMES[i % RIVAL_NAMES.length]).slice(0, 14),
     avatar: player.avatar || null,
     human: Boolean(player.human),
-    s: i * 1.6,
+    // A staggered grid, two columns, the player at the back: at the lights
+    // every rival is in the camera instead of tucked under the bumper.
+    s: i === 0 ? 0 : 4 + i * 5,
     x: LANES[i % 4],
-    v: RACE.baseSpeed * 0.35,
+    v: 0,
     lap: 1,
     leg: 'road',
     item: null,
     itemAt: -99,
+    itemRevealAt: -99,
+    lapAt: 0,
     jetUntil: -99,
     ballUntil: -99,
     flameUntil: -99,
@@ -270,6 +274,7 @@ export class RaceRun {
       if (after !== before && after >= 0) this.onEvent({ type: 'count', value: after });
       if (this.countdown > 0) return;
       this.state = 'racing';
+      for (const r of this.racers) r.lapAt = this.t;
       this.onEvent({ type: 'go' });
     }
     if (this.state === 'over') return;
@@ -338,6 +343,7 @@ export class RaceRun {
       const lap = Math.floor(r.s / RACE.length) + 1;
       if (lap > r.lap) {
         r.lap = lap;
+        r.lapAt = this.t;
         this.onEvent({ type: 'lap', slot: r.slot, lap });
       }
 
@@ -394,6 +400,9 @@ export class RaceRun {
         box.takenAt = this.t;
         r.item = ITEM_ORDER[Math.floor(this.rng() * ITEM_ORDER.length)];
         r.itemAt = this.t;
+        // The slot spins before it settles: the item is decided here, but the
+        // HUD hides it for a moment so a box feels like a box, not a switch.
+        r.itemRevealAt = this.t + 0.55;
         this.onEvent({ type: 'box', slot: r.slot, item: r.item, racer: r });
         break;
       }
