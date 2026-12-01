@@ -28,6 +28,8 @@ const PAPER = '#f8f2e2';
 const ACCENT = '#e4572e';
 const GOLD = '#ffc94d';
 const FONT = '"Baloo 2", ui-rounded, system-ui, sans-serif';
+const ITEM_SHORT = { ball: 'WRECKER', flame: 'FLAME', shredder: 'SHRED', jet: 'JET' };
+const ITEM_ROLL = ['ball', 'flame', 'shredder', 'jet'];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -311,6 +313,16 @@ export class RaceGame {
       if (e.slot === 0) this.sound('drift');
       this.float(e.racer, 'MINI-TURBO', '#7fc8ff');
       this.driftBurst(e.racer, '#7fc8ff', 10 + Math.round(e.power * 10));
+    } else if (e.type === 'jump') {
+      if (e.slot === 0) this.sound('jump');
+      this.flash = Math.max(this.flash, 0.16);
+      this.foldBurst(e.racer, 12);
+      this.float(e.racer, 'FOLD!', GOLD);
+    } else if (e.type === 'land') {
+      if (e.slot === 0) this.sound('land');
+      this.dustBurst(e.racer, e.air > 0.5 ? 24 : 12);
+      this.float(e.racer, e.air > 0.5 ? 'BIG AIR' : 'NICE AIR', PAPER);
+      if (e.slot === 0) this.shake = Math.max(this.shake, 3);
     } else if (e.type === 'leg') {
       const leg = LEGS.find((l) => l.id === e.leg) || LEGS[0];
               this.folds.set(e.slot, { from: this.lastLegOf(e.slot), to: e.leg, t: 0.85, max: 0.85 });
@@ -373,6 +385,43 @@ export class RaceGame {
     }
   }
 
+  /** White fold-lines snapping off the kart as it takes a ramp. */
+  foldBurst(racer, count) {
+    for (let i = 0; i < count; i += 1) {
+      const side = i % 2 ? 1 : -1;
+      this.sparks.push({
+        slot: racer.slot,
+        x: (Math.random() - 0.5) * 40,
+        y: 10 + Math.random() * 24,
+        vx: side * (40 + Math.random() * 120),
+        vy: -80 - Math.random() * 140,
+        life: 0.35 + Math.random() * 0.35,
+        max: 0.7,
+        size: 1.6 + Math.random() * 2.2,
+        color: i % 3 ? '#fffdf4' : GOLD,
+      });
+    }
+  }
+
+  /** Paper dust where the kart lands. */
+  dustBurst(racer, count) {
+    const colors = ['#f8f2e2', '#e7dcc4', '#cfc4ac', this.track.edge];
+    for (let i = 0; i < count; i += 1) {
+      const side = i % 2 ? 1 : -1;
+      this.sparks.push({
+        slot: racer.slot,
+        x: side * (12 + Math.random() * 34),
+        y: 34 + Math.random() * 6,
+        vx: side * (50 + Math.random() * 170),
+        vy: -20 - Math.random() * 90,
+        life: 0.35 + Math.random() * 0.4,
+        max: 0.75,
+        size: 2 + Math.random() * 3.4,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
   /* ── audio ─────────────────────────────────────────────────────────────── */
 
   unlockAudio() {
@@ -416,6 +465,8 @@ export class RaceGame {
     else if (kind === 'pad') sweep('square', 240, 880, 0.18, 0.06);
     else if (kind === 'drift') sweep('triangle', 420, 980, 0.24, 0.06);
     else if (kind === 'leg') sweep('triangle', 300, 760, 0.4, 0.07);
+    else if (kind === 'jump') sweep('triangle', 300, 960, 0.16, 0.07);
+    else if (kind === 'land') sweep('sine', 190, 62, 0.16, 0.08);
   }
 
   /* ── loop ──────────────────────────────────────────────────────────────── */
@@ -560,6 +611,7 @@ export class RaceGame {
     const frame = this.frame(racer, rect.w, rect.h);
     this.drawSky(frame, racer);
     this.drawTrack(frame);
+    this.drawJumpRamps(frame);
     this.drawFences(frame);
     this.drawItemBoxes(frame);
     this.drawProps(frame);
@@ -1711,6 +1763,14 @@ export class RaceGame {
       }
     }
 
+    // Fire pits along the verge. They are the loudest thing on the roadside
+    // and they cost four polygons and a glow.
+    const pitGap = this.track.motif === 'volcano' ? 58 : 84;
+    for (let s = Math.ceil(camS / pitGap) * pitGap; s < camS + 220; s += pitGap) {
+      if (legAt(s).id !== 'road') continue;
+      push(s, this.ahead(camS, s), () => this.drawFirePit(frame, s, Math.round(s / pitGap) % 2 ? 1 : -1));
+    }
+
     // Palms and advertising, only alongside the tarmac.
     for (let s = Math.ceil(camS / 38) * 38; s < camS + 240; s += 38) {
       const d = this.ahead(camS, s);
@@ -2123,6 +2183,147 @@ export class RaceGame {
     ctx.restore();
   }
 
+  /**
+   * The little jump ramps. A folded paper wedge laid across the lane, with a
+   * chevron on the face; it is drawn on the road plane so the kart appears to
+   * ride up it rather than through it.
+   */
+  drawJumpRamps(frame) {
+    const { ctx } = this;
+    for (const ramp of this.run.ramps) {
+      const d = this.ahead(frame.camS, ramp.s);
+      if (d < 1.5 || d > 170) continue;
+      const near = this.projectS(frame, ramp.s - 1.2);
+      const far = this.projectS(frame, ramp.s + 2.6);
+      if (!near || !far) continue;
+      const alpha = clamp(1 - (d - 120) / 50, 0.2, 1);
+      const half = 2.7;
+      const nx = near.x + ramp.x * near.scale;
+      const fx = far.x + ramp.x * far.scale;
+      const lift = far.scale * 0.62;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      // The deck.
+      folded(ctx, [
+        [nx - half * near.scale, near.y],
+        [nx + half * near.scale, near.y],
+        [fx + half * far.scale, far.y - lift],
+        [fx - half * far.scale, far.y - lift],
+      ], this.track.accent, 'rgba(24,26,34,0.75)', 2);
+      // Lit fold along the lip and the side cheeks.
+      folded(ctx, [
+        [fx - half * far.scale, far.y - lift],
+        [fx + half * far.scale, far.y - lift],
+        [fx + half * far.scale, far.y],
+        [fx - half * far.scale, far.y],
+      ], '#fff2c0', 'rgba(24,26,34,0.55)', 1.5);
+      for (const side of [-1, 1]) {
+        folded(ctx, [
+          [nx + side * half * near.scale, near.y],
+          [nx + side * half * near.scale, near.y + near.scale * 0.32],
+          [fx + side * half * far.scale, far.y - lift + far.scale * 0.32],
+          [fx + side * half * far.scale, far.y - lift],
+        ], shade(this.track.accent, 0.8), 'rgba(24,26,34,0.6)', 1.2);
+      }
+      // Three chevrons up the face.
+      for (let i = 0; i < 3; i += 1) {
+        const t = 0.22 + i * 0.24;
+        const y = near.y + (far.y - lift - near.y) * t;
+        const cw = (near.scale + (far.scale - near.scale) * t) * 1.1;
+        const cx = nx + (fx - nx) * t;
+        ctx.strokeStyle = 'rgba(24,26,34,0.55)';
+        ctx.lineWidth = Math.max(1.2, cw * 0.1);
+        ctx.beginPath();
+        ctx.moveTo(cx - cw, y + cw * 0.3);
+        ctx.lineTo(cx, y - cw * 0.22);
+        ctx.lineTo(cx + cw, y + cw * 0.3);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
+   * A fire pit: a dark bowl, a glow, a stack of folded flames and a few embers
+   * that rise and die. The flames are deterministic so they flicker without
+   * allocating per frame.
+   */
+  drawFirePit(frame, s, side) {
+    const p = this.projectS(frame, s);
+    if (!p) return;
+    const { ctx } = this;
+    const d = this.ahead(frame.camS, s);
+    const x = p.x + side * (p.hw + p.scale * 1.5);
+    const y = p.y - p.scale * 0.04;
+    const size = clamp(p.scale * 0.95, 2, 90);
+    if (size < 2 || d < 2) return;
+    const seed = s * 0.37;
+    const flick = 0.78 + Math.sin(this.time * 7.4 + seed) * 0.14 + Math.sin(this.time * 13.1 + seed * 2) * 0.08;
+    const big = this.track.motif === 'volcano' ? 1.35 : 1;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - (d - 150) / 70, 0.2, 1);
+
+    // Glow first: a warm pool on the grass and a little on the asphalt.
+    const rad = size * 4.2 * big;
+    const g = ctx.createRadialGradient(x, y - size * 0.5, 0, x, y - size * 0.5, rad);
+    g.addColorStop(0, 'rgba(255,196,90,0.5)');
+    g.addColorStop(0.45, 'rgba(255,126,48,0.2)');
+    g.addColorStop(1, 'rgba(255,90,40,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y - size * 0.5, rad, 0, TAU);
+    ctx.fill();
+
+    // Bowl and stones.
+    ctx.beginPath();
+    ctx.ellipse(x, y + size * 0.12, size * 1.25, size * 0.34, 0, 0, TAU);
+    ctx.fillStyle = '#2a2329';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(18,14,18,0.7)';
+    ctx.lineWidth = Math.max(1, size * 0.06);
+    ctx.stroke();
+    for (let i = 0; i < 5; i += 1) {
+      const a = (i / 5) * TAU + 0.4;
+      ctx.beginPath();
+      ctx.ellipse(x + Math.cos(a) * size * 1.05, y + size * 0.1 + Math.sin(a) * size * 0.24, size * 0.2, size * 0.12, a, 0, TAU);
+      ctx.fillStyle = i % 2 ? '#6a5a52' : '#4a3f3c';
+      ctx.fill();
+    }
+
+    // Flames: three curved tongues with a sway, not triangles (a triangle at
+    // this size reads as a traffic cone).
+    const h = size * 2.35 * big * flick;
+    const sway = Math.sin(this.time * 5 + seed) * size * 0.16;
+    const flame = (w, hh, color, drift, lean) => {
+      ctx.beginPath();
+      ctx.moveTo(x - w, y);
+      ctx.bezierCurveTo(x - w * 0.95, y - hh * 0.35, x - w * 0.2 + drift, y - hh * 0.55, x + lean, y - hh);
+      ctx.bezierCurveTo(x + w * 0.3 + drift, y - hh * 0.5, x + w * 0.95, y - hh * 0.28, x + w, y);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+    // A little lick off each side, so the silhouette is not a single candle.
+    flame(size * 0.52, h * 0.55, this.track.edge, 0, sway * 0.4 - size * 0.9);
+    flame(size * 0.46, h * 0.48, '#ff9b3d', 0, sway * 0.3 + size * 0.85);
+    flame(size * 1.08, h, this.track.edge, sway * 0.4, sway);
+    flame(size * 0.66, h * 0.68, '#ff9b3d', sway * 0.2, sway * 0.7);
+    flame(size * 0.33, h * 0.38, '#ffe9a0', 0, sway * 0.4);
+
+    // Embers.
+    for (let i = 0; i < 3; i += 1) {
+      const t = (this.time * 1.6 + i * 0.37 + seed) % 1;
+      const ex = x + Math.sin(seed + i * 2.1) * size * 0.9 + Math.sin(this.time * 5 + i) * size * 0.2;
+      const ey = y - size * 0.4 - t * h * 1.4;
+      ctx.globalAlpha *= 0.8;
+      ctx.fillStyle = i % 2 ? '#ffd27a' : this.track.edge;
+      ctx.beginPath();
+      ctx.arc(ex, ey, Math.max(0.8, size * 0.09 * (1 - t)), 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   /* ── objects on the course ─────────────────────────────────────────────── */
 
   drawItemBoxes(frame) {
@@ -2143,13 +2344,44 @@ export class RaceGame {
       ctx.translate(x, y + bob);
       ctx.rotate(tilt);
       ctx.globalAlpha = clamp(1 - (d - 150) / 60, 0.25, 1);
+      // A warm halo, so a box is visible against both tarmac and candy sky.
+      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 3.4);
+      halo.addColorStop(0, 'rgba(255,224,150,0.5)');
+      halo.addColorStop(0.55, 'rgba(255,180,90,0.16)');
+      halo.addColorStop(1, 'rgba(255,180,90,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 3.4, 0, TAU);
+      ctx.fill();
+      // The cube turns: a squash reads as rotation without a 3D model.
+      const spin = Math.cos(this.time * 2.2 + box.id);
+      ctx.scale(0.42 + Math.abs(spin) * 0.58, 1 + Math.sin(this.time * 3.1 + box.id) * 0.04);
       folded(ctx, [
         [-size, -size], [0, -size * 1.35], [size, -size], [size, size], [0, size * 1.35], [-size, size],
-      ], '#fff8e8', 'rgba(35,39,51,0.55)', Math.max(1, size * 0.1));
+      ], '#fff8e8', 'rgba(35,39,51,0.6)', Math.max(1, size * 0.1));
+      // Two folded faces give it a lit side.
+      folded(ctx, [[-size, -size], [0, -size * 1.35], [0, size * 1.35], [-size, size]], 'rgba(255,255,255,0.35)', null);
       folded(ctx, [
         [-size * 0.55, -size * 0.55], [0, -size * 0.85], [size * 0.55, -size * 0.55], [0, size * 0.85],
       ], box.leg === 'air' ? '#3f8fc4' : box.leg === 'water' ? '#2f8f8a' : this.track.accent, null);
-      label(ctx, '?', 0, size * 0.3, Math.max(5, size * 1.1), '#fffdf6', 'center');
+      // A shine that sweeps across the face.
+      const sweep = ((this.time * 0.55 + box.id * 0.13) % 1) * 2 - 1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-size, -size);
+      ctx.lineTo(0, -size * 1.35);
+      ctx.lineTo(0, size * 1.35);
+      ctx.lineTo(-size, size);
+      ctx.clip();
+      const shine = ctx.createLinearGradient(sweep * size, -size, sweep * size + size, size);
+      shine.addColorStop(0, 'rgba(255,255,255,0)');
+      shine.addColorStop(0.5, 'rgba(255,255,255,0.55)');
+      shine.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = shine;
+      ctx.fillRect(-size * 2, -size * 2, size * 4, size * 4);
+      ctx.restore();
+      const pulse = 0.9 + Math.sin(this.time * 5 + box.id) * 0.12;
+      label(ctx, '?', 0, size * 0.34, Math.max(5, size * 1.1 * pulse), '#fffdf6', 'center');
       ctx.restore();
     }
   }
@@ -2169,12 +2401,13 @@ export class RaceGame {
       // A rival is 2.4 m wide. Capped, so a kart tucked under the camera does
       // not become a wall of paper across the screen.
       const size = clamp(p.scale * 1.2, 4, Math.min(frame.w, frame.h) * 0.17);
-      const y = p.y - size * 0.55;
+      const y = p.y - size * 0.55 - (r.y || 0) * size * 0.95;
       const leg = legAt(r.s);
       const fold = this.folds.get(r.slot);
       this.ctx.save();
       this.ctx.globalAlpha = clamp((d - 2.6) / 1.2, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
-      this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
+      if ((r.y || 0) > 0.02 && leg.id === 'road' && !fold) this.drawAirFold(size, r, 0, x, y);
+      else this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
       // Name tags are screen furniture, not part of the world: they keep a
       // readable size even when a rival fills half the view.
       const tag = r.name.slice(0, 9).toUpperCase();
@@ -2236,18 +2469,20 @@ export class RaceGame {
     const size = Math.min(w, h) * (leg.id === 'air' ? 0.24 : leg.id === 'water' ? 0.26 : 0.235);
     const steer = this.steerOf(racer);
     const bob = Math.sin(this.time * 6 + racer.bobPhase) * size * 0.025;
+    const air = racer.y || 0;
     const x = w / 2 + steer * size * 0.16;
-    const y = h * 0.845 + bob;
+    const y = h * 0.845 + bob - air * size * 1.02;
     const fold = this.folds.get(racer.slot);
 
     // A ground shadow that tracks the kart, not the paper. A glider has no
     // ground to cast one onto; a boat gets a ripple instead.
     if (leg.id !== 'air') {
       ctx.save();
-      ctx.globalAlpha = leg.id === 'water' ? 0.16 : 0.25;
+      const shadowK = clamp(1 - air / 2.6, 0.25, 1);
+      ctx.globalAlpha = (leg.id === 'water' ? 0.16 : 0.25) * (0.5 + shadowK * 0.5);
       ctx.fillStyle = leg.id === 'water' ? '#0b2e3c' : '#10131a';
       ctx.beginPath();
-      ctx.ellipse(w / 2 + steer * size * 0.12, h * 0.9, size * 0.7, size * 0.12, 0, 0, TAU);
+      ctx.ellipse(w / 2 + steer * size * 0.12, h * 0.9, size * 0.7 * shadowK, size * 0.12 * shadowK, 0, 0, TAU);
       ctx.fill();
       ctx.restore();
     }
@@ -2271,14 +2506,18 @@ export class RaceGame {
       ctx.restore();
     }
 
-    this.vehicleSprite(leg.id, x, y, size, racer, {
-      own: true,
-      steer,
-      fold,
-      drift: racer.drift,
-      boosting: this.time - racer.boostAt < 0.9,
-      number: racer.slot + 1,
-    });
+    if (air > 0.02 && leg.id === 'road' && !fold) {
+      this.drawAirFold(size, racer, steer, x, y);
+    } else {
+      this.vehicleSprite(leg.id, x, y, size, racer, {
+        own: true,
+        steer,
+        fold,
+        drift: racer.drift,
+        boosting: this.time - racer.boostAt < 0.9,
+        number: racer.slot + 1,
+      });
+    }
 
     // Wake and spray for the sailing leg.
     if (leg.id === 'water') {
@@ -2424,13 +2663,54 @@ export class RaceGame {
     folded(ctx, [[-32, 6], [32, 6], [40, 40], [-40, 40]], shade, 'rgba(35,39,51,0.22)', 1.5);
     folded(ctx, [[-20, 16], [20, 16], [26, 38], [-26, 38]], 'rgba(35,39,51,0.16)', null);
 
+    // A sheet, not a moulding: a centre crease, diagonal folds, folded corner
+    // tabs and lit cut edges, so the kart reads as paper at chase distance.
+    ctx.strokeStyle = 'rgba(35,39,51,0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -4);
+    ctx.lineTo(0, 40);
+    for (const side of [-1, 1]) {
+      ctx.moveTo(side * 44, -8);
+      ctx.lineTo(side * 10, 22);
+      ctx.moveTo(side * 58, 8);
+      ctx.lineTo(side * 32, 34);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-46, -9);
+    ctx.lineTo(46, -9);
+    ctx.moveTo(-60, 8);
+    ctx.lineTo(-44, 4);
+    ctx.moveTo(60, 8);
+    ctx.lineTo(44, 4);
+    ctx.stroke();
+    // Corner tabs: the bits of sheet you fold behind.
+    folded(ctx, [[-46, -10], [-55, -2], [-46, 2]], shade, INK, 1.2);
+    folded(ctx, [[46, -10], [55, -2], [46, 2]], shade, INK, 1.2);
+    folded(ctx, [[-58, 34], [-67, 38], [-56, 42]], accent, INK, 1.2);
+    folded(ctx, [[58, 34], [67, 38], [56, 42]], accent, INK, 1.2);
+    // A sheet tab hanging off the rear valance.
+    folded(ctx, [[-12, 40], [12, 40], [16, 50], [-16, 50]], shade, INK, 1.2);
+
     // Rear wing on two struts.
-    ctx.fillStyle = '#2c3040';
     ctx.fillRect(-42, -26, 5, 16);
     ctx.fillRect(37, -26, 5, 16);
     folded(ctx, [[-62, -34], [62, -34], [66, -22], [-66, -22]], accent, INK, 2.5);
+    // The wing is two folded halves meeting on a crease, with a lit top sheet.
+    folded(ctx, [[-62, -34], [0, -34], [0, -22], [-66, -22]], 'rgba(255,255,255,0.16)', null);
+    ctx.strokeStyle = 'rgba(35,39,51,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(0, -17);
+    ctx.stroke();
     folded(ctx, [[-66, -34], [-56, -34], [-56, -14], [-66, -22]], accent, INK, 2);
     folded(ctx, [[66, -34], [56, -34], [56, -14], [66, -22]], accent, INK, 2);
+    folded(ctx, [[-70, -16], [-58, -20], [-56, -14], [-68, -10]], accent, INK, 1.2);
+    folded(ctx, [[70, -16], [58, -20], [56, -14], [68, -10]], accent, INK, 1.2);
 
     // Engine block and exhausts.
     folded(ctx, [[-16, 6], [16, 6], [18, 24], [-18, 24]], '#3a3a44', INK, 1.5);
@@ -2443,6 +2723,14 @@ export class RaceGame {
 
     // Driver: shoulders, helmet, a stripe in the team colour.
     folded(ctx, [[-22, -8], [22, -8], [26, 8], [-26, 8]], shade, INK, 2);
+    // A fold in the driver's paper suit, and a lit edge on the roll hoop.
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-14, -6);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(14, -6);
+    ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, -28, 17, 0, TAU);
     ctx.fillStyle = paper;
@@ -2511,46 +2799,247 @@ export class RaceGame {
     }
   }
 
-  /** Paper boat from behind: V hull, deck stripe, billowing sail, pennant. */
+  /**
+   * The boat, bow forward: two long folded hull panels converging on a point
+   * ahead of the camera, the classic raised centre fold, folded side wings and
+   * a lit deck. This is the paper boat from the nursery, not a yacht.
+   */
   drawBoat(pal, { steer = 0 } = {}) {
     const { ctx } = this;
     const paper = pal.paper;
     const accent = pal.accent;
-    // Sail and mast.
-    ctx.strokeStyle = '#6b5537';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(0, 6);
-    ctx.lineTo(0, -88);
-    ctx.stroke();
-    folded(ctx, [[6, -84], [52, -18], [6, -18]], paper, 'rgba(35,39,51,0.35)', 2);
-    folded(ctx, [[6, -84], [52, -18], [6, -18]], 'rgba(255,255,255,0.35)', null);
-    folded(ctx, [[-6, -70], [-42, -16], [-6, -16]], accent, 'rgba(35,39,51,0.25)', 1.5);
-    folded(ctx, [[0, -88], [16, -80], [0, -74]], GOLD, null);
-    // Hull, seen from the stern.
-    folded(ctx, [[-72, 12], [72, 12], [52, 46], [-52, 46]], paper, INK, 3);
-    folded(ctx, [[-72, 12], [72, 12], [66, 22], [-66, 22]], accent, INK, 1.5);
-    folded(ctx, [[-24, 4], [24, 4], [30, 14], [-30, 14]], shade(paper), null);
-    // A folded paper nameplate.
-    ctx.fillStyle = 'rgba(35,39,51,0.75)';
-    ctx.beginPath();
-    ctx.roundRect(-24, 28, 48, 12, 2);
-    ctx.fill();
-    label(ctx, 'SEA FOLD', 0, 37, 7, PAPER, 'center');
-    // Wake.
+    const dark = pal.shade;
+
+    // Wake first, so the hull sits on the water instead of over the lines.
+    ctx.save();
     ctx.globalAlpha = 0.5;
     for (let i = 0; i < 3; i += 1) {
       const side = i % 2 ? 1 : -1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = Math.max(1, 2.6 - i * 0.5);
       ctx.beginPath();
-      ctx.moveTo(side * (46 + i * 8), 44);
-      ctx.lineTo(side * (70 + i * 14), 58 + i * 6);
+      ctx.moveTo(side * (40 + i * 6), 40);
+      ctx.lineTo(side * (74 + i * 12), 56 + i * 6);
       ctx.stroke();
     }
+    ctx.restore();
+
+    // The far hull panel, seen over the deck.
+    folded(ctx, [[-58, 6], [-40, 30], [-2, 34], [0, -40], [-26, -4]], dark, INK, 2.5);
+    // Near hull panel, lit.
+    folded(ctx, [[58, 6], [40, 30], [2, 34], [0, -40], [26, -4]], paper, INK, 2.5);
+    // Fold creases down both panels.
+    ctx.strokeStyle = 'rgba(35,39,51,0.28)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(0, -38);
+    ctx.lineTo(0, 33);
+    ctx.moveTo(-52, 14);
+    ctx.lineTo(0, -22);
+    ctx.moveTo(52, 14);
+    ctx.lineTo(0, -22);
+    ctx.stroke();
+    // Deck.
+    folded(ctx, [[-50, 12], [50, 12], [30, 33], [-30, 33]], shade(paper, 1.03), 'rgba(35,39,51,0.25)', 1.5);
+    // The centre fold: the paper boat's sail, pointing forward.
+    folded(ctx, [[0, -54], [-30, 10], [0, 6], [30, 10]], paper, INK, 2.2);
+    folded(ctx, [[0, -54], [0, 6], [30, 10]], accent, 'rgba(35,39,51,0.35)', 1.4);
+    // Bow tip.
+    folded(ctx, [[0, -54], [9, -43], [0, -36], [-9, -43]], accent, INK, 1.4);
+    // Folded side wings: the triangles that make it read as origami.
+    folded(ctx, [[-50, 12], [-66, 2], [-44, 4]], accent, INK, 1.4);
+    folded(ctx, [[50, 12], [66, 2], [44, 4]], accent, INK, 1.4);
+    // Stern rail and a nameplate.
+    folded(ctx, [[-30, 33], [30, 33], [22, 41], [-22, 41]], dark, INK, 1.5);
+    ctx.fillStyle = 'rgba(35,39,51,0.78)';
+    ctx.beginPath();
+    ctx.roundRect(-25, 25, 50, 12, 2);
+    ctx.fill();
+    label(ctx, 'SEA FOLD', 0, 34, 7, PAPER, 'center');
+    // A little pennant off the bow, so the forward point reads at speed.
+    ctx.strokeStyle = '#6b5537';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -54);
+    ctx.lineTo(0, -70);
+    ctx.stroke();
+    folded(ctx, [[0, -70], [17, -64], [0, -59]], accent, INK, 1);
+    // Waterline and spray.
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-34, 38);
+    ctx.quadraticCurveTo(0, 34, 34, 38);
+    ctx.stroke();
+  }
+
+  /**
+   * The kart, folded up in mid-air: the same sheet as a dart, with the wheels
+   * tucked and the wing tips folded back into the silhouette.
+   */
+  drawAirFold(size, racer, steer = 0, x = 0, y = 0) {
+    const { ctx } = this;
+    const pal = PALETTES[(racer.avatar?.palette ?? 0) % PALETTES.length];
+    const t = clamp((racer.air || 0) / 0.62, 0, 1);
+    const flap = Math.sin(this.time * 12 + (racer.bobPhase || 0)) * 0.04;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(steer * 0.12 + flap);
+    ctx.scale(size / 100, size / 100);
+    // Folded wings.
+    folded(ctx, [[-6, -62], [-92, 22], [-46, 30], [0, 8]], pal.shade, INK, 3);
+    folded(ctx, [[6, -62], [92, 22], [46, 30], [0, 8]], pal.paper, INK, 3);
+    // Keel and centre crease.
+    folded(ctx, [[-6, -66], [10, 4], [0, 46], [-10, 4]], pal.paper, INK, 3);
+    folded(ctx, [[0, -60], [6, 4], [0, 44], [-6, 4]], pal.accent, null);
+    // Lit leading edges.
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -60);
+    ctx.lineTo(-88, 22);
+    ctx.moveTo(0, -60);
+    ctx.lineTo(88, 22);
+    ctx.stroke();
+    // Tucked wheels, still visible, still paper.
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(side * 28, 30, 11, 6, side * 0.35, 0, TAU);
+      ctx.fillStyle = '#2a2a31';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // One fold-line across the sheet, dashed like a crease guide.
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(35,39,51,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-70, 16);
+    ctx.lineTo(70, 16);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Air speed ticks.
+    ctx.globalAlpha = 0.5 + (1 - t) * 0.3;
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(-96 - i * 8, 6 + i * 7);
+      ctx.lineTo(-76 - i * 8, 8 + i * 7);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /* ── HUD ───────────────────────────────────────────────────────────────── */
+
+  /**
+   * The four pickup icons, drawn rather than typed. Same ink outline and flat
+   * paper fills as everything else, so they read at HUD size on a TV and in a
+   * four-up phone cell.
+   */
+  drawItemIcon(kind, x, y, size) {
+    const { ctx } = this;
+    if (!kind) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size / 100, size / 100);
+    ctx.lineJoin = 'round';
+    if (kind === 'ball') {
+      // Chain first, then the spiked wrecking ball over it.
+      ctx.strokeStyle = '#6c7a88';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, -48);
+      ctx.lineTo(0, -22);
+      ctx.stroke();
+      for (const cy of [-46, -36]) {
+        ctx.beginPath();
+        ctx.arc(0, cy, 6, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#3b3f4a';
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * TAU;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 22, Math.sin(a) * 22 - 4);
+        ctx.lineTo(Math.cos(a + 0.2) * 35, Math.sin(a + 0.2) * 35 - 4);
+        ctx.lineTo(Math.cos(a - 0.2) * 35, Math.sin(a - 0.2) * 35 - 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(0, -4, 27, 0, TAU);
+      ctx.fillStyle = '#2f3440';
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-8, -13, 9, 0, TAU);
+      ctx.fillStyle = 'rgba(255,255,255,0.2)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -4, 20, Math.PI * 0.1, Math.PI * 0.55);
+      ctx.stroke();
+    } else if (kind === 'flame') {
+      folded(ctx, [[0, -52], [-22, -16], [-27, 4], [0, 16], [27, 4], [22, -16]], ACCENT, INK, 3);
+      folded(ctx, [[0, -34], [-12, -8], [-14, 6], [0, 12], [14, 6], [12, -8]], '#ff9b3d', null);
+      folded(ctx, [[0, -18], [-6, 0], [-5, 8], [0, 10], [5, 8], [6, 0]], '#ffe9a0', null);
+      for (let i = 0; i < 2; i += 1) {
+        const side = i ? 1 : -1;
+        ctx.fillStyle = GOLD;
+        ctx.beginPath();
+        ctx.arc(side * 36, -28 - i * 10, 3, 0, TAU);
+        ctx.fill();
+      }
+    } else if (kind === 'shredder') {
+      ctx.save();
+      ctx.rotate(-0.1);
+      folded(ctx, [[-30, -34], [30, -34], [34, 22], [-34, 22]], '#f8f2e2', INK, 3);
+      // The teeth.
+      for (let i = 0; i < 6; i += 1) {
+        const sx = -26 + i * 10;
+        ctx.fillStyle = i % 2 ? '#c9bfa8' : '#e7dcc4';
+        ctx.fillRect(sx, 10, 7, 8);
+      }
+      // Shredded strips curling out of the bottom.
+      for (let i = 0; i < 4; i += 1) {
+        const sx = -24 + i * 14;
+        folded(ctx, [[sx, 22], [sx + 8, 22], [sx + 12 + (i % 2) * 6, 40], [sx + 4, 36]], i % 2 ? ACCENT : '#f8f2e2', INK, 1.4);
+      }
+      ctx.strokeStyle = 'rgba(35,39,51,0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-20, -24);
+      ctx.lineTo(20, -24);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Jet: the paper dart, with the fold and three speed ticks.
+      folded(ctx, [[0, -50], [40, 26], [0, 14], [-40, 26]], '#f8f2e2', INK, 3);
+      folded(ctx, [[0, -50], [0, 14], [40, 26]], ACCENT, 'rgba(35,39,51,0.4)', 1.4);
+      ctx.strokeStyle = 'rgba(35,39,51,0.4)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -50);
+      ctx.lineTo(0, 14);
+      ctx.stroke();
+      ctx.strokeStyle = GOLD;
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 3; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(-50 - i * 7, -6 + i * 10);
+        ctx.lineTo(-34 - i * 7, -4 + i * 10);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 
   drawViewHud(racer, w, h, index) {
     const { ctx } = this;
@@ -2613,22 +3102,45 @@ export class RaceGame {
       }
     }
 
-    // Item slot.
+    // Item slot: a drawn icon, a spin while the slot rolls, and a pop on reveal.
     const iw = size * 4.2;
     const ih = size * 2.4;
     const ix = w - pad - iw;
     const iy = pad;
-    const rolling = racer.item && this.run.t < racer.itemRevealAt;
-    const rollIcon = ['◍', '▲', '▤', '➤'][Math.floor(this.run.t * 16) % 4];
-    const item = racer.item ? (rolling ? { icon: rollIcon, label: 'rolling' } : ITEMS[racer.item]) : null;
+    const rolling = Boolean(racer.item) && this.run.t < racer.itemRevealAt;
+    const shown = racer.item || null;
+    const spinItem = ITEM_ROLL[Math.floor(this.run.t * 18) % ITEM_ROLL.length];
+    const revealK = shown ? clamp((this.run.t - (racer.itemRevealAt - 0.55)) / 0.55, 0, 1) : 0;
+    const pop = shown && !rolling ? 0.85 + Math.sin(revealK * Math.PI) * 0.28 : 1;
     panel(ctx, ix, iy, iw, ih, {
-      fill: item ? 'rgba(248,242,226,0.96)' : 'rgba(35,39,51,0.55)',
+      fill: shown ? 'rgba(255,250,236,0.98)' : 'rgba(35,39,51,0.55)',
       radius: size * 0.45,
-      stroke: item ? 'rgba(228,87,46,0.7)' : 'rgba(248,242,226,0.25)',
-      shadow: 0,
+      stroke: shown ? this.track.accent : 'rgba(248,242,226,0.25)',
+      shadow: shown ? size * 0.5 : 0,
     });
-    label(ctx, item ? item.icon : '·', ix + iw / 2, iy + ih * 0.52, size * (item ? 1.15 : 1.4), item ? ACCENT : 'rgba(248,242,226,0.4)', 'center');
-    label(ctx, rolling ? 'SPINNING' : 'ITEM', ix + iw / 2, iy + ih * 0.84, Math.max(5, size * 0.46), item ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
+    if (shown) {
+      const halo = ctx.createRadialGradient(ix + iw / 2, iy + ih * 0.44, 0, ix + iw / 2, iy + ih * 0.44, ih * 0.9);
+      halo.addColorStop(0, 'rgba(255,214,122,0.55)');
+      halo.addColorStop(1, 'rgba(255,214,122,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.roundRect(ix + 2, iy + 2, iw - 4, ih - 4, size * 0.4);
+      ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(ix + iw / 2, iy + ih * 0.44);
+    if (rolling) {
+      ctx.rotate(Math.sin(this.run.t * 26) * 0.35);
+      ctx.scale(0.7 + Math.abs(Math.cos(this.run.t * 26)) * 0.32, 1);
+      this.drawItemIcon(spinItem, 0, 0, ih * 0.44);
+    } else if (shown) {
+      ctx.scale(pop, pop);
+      this.drawItemIcon(shown, 0, 0, ih * 0.46);
+    } else {
+      label(ctx, '?', 0, ih * 0.16, size * 1.25, 'rgba(248,242,226,0.4)', 'center');
+    }
+    ctx.restore();
+    label(ctx, rolling ? 'ROLLING' : shown ? ITEM_SHORT[shown] : 'ITEM', ix + iw / 2, iy + ih * 0.88, Math.max(5, size * 0.42), shown ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
 
     // Speed + drift.
     label(ctx, `${Math.round(racer.v * 3.6)}`, w - pad, h - pad - size * 0.6, size * 2.1, PAPER, 'right');
