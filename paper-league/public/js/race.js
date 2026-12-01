@@ -680,9 +680,14 @@ export class RaceGame {
     ctx.drawImage(sky, 0, 0, w, h);
 
     const drift = racer.s * 0.7;
-    this.cloud(w * 0.14 - ((drift * 0.5) % (w * 1.1)), horizon - h * 0.27, h * 0.058, 0.9);
-    this.cloud(w * 0.56 - ((drift * 0.3) % (w * 1.1)), horizon - h * 0.34, h * 0.04, 0.6);
-    this.cloud(w * 1.04 - ((drift * 0.42) % (w * 1.3)), horizon - h * 0.19, h * 0.068, 0.75);
+    // White paper clouds belong over a harbour; on the volcano they read as
+    // snow on the peaks, so they become ash.
+    const ash = this.track.motif === 'volcano';
+    const puff = ash ? '#432e3c' : '#fdfaf2';
+    const puffEdge = ash ? 'rgba(18,12,18,0.28)' : 'rgba(35,39,51,0.12)';
+    this.cloud(w * 0.14 - ((drift * 0.5) % (w * 1.1)), horizon - h * 0.27, h * 0.058, 0.9, puff, puffEdge);
+    this.cloud(w * 0.56 - ((drift * 0.3) % (w * 1.1)), horizon - h * 0.34, h * 0.04, 0.6, puff, puffEdge);
+    this.cloud(w * 1.04 - ((drift * 0.42) % (w * 1.3)), horizon - h * 0.19, h * 0.068, 0.75, puff, puffEdge);
 
     if (leg.id === 'water') this.drawSeaHorizon(frame);
     else if (leg.id === 'air') this.drawCloudSea(frame);
@@ -693,7 +698,7 @@ export class RaceGame {
       if (toRamp < 260) {
         const fade = clamp(1 - toRamp / 260, 0.2, 0.9);
         for (let i = 0; i < 5; i += 1) {
-          this.cloud(w * (0.08 + i * 0.21), horizon + h * 0.009 + (i % 2) * h * 0.008, h * (0.028 + (i % 3) * 0.008), fade);
+          this.cloud(w * (0.08 + i * 0.21), horizon + h * 0.009 + (i % 2) * h * 0.008, h * (0.028 + (i % 3) * 0.008), fade, puff, puffEdge);
         }
       }
     }
@@ -711,10 +716,26 @@ export class RaceGame {
       }
       ctx.restore();
     } else if (this.track.motif === 'volcano') {
-      for (let i = -1; i < 5; i += 1) {
-        const x = i * w * 0.33 - ((drift * 1.4) % (w * 0.33));
-        folded(ctx, [[x, horizon + 4], [x + w * 0.14, horizon - h * 0.27], [x + w * 0.3, horizon + 4]], '#4a2f3a', 'rgba(20,16,22,0.5)', 1.5);
-        folded(ctx, [[x + w * 0.11, horizon - h * 0.19], [x + w * 0.14, horizon - h * 0.27], [x + w * 0.18, horizon - h * 0.18]], '#f2813c', null);
+      // Three real peaks: a flat crater, a lit lava runnel down one flank and
+      // a plume. Flat orange triangles read as traffic cones, not volcanoes.
+      const driftX = (drift * 0.35) % w;
+      for (let i = 0; i < 3; i += 1) {
+        const x = ((i * w * 0.42 - driftX + w * 0.12) % (w + 240)) - 120;
+        const base = horizon + 2;
+        const peakY = horizon - h * (0.2 + (i % 2) * 0.05);
+        const half = w * (0.11 + (i % 2) * 0.02);
+        folded(ctx, [[x - half, base], [x - half * 0.18, peakY], [x + half * 0.18, peakY], [x + half, base]], '#4a2f3a', 'rgba(16,10,16,0.55)', 1.6);
+        folded(ctx, [[x - half * 0.18, peakY], [x, peakY + h * 0.012], [x + half * 0.18, peakY]], '#f2813c', null);
+        folded(ctx, [[x + half * 0.02, peakY + h * 0.004], [x + half * 0.2, base], [x + half * 0.34, base], [x + half * 0.09, peakY + h * 0.018]], 'rgba(242,129,60,0.7)', null);
+        ctx.save();
+        for (let k = 0; k < 3; k += 1) {
+          ctx.globalAlpha = 0.16 - k * 0.03;
+          ctx.fillStyle = '#2a1d26';
+          ctx.beginPath();
+          ctx.arc(x + Math.sin(this.time * 0.4 + k + i * 2) * 9, peakY - h * (0.025 + k * 0.018), h * (0.02 - k * 0.004), 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
       }
     } else if (this.track.motif === 'candy') {
       for (let i = 0; i < 4; i += 1) {
@@ -740,7 +761,7 @@ export class RaceGame {
     return pts;
   }
 
-  cloud(x, y, size, alpha = 1) {
+  cloud(x, y, size, alpha = 1, fill = '#fdfaf2', stroke = 'rgba(35,39,51,0.12)') {
     const { ctx } = this;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -751,7 +772,7 @@ export class RaceGame {
       [x + size * 0.45, y - size * 0.35],
       [x + size, y + size * 0.5],
       [x + size * 0.2, y + size * 0.68],
-    ], '#fdfaf2', 'rgba(35,39,51,0.12)', 1);
+    ], fill, stroke, 1);
     ctx.restore();
   }
 
@@ -987,7 +1008,7 @@ export class RaceGame {
       const wallA = th.wall || '#f7efdc';
       const wallB = th.wall2 || '#efe3c8';
       const trim = th.trim || 'rgba(53,63,80,0.55)';
-      const spots = [0.11, 0.19, 0.26, 0.6, 0.67, 0.87];
+      const spots = [0.07, 0.11, 0.15, 0.19, 0.26, 0.33, 0.52, 0.6, 0.67, 0.74, 0.87];
       for (let k = 0; k < spots.length; k += 1) {
         const x = w * spots[k];
         const y = at(x) + 5;
@@ -1001,7 +1022,7 @@ export class RaceGame {
         c.fillRect(x - 2, y - bh + 4, 3, 3);
       }
       // A clock tower and a windmill give the skyline a landmark.
-      const tx = w * 0.4;
+      const tx = w * 0.44;
       const ty = at(tx) + 5;
       c.fillStyle = wallA;
       c.fillRect(tx - 5.5, ty - 48, 11, 48);
@@ -1240,7 +1261,8 @@ export class RaceGame {
       [w * 0.53, 0.55, this.track.edge, 1.8],
       [w * 0.67, 0.86, '#fffaf0', 0.8],
     ];
-    for (const [bx, scale, sail, phase] of boats) {
+    for (const [fx, scale, sail, phase] of boats) {
+      const bx = (((w * fx - scroll * 0.12) % (w + 120)) + w + 120) % (w + 120) - 60;
       const by = horizon - h * 0.004 + Math.sin(this.time * 0.8 + phase) * 1.3 * scale;
       folded(ctx, [[bx - 12 * scale, by], [bx + 12 * scale, by], [bx + 8 * scale, by + 4], [bx - 8 * scale, by + 4]], '#f8f2e2', 'rgba(35,39,51,0.16)', 0.6);
       folded(ctx, [[bx, by], [bx, by - 22 * scale], [bx + 14 * scale, by - 3]], sail, 'rgba(35,39,51,0.22)', 0.8);
@@ -1255,7 +1277,7 @@ export class RaceGame {
 
     // Headlands with palms, so the regatta has a coast to sail past.
     for (const [fx, iw] of [[0.14, 0.16], [0.9, 0.2]]) {
-      const x = w * fx - ((scroll * 0.04) % (w * 0.16));
+      const x = w * fx + Math.sin(scroll * 0.0016 + fx * 9) * w * 0.02;
       const base = horizon + 2;
       folded(ctx, [[x - w * iw * 0.5, base], [x - w * iw * 0.18, base - h * 0.03], [x + w * iw * 0.1, base - h * 0.05], [x + w * iw * 0.5, base]], '#6f8f74', 'rgba(50,70,55,0.3)', 0.8);
       ctx.strokeStyle = 'rgba(70,90,60,0.65)';
@@ -1662,6 +1684,7 @@ export class RaceGame {
     for (let s = Math.ceil(camS / 38) * 38; s < camS + 240; s += 38) {
       const d = this.ahead(camS, s);
       if (legAt(s).id !== 'road') continue;
+      if (this.track.motif === 'volcano') continue;
       if (s % 76 < 2) continue;
       push(s, d, () => this.drawPalm(frame, s, s % 76 < 38 ? 1 : -1));
     }
@@ -2596,7 +2619,7 @@ export class RaceGame {
     // Name and clock sit on their own dark plate: the sky behind them is cream
     // on one circuit and lavender on another, and cream text on cream sky is
     // not a HUD.
-    const showName = racer === this.run.racers[0] && this.run.racers.length > 1 && !compact;
+    const showName = this.run.racers.length > 1 && !compact;
     const nameSize = Math.max(5, size * 0.52);
     const clockSize = Math.max(6, size * 0.58);
     const clockY = pad + ph + size * (showName ? 1.7 : 1.05);
@@ -2610,16 +2633,21 @@ export class RaceGame {
     ctx.font = `700 ${nameSize}px ${FONT}`;
     const nameW = showName ? ctx.measureText(racer.name.toUpperCase()).width : 0;
     ctx.restore();
-    const plateW = Math.max(clockW, nameW) + 14;
+    // In a 216 px four-up cell the plate is wider than the space beside the
+    // badge, so a compact view anchors it to the edge instead of centring it
+    // and clipping the L off-screen.
+    const plateW = Math.min(Math.max(clockW, nameW) + 14, w - pad * 2);
+    const plateX = compact ? pad : pad + pw / 2 - plateW / 2;
     const plateTop = pad + ph + size * 0.24;
-    panel(ctx, pad + pw / 2 - plateW / 2, plateTop, plateW, clockY + clockSize * 0.32 - plateTop, {
+    panel(ctx, plateX, plateTop, plateW, clockY + clockSize * 0.32 - plateTop, {
       fill: 'rgba(20,22,28,0.5)', radius: 4, stroke: null, shadow: 0,
     });
+    const textX = compact ? plateX + plateW / 2 : pad + pw / 2;
     if (showName) {
-      label(ctx, racer.name.toUpperCase(), pad + pw / 2, pad + ph + size * 0.9, nameSize, PAPER, 'center', 700);
+      label(ctx, racer.name.toUpperCase(), textX, pad + ph + size * 0.9, nameSize, PAPER, 'center', 700);
     }
     if (this.run.state !== 'countdown') {
-      label(ctx, lapText, pad + pw / 2, clockY, clockSize, 'rgba(248,242,226,0.9)', 'center', 700);
+      label(ctx, lapText, textX, clockY, clockSize, 'rgba(248,242,226,0.9)', 'center', 700);
     }
     ctx.restore();
   }
