@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RaceRun, RACE, curveAt, ITEM_ORDER, TRACKS } from '../shared/race.js';
+import { RaceRun, RACE, curveAt, ITEM_ORDER, TRACKS, LEGS, legAt, legProgress } from '../shared/race.js';
+import { CIRCUIT } from '../shared/circuit.js';
 
 /** A seeded rng, so a race is the same race every run. */
 function seeded(seed = 1) {
@@ -142,4 +143,82 @@ test('every track has a name, a palette and a reason to race it', () => {
     const run = new RaceRun({ rng: seeded(2), players: roster(2), track: track.id });
     assert.equal(run.track.id, track.id);
   }
+});
+
+
+test('a lap is three legs: kart, glider, boat', () => {
+  assert.deepEqual(LEGS.map((l) => l.id), ['road', 'air', 'water']);
+  for (const leg of LEGS) {
+    assert.equal(legAt(leg.from + 2).id, leg.id);
+    assert.equal(legAt(leg.to - 2).id, leg.id);
+    assert.ok(leg.to > leg.from);
+  }
+  // One lap wraps back to the tarmac, so the last metre is still the boat.
+  assert.equal(legAt(CIRCUIT.length - 0.5).id, 'water');
+  assert.equal(legAt(0).id, 'road');
+  assert.ok(legProgress(LEGS[0].from) === 0);
+});
+
+test('the circuit is a closed loop, not a sine wave', () => {
+  const first = CIRCUIT.pointAt(0);
+  const last = CIRCUIT.pointAt(CIRCUIT.length - 0.01);
+  assert.ok(Math.hypot(first.x - last.x, first.z - last.z) < 3, 'the last sample meets the first');
+  assert.ok(CIRCUIT.length > 1200, 'a real lap, not a strip');
+  // Equally spaced samples: the minimap and the physics share one measure.
+  const a = CIRCUIT.points[10];
+  const b = CIRCUIT.points[11];
+  assert.ok(Math.abs(Math.hypot(b.x - a.x, b.z - a.z) - CIRCUIT.step) < 0.1);
+  const map = CIRCUIT.mapPoints();
+  assert.ok(map.length > 100);
+  assert.ok(map.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
+});
+
+test('crossing the ramp changes the surface and raises a leg event', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(21), players: roster(1), laps: 1, onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = LEGS[1].from - 2;
+  r.v = 30;
+  for (let i = 0; i < 12; i += 1) run.step(1 / 60);
+  assert.equal(r.leg, 'air');
+  assert.ok(events.some((e) => e.type === 'leg' && e.leg === 'air'));
+  r.s = LEGS[2].from + 1;
+  run.step(1 / 60);
+  assert.equal(r.leg, 'water');
+  assert.ok(events.some((e) => e.type === 'leg' && e.leg === 'water'));
+});
+
+test('a held drift charges, and letting go pays a mini-turbo', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(23), players: roster(1), laps: 1, onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = 260;
+  r.v = 30;
+  run.setSteer(0, 1);
+  for (let i = 0; i < 50; i += 1) run.step(1 / 60);
+  assert.ok(r.drift > 0.4, `drift should load up, saw ${r.drift.toFixed(2)}`);
+  const before = r.v;
+  run.setSteer(0, 0);
+  run.step(1 / 60);
+  assert.ok(events.some((e) => e.type === 'drift'), 'the release fires a mini-turbo');
+  assert.ok(r.v > before, 'and it is faster than the corner');
+});
+
+test('a painted pad shoves the kart once, on the road only', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(29), players: roster(1), laps: 1, onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  const pad = run.pads[0];
+  r.s = pad.s - 2.5;
+  r.x = pad.x;
+  r.v = 18;
+  const before = r.v;
+  for (let i = 0; i < 20; i += 1) run.step(1 / 60);
+  assert.ok(events.some((e) => e.type === 'pad'), 'the pad fires');
+  assert.ok(r.v > before);
+  const count = events.filter((e) => e.type === 'pad').length;
+  assert.equal(count, 1, 'no double-dipping on the same pad');
 });

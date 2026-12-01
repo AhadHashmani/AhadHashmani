@@ -44,10 +44,16 @@ is C++ for GameCube/Wii hardware and this is canvas JavaScript.
 ### MicroKart
 
 [zanapher/MicroKart](https://github.com/zanapher/MicroKart) has no licence, so
-no code was copied. Its item semantics informed the two traps in flight: a
-hazard left on the course that catches whoever drives into it (the paperclip),
-and a projectile that ends at the first thing it hits (the staple). Both are
-re-implemented from scratch in `shared/flight.js`.
+no code was copied from it. Its item semantics informed the two traps in
+flight: a hazard left on the course that catches whoever drives into it (the
+paperclip), and a projectile that ends at the first thing it hits (the staple).
+Both are re-implemented from scratch in `shared/flight.js`.
+
+The grand prix's circuit, physics, camera, karts, glider, boat, grandstands,
+ramp, harbour and HUD are original to this project. Where MicroKart's genre
+conventions were used — a closed lap with a minimap, item boxes, a drift
+mini-turbo, a glider and a boat section — the implementation is new code in
+`shared/circuit.js`, `shared/race.js` and `public/js/race.js`.
 
 ## Motion-controller patterns
 
