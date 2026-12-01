@@ -118,6 +118,7 @@ export class RaceGame {
     this.legFlash = 0;
     this.map = CIRCUIT.mapPoints(0.1);
     this.mapLength = CIRCUIT.length;
+    this.cache = new Map();
     // Read-only QA handle, like the flight mode's. Drop a grid onto a leg or
     // inspect a frame from the console without changing the game.
     window.__race = this;
@@ -671,45 +672,16 @@ export class RaceGame {
   drawSky(frame, racer) {
     const { ctx } = this;
     const { w, h, horizon, leg } = frame;
-    const p = this.track.sky;
-    const g = ctx.createLinearGradient(0, 0, 0, horizon + h * 0.1);
-    g.addColorStop(0, p[0]);
-    g.addColorStop(0.62, p[1]);
-    g.addColorStop(1, p[2]);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-    // Only the glow's bounding box, not a full-screen radial fill: a radial
-    // gradient across 1280x800 every frame is the most expensive thing here.
-
-    // A soft haze along the horizon: without it the cloud sea meets the sky in
-    // a ruled line, which reads as a painted backdrop instead of distance.
-    if (leg.id === 'air' || leg.id === 'water') {
-      const haze = ctx.createLinearGradient(0, horizon - h * 0.02, 0, horizon + h * 0.12);
-      haze.addColorStop(0, 'rgba(255,250,238,0)');
-      haze.addColorStop(0.45, 'rgba(255,250,238,0.55)');
-      haze.addColorStop(1, 'rgba(255,250,238,0)');
-      ctx.fillStyle = haze;
-      ctx.fillRect(0, horizon - h * 0.02, w, h * 0.14);
-    }
-
-    // The sun is pinned to the horizon so it never slides behind the HUD.
-    const sunX = w * 0.74;
-    const sunY = horizon - h * 0.2;
-    ctx.save();
-    const glowR = h * 0.22;
-    const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, glowR);
-    glow.addColorStop(0, 'rgba(255,246,214,0.9)');
-    glow.addColorStop(0.35, 'rgba(255,240,196,0.35)');
-    glow.addColorStop(1, 'rgba(255,240,196,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(sunX - glowR, sunY - glowR, glowR * 2, glowR * 2);
-    folded(ctx, this.foldCircle(sunX, sunY, h * 0.052), 'rgba(255,244,206,0.95)', 'rgba(255,255,255,0.5)', 1);
-    ctx.restore();
+    // The sheet of sky, the sun and its creases never change: paint once per
+    // size and reuse. It is also the cheapest thing we can do for the frame.
+    const skyKey = `sky:${w}x${h}@${this.dpr || 1}:${this.trackId}:${leg.id}`;
+    const sky = this.cached(skyKey, w, h, (c) => this.paintSky(c, w, h, horizon, this.track.sky, leg.id));
+    ctx.drawImage(sky, 0, 0, w, h);
 
     const drift = racer.s * 0.7;
-    this.cloud(w * 0.2 - ((drift * 0.5) % (w * 1.1)), horizon - h * 0.24, h * 0.05, 0.85);
-    this.cloud(w * 0.62 - ((drift * 0.3) % (w * 1.1)), horizon - h * 0.3, h * 0.04, 0.6);
-    this.cloud(w * 1.02 - ((drift * 0.42) % (w * 1.3)), horizon - h * 0.18, h * 0.06, 0.7);
+    this.cloud(w * 0.14 - ((drift * 0.5) % (w * 1.1)), horizon - h * 0.27, h * 0.058, 0.9);
+    this.cloud(w * 0.56 - ((drift * 0.3) % (w * 1.1)), horizon - h * 0.34, h * 0.04, 0.6);
+    this.cloud(w * 1.04 - ((drift * 0.42) % (w * 1.3)), horizon - h * 0.19, h * 0.068, 0.75);
 
     if (leg.id === 'water') this.drawSeaHorizon(frame);
     else if (leg.id === 'air') this.drawCloudSea(frame);
@@ -724,6 +696,7 @@ export class RaceGame {
         }
       }
     }
+    this.drawSkyLife(frame);
 
     if (this.track.motif === 'rainbow') {
       ctx.save();
@@ -781,40 +754,344 @@ export class RaceGame {
     ctx.restore();
   }
 
+  /**
+   * The harbour is a paper diorama: three cut-paper ridges, each on its own
+   * parallax layer, with a fold facet in every face and a little town on the
+   * near one. Cached per size because none of it changes but the offset.
+   */
   drawHills(frame) {
     const { ctx, w, h, horizon } = frame;
     const scroll = frame.camS;
+    const RH = Math.ceil(h * 0.46);
+    const H = h;
     const layers = [
-      { color: '#a9c790', y: horizon - h * 0.03, amp: h * 0.1, step: w * 0.3, off: scroll * 0.6, alpha: 0.85 },
-      { color: '#8eb473', y: horizon + 1, amp: h * 0.075, step: w * 0.22, off: scroll * 1.1, alpha: 1 },
+      {
+        id: 'far', speed: 0.18, base: RH - H * 0.19, amp: H * 0.17, segments: 40,
+        light: '#b9cfd8', edge: 'rgba(78,104,118,0.28)', snow: true,
+        f: [2, 5, 9], p: [0.9, 2.2, 0.4],
+      },
+      {
+        id: 'mid', speed: 0.5, base: RH - H * 0.1, amp: H * 0.1, segments: 64,
+        light: '#8fb07e', edge: 'rgba(52,76,46,0.3)', pines: true,
+        f: [3, 7, 11], p: [1.7, 0.3, 2.4],
+      },
+      {
+        id: 'near', speed: 0.92, base: RH - H * 0.045, amp: H * 0.045, segments: 80,
+        light: '#6f9a63', edge: 'rgba(42,62,36,0.34)', town: true,
+        f: [2, 6, 10], p: [2.6, 1.2, 0.2],
+      },
     ];
-    for (const layerRef of layers) {
-      ctx.save();
-      ctx.globalAlpha = layerRef.alpha;
-      ctx.fillStyle = layerRef.color;
-      const shift = (layerRef.off % layerRef.step);
-      ctx.beginPath();
-      ctx.moveTo(-layerRef.step, horizon + 6);
-      for (let i = -1; i < Math.ceil(w / layerRef.step) + 2; i += 1) {
-        const baseX = i * layerRef.step - shift;
-        ctx.lineTo(baseX, horizon + 6);
-        ctx.lineTo(baseX + layerRef.step * 0.5, layerRef.y - layerRef.amp * (0.6 + ((i * 37) % 10) / 20));
-        ctx.lineTo(baseX + layerRef.step, horizon + 6);
+    for (const spec of layers) {
+      const strip = this.cached(`ridge:${w}x${RH}@${this.dpr || 1}:${this.trackId}:${spec.id}`, w, RH, (c) => this.paintRidge(c, w, RH, spec));
+      const off = ((scroll * spec.speed) % w + w) % w;
+      const y = horizon - RH + 1;
+      ctx.drawImage(strip, -off, y, w, RH);
+      ctx.drawImage(strip, w - off, y, w, RH);
+    }
+  }
+
+  /**
+   * A canvas painted once and reused. The device pixel ratio is baked in so a
+   * cached sky is as sharp as one drawn straight onto the main canvas.
+   */
+  cached(key, w, h, paint) {
+    let c = this.cache.get(key);
+    if (c) return c;
+    const dpr = this.dpr || 1;
+    c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * dpr));
+    c.height = Math.max(1, Math.round(h * dpr));
+    const cc = c.getContext('2d');
+    cc.scale(dpr, dpr);
+    paint(cc);
+    this.cache.set(key, c);
+    if (this.cache.size > 18) this.cache.delete(this.cache.keys().next().value);
+    return c;
+  }
+
+  paintSky(c, w, h, horizon, p, leg) {
+    const g = c.createLinearGradient(0, 0, 0, horizon + h * 0.1);
+    g.addColorStop(0, p[0]);
+    g.addColorStop(0.62, p[1]);
+    g.addColorStop(1, p[2]);
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+
+    // The sky is a sheet of paper too: three long creases and the pale facet
+    // between two of them, just enough to say "folded" without reading as lines.
+    c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.16)';
+    c.lineWidth = 1.2;
+    const folds = [[w * 0.02, w * 0.3], [w * 0.98, w * 0.52], [w * 0.44, w * 0.66]];
+    for (const [x0, x1] of folds) {
+      c.beginPath();
+      c.moveTo(x0, -8);
+      c.lineTo(x1, horizon + 6);
+      c.stroke();
+    }
+    c.beginPath();
+    c.moveTo(w * 0.02, -8);
+    c.lineTo(w * 0.3, horizon + 6);
+    c.lineTo(w * 0.52, horizon + 6);
+    c.lineTo(w * 0.98, -8);
+    c.closePath();
+    c.fillStyle = 'rgba(255,255,255,0.05)';
+    c.fill();
+    c.restore();
+
+    // Sun: a folded medallion with stiff paper rays, high enough to clear the
+    // mountain range that fronts it.
+    const sunX = w * 0.73;
+    const sunY = horizon - h * 0.36;
+    const glowR = h * 0.24;
+    const glow = c.createRadialGradient(sunX, sunY, 2, sunX, sunY, glowR);
+    glow.addColorStop(0, 'rgba(255,246,214,0.8)');
+    glow.addColorStop(0.4, 'rgba(255,240,196,0.26)');
+    glow.addColorStop(1, 'rgba(255,240,196,0)');
+    c.fillStyle = glow;
+    c.fillRect(sunX - glowR, sunY - glowR, glowR * 2, glowR * 2);
+    const r = h * 0.05;
+    c.save();
+    c.translate(sunX, sunY);
+    c.fillStyle = 'rgba(255,246,206,0.2)';
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * TAU + 0.16;
+      const len = r * (i % 2 ? 2.35 : 1.8);
+      c.beginPath();
+      c.moveTo(Math.cos(a - 0.05) * r * 1.18, Math.sin(a - 0.05) * r * 1.18);
+      c.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+      c.lineTo(Math.cos(a + 0.05) * r * 1.18, Math.sin(a + 0.05) * r * 1.18);
+      c.closePath();
+      c.fill();
+    }
+    c.restore();
+    folded(c, this.foldCircle(sunX, sunY, r), 'rgba(255,244,206,0.96)', 'rgba(255,255,255,0.55)', 1.2);
+
+    // A soft haze along the horizon so the sea or the cloud floor does not meet
+    // the sky in a ruled line.
+    if (leg === 'air' || leg === 'water') {
+      const haze = c.createLinearGradient(0, horizon - h * 0.03, 0, horizon + h * 0.13);
+      haze.addColorStop(0, 'rgba(255,250,238,0)');
+      haze.addColorStop(0.4, 'rgba(255,250,238,0.6)');
+      haze.addColorStop(1, 'rgba(255,250,238,0)');
+      c.fillStyle = haze;
+      c.fillRect(0, horizon - h * 0.03, w, h * 0.16);
+    }
+  }
+
+  paintRidge(c, w, RH, spec) {
+    // Few, long segments: a mountain folded from paper has straight flanks and
+    // a sharp peak, not the smooth curve of a painted hill.
+    const n = spec.segments || Math.max(32, Math.round(w / 7));
+    const at = (x) => {
+      const u = (x / w) * TAU;
+      return spec.base - spec.amp * (Math.sin(u * spec.f[0] + spec.p[0]) * 0.55
+        + Math.sin(u * spec.f[1] + spec.p[1]) * 0.3
+        + Math.sin(u * spec.f[2] + spec.p[2]) * 0.15);
+    };
+    const pts = [];
+    for (let i = 0; i <= n; i += 1) pts.push({ x: (i / n) * w, y: at((i / n) * w) });
+    const path = new Path2D();
+    path.moveTo(0, RH);
+    path.lineTo(pts[0].x, pts[0].y);
+    for (const pt of pts) path.lineTo(pt.x, pt.y);
+    path.lineTo(w, RH);
+    path.closePath();
+
+    c.save();
+    const grad = c.createLinearGradient(0, 0, 0, RH);
+    grad.addColorStop(0, spec.light);
+    grad.addColorStop(1, shade(spec.light, 0.9));
+    c.fillStyle = grad;
+    c.fill(path);
+    // Each peak is one fold: the face turned to the sun catches the light and
+    // the other falls into shadow. Broad triangles between peaks, never one
+    // wedge per sample — that reads as corduroy, not paper.
+    c.clip(path);
+    for (let i = 1; i < n; i += 1) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const d = pts[i + 1];
+      if (b.y > a.y || b.y > d.y) continue;
+      let right = i + 1;
+      while (right < n && pts[right + 1] && pts[right + 1].y > pts[right].y) right += 1;
+      let left = i - 1;
+      while (left > 0 && pts[left - 1] && pts[left - 1].y > pts[left].y) left -= 1;
+      const v = pts[Math.min(n, right)];
+      const u = pts[Math.max(0, left)];
+      c.beginPath();
+      c.moveTo(b.x, b.y);
+      c.lineTo(v.x, v.y);
+      c.lineTo(b.x + (v.x - b.x) * 0.58, RH);
+      c.closePath();
+      c.fillStyle = 'rgba(255,255,255,0.13)';
+      c.fill();
+      c.beginPath();
+      c.moveTo(b.x, b.y);
+      c.lineTo(u.x, u.y);
+      c.lineTo(b.x + (u.x - b.x) * 0.5, RH);
+      c.closePath();
+      c.fillStyle = 'rgba(30,44,38,0.1)';
+      c.fill();
+    }
+    c.restore();
+    c.strokeStyle = spec.edge;
+    c.lineWidth = 1.4;
+    c.stroke(path);
+
+    if (spec.snow) {
+      for (let i = 1; i < n; i += 1) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const d = pts[i + 1];
+        if (b.y > spec.base - spec.amp * 0.42 || b.y > a.y || b.y > d.y) continue;
+        const s = Math.max(6, spec.amp * 0.16);
+        folded(c, [[b.x - s * 0.85, b.y + s * 1.1], [b.x - s * 0.3, b.y + s * 0.35], [b.x, b.y], [b.x + s * 0.3, b.y + s * 0.4], [b.x + s * 0.9, b.y + s * 1.15], [b.x + s * 0.25, b.y + s * 0.7], [b.x - s * 0.4, b.y + s * 0.65]], '#f6f8f3', 'rgba(70,92,104,0.16)', 0.7);
       }
-      ctx.closePath();
-      ctx.fill();
+    }
+
+    if (spec.pines) {
+      for (let x = 14; x < w - 14; x += 36) {
+        const px = x + ((x * 37) % 11) - 5;
+        const y = at(px) + 3;
+        if (y > RH - 8) continue;
+        const ph = 9 + ((x * 17) % 10);
+        c.strokeStyle = 'rgba(40,60,40,0.5)';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(px, y);
+        c.lineTo(px, y - ph * 0.35);
+        c.stroke();
+        folded(c, [[px, y - ph], [px + ph * 0.34, y - ph * 0.22], [px - ph * 0.34, y - ph * 0.22]], '#4f7748', 'rgba(32,48,32,0.45)', 0.7);
+      }
+    }
+
+    if (spec.town) {
+      const spots = [0.11, 0.19, 0.26, 0.6, 0.67, 0.87];
+      for (let k = 0; k < spots.length; k += 1) {
+        const x = w * spots[k];
+        const y = at(x) + 5;
+        if (y > RH - 2) continue;
+        const bw = 10 + (k % 3) * 3;
+        const bh = 13 + (k % 4) * 4;
+        c.fillStyle = k % 2 ? '#f7efdc' : '#efe3c8';
+        c.fillRect(x - bw / 2, y - bh, bw, bh);
+        folded(c, [[x - bw / 2 - 1.5, y - bh], [x, y - bh - 7], [x + bw / 2 + 1.5, y - bh]], '#c96f5a', 'rgba(80,45,35,0.4)', 0.8);
+        c.fillStyle = 'rgba(53,63,80,0.55)';
+        c.fillRect(x - 2, y - bh + 4, 3, 3);
+      }
+      // A clock tower and a windmill give the skyline a landmark.
+      const tx = w * 0.4;
+      const ty = at(tx) + 5;
+      c.fillStyle = '#f3ead6';
+      c.fillRect(tx - 5.5, ty - 48, 11, 48);
+      c.fillStyle = 'rgba(53,63,80,0.5)';
+      c.fillRect(tx - 2, ty - 42, 4, 7);
+      c.fillStyle = '#f8f2e2';
+      c.beginPath();
+      c.arc(tx, ty - 33, 3.8, 0, TAU);
+      c.fill();
+      c.strokeStyle = 'rgba(53,63,80,0.6)';
+      c.lineWidth = 0.8;
+      c.stroke();
+      folded(c, [[tx - 7.5, ty - 48], [tx, ty - 61], [tx + 7.5, ty - 48]], '#c96f5a', 'rgba(80,45,35,0.4)', 0.8);
+
+      const wx = w * 0.78;
+      const wy = at(wx) + 5;
+      c.fillStyle = '#efe3c8';
+      folded(c, [[wx - 6.5, wy], [wx + 6.5, wy], [wx + 3.6, wy - 32], [wx - 3.6, wy - 32]], '#efe3c8', 'rgba(80,65,45,0.45)', 0.8);
+      c.save();
+      c.translate(wx, wy - 33);
+      c.strokeStyle = 'rgba(80,65,45,0.6)';
+      c.lineWidth = 1.4;
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i / 4) * TAU + 0.4;
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(Math.cos(a) * 17, Math.sin(a) * 17);
+        c.stroke();
+        folded(c, [[Math.cos(a) * 16, Math.sin(a) * 16], [Math.cos(a + 0.36) * 14, Math.sin(a + 0.36) * 14], [Math.cos(a + 0.18) * 6, Math.sin(a + 0.18) * 6]], '#f8f2e2', 'rgba(80,65,45,0.35)', 0.6);
+      }
+      c.restore();
+    }
+  }
+
+  /** Balloons, the crane and confetti: the life in an otherwise still diorama. */
+  drawSkyLife(frame) {
+    const { ctx, w, h, horizon } = frame;
+    const t = this.time;
+    const balloons = [
+      { x: 0.13, y: 0.3, s: 0.05, color: '#e4572e', rate: 0.045, bob: 0.9 },
+      { x: 0.33, y: 0.19, s: 0.032, color: '#2f7fa8', rate: 0.07, bob: 1.3 },
+      { x: 0.9, y: 0.31, s: 0.041, color: '#c8556a', rate: 0.055, bob: 0.7 },
+    ];
+    for (const b of balloons) {
+      const x = w * b.x + Math.sin(t * b.rate + b.x * 9) * w * 0.035;
+      const y = horizon - h * b.y + Math.sin(t * b.bob + b.x * 5) * h * 0.006;
+      this.drawBalloon(x, y, h * b.s, b.color);
+    }
+
+    const cx = w * (0.55 + Math.sin(t * 0.06) * 0.08);
+    const cy = horizon - h * 0.31 + Math.sin(t * 0.6) * h * 0.008;
+    this.drawCrane(cx, cy, h * 0.062, t);
+
+    ctx.save();
+    for (let i = 0; i < 9; i += 1) {
+      const seed = i * 97.3;
+      const x = ((seed * 3.1 + t * (6 + i * 2)) % (w + 40)) - 20;
+      const y = (seed * 1.7 + t * (3 + i)) % (horizon - 24) + 12;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(t * 0.6 + i);
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = ['#f8f2e2', '#f2a63f', '#7fb6d6', '#c8556a'][i % 4];
+      ctx.fillRect(-2.5, -1.5, 5, 3);
       ctx.restore();
     }
-    // A far town on the hills: the harbour has to feel lived in.
-    ctx.save();
-    ctx.globalAlpha = 0.5;
-    for (let i = 0; i < 9; i += 1) {
-      const x = ((i * 97 - scroll * 1.2) % (w + 80)) - 40;
-      const bh = h * (0.014 + ((i * 13) % 5) * 0.004);
-      ctx.fillStyle = i % 2 ? '#f6ecd6' : '#eadfc6';
-      ctx.fillRect(x, horizon - bh, bh * 0.8, bh);
-      folded(ctx, [[x - 2, horizon - bh], [x + bh * 0.4, horizon - bh - bh * 0.5], [x + bh * 0.8 + 2, horizon - bh]], '#c96f5a', null);
+    ctx.restore();
+  }
+
+  drawBalloon(x, y, s, color) {
+    const { ctx } = this;
+    const basketY = y + s * 1.05;
+    ctx.strokeStyle = 'rgba(45,50,62,0.45)';
+    ctx.lineWidth = Math.max(0.7, s * 0.035);
+    for (const dx of [-0.3, 0, 0.3]) {
+      ctx.beginPath();
+      ctx.moveTo(x + dx * s * 0.55, y + s * 0.4);
+      ctx.lineTo(x + dx * s * 0.6, basketY);
+      ctx.stroke();
     }
+    folded(ctx, [[x - s * 0.2, basketY], [x + s * 0.2, basketY], [x + s * 0.14, basketY + s * 0.26], [x - s * 0.14, basketY + s * 0.26]], '#a07a4e', 'rgba(45,50,62,0.5)', Math.max(0.6, s * 0.03));
+    const top = y - s * 1.02;
+    folded(ctx, [[x, top], [x - s * 0.56, y], [x - s * 0.34, y + s * 0.45], [x, y + s * 0.58]], shade(color, 0.8), 'rgba(45,50,62,0.5)', Math.max(0.6, s * 0.03));
+    folded(ctx, [[x, top], [x + s * 0.56, y], [x + s * 0.34, y + s * 0.45], [x, y + s * 0.58]], color, 'rgba(45,50,62,0.5)', Math.max(0.6, s * 0.03));
+    folded(ctx, [[x, top], [x + s * 0.1, y + s * 0.5], [x, y + s * 0.62], [x - s * 0.1, y + s * 0.5]], 'rgba(255,255,255,0.32)', null);
+  }
+
+  drawCrane(x, y, s, t) {
+    const { ctx } = this;
+    const flap = Math.sin(t * 2.1);
+    const ink = 'rgba(35,39,51,0.7)';
+    const lw = Math.max(0.8, s * 0.028);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.04 + Math.sin(t * 0.45) * 0.04);
+    ctx.scale(-1, 1); // flying the same way as the camera, so it faces left
+    folded(ctx, [[-s * 0.1, -s * 0.1], [-s * 0.55, -s * (0.6 + flap * 0.25)], [s * 0.42, -s * 0.16]], '#e7dfcd', ink, lw);
+    folded(ctx, [[-s * 0.55, s * 0.02], [-s * 0.1, -s * 0.16], [s * 0.5, -s * 0.02], [s * 0.2, s * 0.18], [-s * 0.4, s * 0.16]], '#fbf7ea', ink, lw);
+    folded(ctx, [[s * 0.4, -s * 0.04], [s * 0.98, -s * 0.36], [s * 1.02, -s * 0.3], [s * 0.5, s * 0.1]], '#fbf7ea', ink, lw);
+    folded(ctx, [[s * 0.98, -s * 0.38], [s * 1.12, -s * 0.3], [s * 0.99, -s * 0.26]], '#c8556a', null);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw * 0.7;
+    for (const dy of [0, 0.06]) {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, s * 0.08 + s * dy);
+      ctx.lineTo(-s * 0.95, s * 0.26 + s * dy);
+      ctx.stroke();
+    }
+    folded(ctx, [[s * 0.02, -s * 0.02], [-s * 0.12, -s * (0.88 - flap * 0.38)], [s * 0.66, -s * 0.18]], '#fffdf6', ink, lw);
+    folded(ctx, [[-s * 0.12, -s * (0.88 - flap * 0.38)], [s * 0.12, -s * 0.54], [s * 0.03, -s * 0.42]], 'rgba(35,39,51,0.72)', null);
     ctx.restore();
   }
 
@@ -950,7 +1227,7 @@ export class RaceGame {
 
     // Haze at the horizon: without it the ground is a flat slab of colour.
     const hz = ctx.createLinearGradient(0, horizon, 0, horizon + h * 0.12);
-    hz.addColorStop(0, 'rgba(255,248,232,0.55)');
+    hz.addColorStop(0, 'rgba(255,248,232,0.2)');
     hz.addColorStop(1, 'rgba(255,248,232,0)');
     ctx.fillStyle = hz;
     ctx.fillRect(0, horizon, w, h * 0.12);
