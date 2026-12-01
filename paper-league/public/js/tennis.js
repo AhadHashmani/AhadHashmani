@@ -84,6 +84,7 @@ export class TennisGame {
     this.audio = null;
     this.chip = false;
     this.shotArmed = null;      // a shot picked on the phone or with 1–6
+    this.shotArmedBySlot = new Map();
     this.shotIndex = 0;
     this.lastAim = { x: 0, y: 0 };
     this.tokenPulse = 0;
@@ -198,7 +199,7 @@ export class TennisGame {
       if (swing) {
         this.swing(reader.power(swing), {
           stroke: strokeFromSwing(swing, seat.hand),
-          kind: shotFromGesture(swing, sample.shot || this.shotArmed),
+          kind: shotFromGesture(swing, sample.shot || this.shotArmedBySlot.get(slot) || (slot === 0 ? this.shotArmed : null)),
           slot,
         });
       }
@@ -206,13 +207,18 @@ export class TennisGame {
     };
     this.onCommand = (cmd) => {
       if (!cmd) return;
-      if (cmd.type === 'button' && cmd.button === 'A') this.swing();
-      else if (cmd.type === 'button' && cmd.button === 'B') this.chip = !this.chip;
-      else if (cmd.type === 'hand') this.toggleHand();
-      else if (cmd.type === 'recentre') this.reader.recentre();
-      else if (cmd.type === 'shot') this.armShot(cmd.shot);
-      else if (cmd.type === 'use') this.usePowerup();
-      else if (cmd.type === 'precision') this.reader.setPrecision(cmd.value);
+      // Every phone acts for its own seat, not the first one.
+      const slot = Number.isInteger(cmd.slot) ? cmd.slot : 0;
+      if (cmd.type === 'button' && cmd.button === 'A') this.swing(undefined, { slot });
+      else if (cmd.type === 'button' && cmd.button === 'B') {
+        const seat = this.match.seatOf(slot);
+        seat.chip = !seat.chip;
+        if (slot === 0) this.chip = seat.chip;
+      } else if (cmd.type === 'hand') this.toggleHand(slot);
+      else if (cmd.type === 'recentre') this.readerFor(slot).recentre();
+      else if (cmd.type === 'shot') this.armShot(cmd.shot, slot);
+      else if (cmd.type === 'use') this.usePowerup(slot);
+      else if (cmd.type === 'precision') this.readerFor(slot).setPrecision(cmd.value);
     };
 
     this.socket?.on('motion', this.onMotion);
@@ -230,23 +236,29 @@ export class TennisGame {
     this.project = makeProjector(this.w, this.h);
   }
 
-  toggleHand() {
-    const next = this.match.player.hand === 'right' ? 'left' : 'right';
-    this.match.setHand(next);
-    this.avatar.hand = next;
+  toggleHand(slot = 0) {
+    const seat = this.match.seatOf(slot);
+    const next = seat.hand === 'right' ? 'left' : 'right';
+    this.match.setHand(next, slot);
+    if (slot === 0) this.avatar.hand = next;
     this.flash(next === 'right' ? 'RIGHT HAND' : 'LEFT HAND');
   }
 
   /** Arm a specific shot: on the phone, with 1–6, or with the chip key. */
-  armShot(shot) {
+  armShot(shot, slot = 0) {
     if (!shot || !SHOTS[shot]) return;
-    this.shotArmed = shot;
-    this.chip = shot === 'slice';
+    this.shotArmedBySlot.set(slot, shot);
+    const seat = this.match.seatOf(slot);
+    seat.chip = shot === 'slice';
+    if (slot === 0) {
+      this.shotArmed = shot;
+      this.chip = seat.chip;
+    }
     this.flash(`${SHOTS[shot].label.toUpperCase()} ARMED`);
   }
 
-  usePowerup() {
-    const power = this.match.usePowerup(0);
+  usePowerup(slot = 0) {
+    const power = this.match.usePowerup(slot < 2 ? 0 : 1);
     if (!power) return false;
     this.sfx.chime([520, 780], { dur: 0.14, vol: 0.1 });
     this.floaters.add(this.w / 2, this.h * 0.58, power.label.toUpperCase(), { color: power.color, size: 22, life: 1.1 });
@@ -258,7 +270,10 @@ export class TennisGame {
     this.unlockAudio();
     const reader = this.readerFor(slot);
     const tilt = this.phoneLive(slot) ? reader.tilt : (slot === 0 ? this.currentTilt() : this.match.seatOf(slot).tilt);
-    const shot = kind || this.shotArmed || (this.chip ? 'slice' : 'flat');
+    const seat = this.match.seatOf(slot);
+    const armed = slot === 0 ? this.shotArmed : this.shotArmedBySlot.get(slot);
+    const chip = slot === 0 ? this.chip : seat.chip;
+    const shot = kind || armed || (chip ? 'slice' : 'flat');
     this.match.swing({
       tilt,
       power: power ?? Math.max(0.6, Math.abs(tilt) * 0.35 + 0.6),
@@ -267,7 +282,6 @@ export class TennisGame {
       aim: (slot === 0 ? this.lastAim?.y : 0) || 0,
       slot,
     });
-    const seat = this.match.seatOf(slot);
     seat.swingAnim = 0.42;
     if (slot === 0) {
       this.swingAnim = 0.42;
@@ -314,7 +328,7 @@ export class TennisGame {
         if (heat >= 5) this.debris.confetti(this.w, this.h, 40);
       }
       this.sound('hit', perfect);
-      this.feedback(perfect ? 'perfect' : 'hit');
+      this.feedback(perfect ? 'perfect' : 'hit', e.seat ?? 0);
       this.swingAnim = Math.max(this.swingAnim, 0.18);
 
       // Impact: a shove to the camera, four frames of frozen time and a spray
@@ -382,11 +396,11 @@ export class TennisGame {
     }
   }
 
-  feedback(kind) {
+  feedback(kind, slot = 0) {
     this.socket?.emit('feedback', {
       type: kind === 'perfect' ? 'slice' : 'hit',
       combo: kind === 'perfect' ? 3 : 1,
-      slot: 0,
+      slot,
     });
   }
 
