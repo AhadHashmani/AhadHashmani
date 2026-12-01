@@ -251,3 +251,23 @@ test('a grid slot behind the line does not shorten the race', () => {
   run.step(1 / 60);
   assert.ok(front.finishedAt !== null, 'then it finishes, without the head start counting');
 });
+
+
+test('a ramp folds the kart into the air and lands it again', () => {
+  const run = new RaceRun({ rng: seeded(7), players: [{ slot: 0, name: 'You', human: true }] });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  const ramp = run.ramps[0];
+  assert.ok(ramp, 'the road has at least one jump');
+  const seen = [];
+  run.onEvent = (e) => { if (e.type === 'jump' || e.type === 'land') seen.push(e.type); };
+  r.s = ramp.s - 2;
+  r.x = ramp.x;
+  r.v = 40;
+  run.setSteer(0, 0);
+  for (let i = 0; i < 900 && !seen.includes('land'); i += 1) run.step(1 / 120);
+  assert.ok(seen.includes('jump'), 'crossing the ramp launches the kart');
+  assert.ok(seen.includes('land'), 'gravity brings it back down');
+  assert.ok(r.airMax > 0.25, 'there is real airtime to fold in');
+  assert.ok(r.y <= 0.0001, 'it lands on the road');
+});

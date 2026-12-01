@@ -56,13 +56,13 @@ export const TRACKS = [
     id: 'harbour',
     name: 'Harbour Crease',
     blurb: 'A seaside circuit: grandstands, palms, a ramp into the sky and a harbour finish.',
-    sky: ['#79c4e8', '#d3ecf6', '#fbeecd'],
-    road: ['#726e79', '#686470'],
-    edge: '#e4572e',
-    terrain: '#86b965',
-    accent: '#2f7fa8',
-    sea: '#3d8fae',
-    sand: '#f0d9a8',
+    sky: ['#3fb2ff', '#a6e6ff', '#ffe9b0'],
+    road: ['#7d7788', '#6d6779'],
+    edge: '#ff5a2e',
+    terrain: '#5fc94f',
+    accent: '#1f7fd0',
+    sea: '#2f9fd4',
+    sand: '#ffd76e',
     motif: 'harbour',
     scenery: {
       ridges: [
@@ -78,13 +78,13 @@ export const TRACKS = [
     id: 'rainbow',
     name: 'Rainbow Crease',
     blurb: 'A creased rainbow, lit from underneath. Nothing grips.',
-    sky: ['#ffe9f3', '#dceaff', '#f7f2df'],
-    road: ['#f4e8cd', '#e9d9b6'],
-    edge: '#e4572e',
-    terrain: '#cfe2d7',
-    accent: '#7b5cc4',
-    sea: '#7fb6d6',
-    sand: '#f6e7c8',
+    sky: ['#ffd0ee', '#c9e2ff', '#fff3c4'],
+    road: ['#fff3d8', '#f7e4b8'],
+    edge: '#ff4d6d',
+    terrain: '#9fe0b0',
+    accent: '#8b5cf6',
+    sea: '#5fc8e8',
+    sand: '#ffe9a8',
     motif: 'rainbow',
     scenery: {
       ridges: [
@@ -100,13 +100,13 @@ export const TRACKS = [
     id: 'volcano',
     name: 'Paper Volcano',
     blurb: 'Folded magma, hot glue and very little margin.',
-    sky: ['#3a2b3f', '#7b3f45', '#e8894f'],
-    road: ['#4a3f52', '#382f3f'],
-    edge: '#f2813c',
-    terrain: '#57323a',
-    accent: '#f2a63f',
-    sea: '#7a3f3a',
-    sand: '#5f3a35',
+    sky: ['#2a1a36', '#963c47', '#ff7a3d'],
+    road: ['#5a4864', '#40344d'],
+    edge: '#ff6b2e',
+    terrain: '#7a3f45',
+    accent: '#ffb03d',
+    sea: '#c85a3a',
+    sand: '#8a4a3a',
     motif: 'volcano',
     scenery: {
       ridges: [
@@ -122,13 +122,13 @@ export const TRACKS = [
     id: 'candy',
     name: 'Candy Fold',
     blurb: 'Peppermint tarmac. Sticky corners, sweet exits.',
-    sky: ['#ffe6ef', '#ffe9c7', '#fdf3e2'],
-    road: ['#fffdfd', '#ffe3ea'],
-    edge: '#c8556a',
-    terrain: '#e9a7b7',
-    accent: '#6f8f5f',
-    sea: '#8fc7d8',
-    sand: '#fbe4d2',
+    sky: ['#ffc2e2', '#ffe4b8', '#fffbe8'],
+    road: ['#ffffff', '#ffe0ec'],
+    edge: '#ff3d78',
+    terrain: '#ff9ec2',
+    accent: '#3dc96b',
+    sea: '#5fd0e8',
+    sand: '#ffe2c2',
     motif: 'candy',
     scenery: {
       ridges: [
@@ -190,6 +190,13 @@ function makeRacer(player, i, rng) {
     smackAt: -99,
     burnTick: -99,
     padAt: -99,
+    // Jump state: y is metres off the tarmac, air is how long it has been up.
+    y: 0,
+    vy: 0,
+    air: 0,
+    airMax: 0,
+    jumpAt: -99,
+    landAt: -99,
     drift: 0,
     driftAt: -99,
     finishedAt: null,
@@ -227,6 +234,16 @@ export class RaceRun {
     this.finished = 0;
     this.overAt = null;
     this.lastLap = 0;
+
+    // Small ramps, on the road leg only: a jump you can take flat out and
+    // land without losing the line. Every fourth grid start gets a long
+    // straight, so the spacing is kept generous.
+    this.ramps = [];
+    let rampId = 1;
+    for (let rampS = 208; rampS < CIRCUIT.length - 60; rampS += 236) {
+      if (legAt(rampS).id !== 'road') continue;
+      this.ramps.push({ id: rampId++, s: rampS, x: (rampId % 2 ? -1.5 : 1.5) });
+    }
 
     this.boxes = [];
     const perLap = Math.floor(RACE.length / RACE.itemSpacing);
@@ -364,6 +381,36 @@ export class RaceRun {
       r.x += curveAt(r.s) * r.v * step * 0.16 * drive.lean;
       const limit = RACE.halfWidth * drive.lane + 2.2;
       r.x = clamp(r.x, -limit, limit);
+
+      // Ramps. A ramp is taken automatically at racing speed: the on-screen
+      // fold is the reward, not a button check.
+      if (leg.id === 'road' && r.y <= 0.0001) {
+        for (const ramp of this.ramps) {
+          if (prevS < ramp.s && r.s >= ramp.s && Math.abs(r.x - ramp.x) < 2.9 && this.t - r.jumpAt > 1) {
+            r.jumpAt = this.t;
+            r.vy = 8.4 + Math.min(2.6, r.v * 0.055);
+            r.air = 0.0001;
+            r.v = Math.min(drive.max * 1.12, r.v + 1.4);
+            this.onEvent({ type: 'jump', slot: r.slot, racer: r, ramp });
+            break;
+          }
+        }
+      }
+      if (r.y > 0 || r.vy !== 0) {
+        r.vy -= 26 * step;
+        r.y += r.vy * step;
+        r.air += step;
+        if (r.y <= 0) {
+          r.y = 0;
+          r.vy = 0;
+          r.airMax = Math.max(r.airMax, r.air);
+          const air = r.air;
+          r.air = 0;
+          r.landAt = this.t;
+          r.v = Math.min(drive.max * 1.18, r.v + 0.9);
+          this.onEvent({ type: 'land', slot: r.slot, racer: r, air });
+        }
+      }
 
       // Boost pads are painted on the tarmac, not on the sky or the sea.
       if (leg.id === 'road') {
@@ -557,6 +604,8 @@ export class RaceRun {
         place: i + 1,
         finished: r.finishedAt !== null,
         v: r.v,
+        y: r.y,
+        air: r.air,
         leg: r.leg,
         item: r.item,
       }));
