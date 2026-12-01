@@ -242,6 +242,8 @@ test('a grid slot behind the line does not shorten the race', () => {
   while (run.state === 'countdown') run.step(1 / 60);
   const front = run.racers[3];
   assert.ok(front.gridS > 0, 'the front row starts ahead of the line');
+  assert.equal(run.standings()[0].slot, front.slot, 'the front row leads on the grid');
+  assert.equal(run.standings()[3].slot, 0, 'the back row is last on the grid');
   front.s = RACE.length + front.gridS - 2;
   run.step(1 / 60);
   assert.equal(front.finishedAt, null, 'a full lap from its grid slot is still owed');
