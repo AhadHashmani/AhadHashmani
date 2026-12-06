@@ -416,7 +416,10 @@ export async function recordMatch(acc, sport, result) {
     s.golfRounds += 1;
     s.golfStrokes += strokes;
     if (strokes > 0 && (!s.bestGolfStrokes || strokes < s.bestGolfStrokes)) s.bestGolfStrokes = strokes;
-    s.bestGolfRelative = s.golfRounds === 1 ? relative : Math.min(s.bestGolfRelative || relative, relative);
+    // Zero is a real best-to-par (a par round). Do not use `||` here: it would
+    // turn a previous par into a bogey on the next round.
+    const previousGolfBest = Number.isFinite(Number(s.bestGolfRelative)) ? Number(s.bestGolfRelative) : relative;
+    s.bestGolfRelative = s.golfRounds === 1 ? relative : Math.min(previousGolfBest, relative);
     s.golfBirdies += relative <= -1 ? 1 : 0;
     s.wins += won ? 1 : 0;
     s.losses += won ? 0 : 1;

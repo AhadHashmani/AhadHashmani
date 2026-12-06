@@ -976,8 +976,10 @@ function stopGolf() {
 function finishGolf(summary) {
   // The server credits the logged-in phone in this room, else the screen's
   // account. The round is one long hole, so par or better is the win.
-  const controller = state.phones.find((p) => p.handle) || state.phones[0] || null;
-  const slot = Number.isInteger(controller?.slot) ? controller.slot : 0;
+  // Desk golf reads motion from seat 0 only (the keyboard is the fallback).
+  // Credit that seat even when it is a guest; the relay then falls back to the
+  // signed-in screen instead of handing the round to an unused slot 1 phone.
+  const slot = 0;
   const result = {
     result: summary.relative <= 0 ? 'win' : 'loss',
     strokes: summary.strokes,

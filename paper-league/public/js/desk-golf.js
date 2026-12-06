@@ -1164,6 +1164,9 @@ export class DeskGolfGame {
     };
     this.onCommand = (cmd) => {
       if (!cmd || this.dead) return;
+      // Golf is a one-phone mode. A second paired phone may show the mode card,
+      // but its buttons must not putt or swap the first player's club.
+      if (Number.isInteger(cmd.slot) && cmd.slot !== 0) return;
       if (cmd.type === 'button' && cmd.button === 'A') {
         if (this.intro) this._finishIntro();
         else if (this.started && !this.rolling && !this.over) this._putt(0.58, 'phone');

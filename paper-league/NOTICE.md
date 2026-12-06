@@ -272,7 +272,10 @@ only their module import paths changed so Paper League can host them. The
 upstream repository does not include a licence file; copyright remains with its
 authors. The new desk-golf course, office, avatars, paperclip clubs, minimap,
 route tour and Paper League adapter are original code in `public/js/desk-golf.js`
-and `shared/desk-golf.js`.
+and `shared/desk-golf.js`. `public/js/party/golf.js` is kept as a reference copy
+for provenance and rule comparison only; it is not imported by the shipped
+runtime, which is the desk-specific game above. The air hockey sport is the
+exact copied game.
 
 `public/vendor/jolt/jolt-physics.js` and `jolt-physics.wasm.wasm` are the
 [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) 1.1.2 WASM build,

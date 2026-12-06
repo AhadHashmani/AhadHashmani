@@ -404,3 +404,18 @@ test('desk golf and air hockey write their own locker rows', async () => {
 
   assert.equal(hockeyLoss.overall.played, 4);
 });
+
+test('a par round stays the best-to-par when the next round is a bogey', async () => {
+  const { token } = await accounts.register({ handle: 'desk_par', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  await accounts.recordMatch(account, 'golf', {
+    result: 'win', strokes: 18, par: 18, relative: 0, duration: 200,
+  });
+  const bogey = await accounts.recordMatch(account, 'golf', {
+    result: 'loss', strokes: 20, par: 18, relative: 2, duration: 220,
+  });
+  const s = bogey.stats.golf.stats;
+  assert.equal(s.bestGolfStrokes, 18);
+  assert.equal(s.bestGolfRelative, 0, 'zero is a best, not a missing value');
+  assert.equal(s.golfRounds, 2);
+});
