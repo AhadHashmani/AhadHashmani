@@ -72,7 +72,12 @@ socket.on('slot-denied', (payload) => showDiag('Room full', payload.reason || 'F
 // same, but the labels should not lie about it.
 socket.on('command', (cmd) => {
   if (!cmd) return;
-  if (cmd.type === 'mode') setMode(cmd.mode);
+  if (cmd.type === 'mode') {
+    // Desk golf is a one-phone mode. Other paired phones keep their lobby
+    // face instead of showing controls that cannot move the ball.
+    if (cmd.mode === 'golf' && Number.isInteger(slot) && slot !== 0) return;
+    setMode(cmd.mode);
+  }
   else if (cmd.type === 'form' && (cmd.target === undefined || cmd.target === slot)) {
     formLabel = String(cmd.form || 'dart').toUpperCase();
     if (mode === 'isles' && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
