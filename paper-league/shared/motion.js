@@ -226,11 +226,14 @@ export function aimFromSample(sample, { calPitch = 0, invertY = false } = {}) {
  * smash. The phone can also arm a shot explicitly, which wins over the guess.
  */
 export function shotFromGesture(swing, armed = null) {
-  if (armed && ['flat', 'topspin', 'slice', 'lob', 'drop', 'smash'].includes(armed)) return armed;
+  if (armed && ['flat', 'topspin', 'slice', 'lob', 'drop', 'smash', 'power', 'chip'].includes(armed)) return armed;
   if (!swing) return 'flat';
   const lateral = swing.lateral ?? 1;
   const lift = swing.lift ?? 0;
   const peak = swing.peak ?? 0;
+  // A huge flat swing is a Cannon; a soft downward scoop is a Chip.
+  if (peak > 760 && Math.abs(lift) < 9) return 'power';
+  if (peak < 210 && lift < -7) return 'chip';
   if (peak > 520 && lift > 2 && lateral < 0.68) return 'smash';
   // A lob is a slow scoop, not a fast brush: peak separates it from topspin,
   // which is the same upward motion hit hard.

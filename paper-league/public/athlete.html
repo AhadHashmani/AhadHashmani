@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Paper League — athlete sheet</title>
+<meta name="theme-color" content="#f7edd8" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6a3d'/%3E%3Cpath d='M7 22 L25 7 L22 24 Z' fill='%23fffdf6'/%3E%3C/svg%3E" />
+<link rel="preload" href="/fonts/baloo-2.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="/css/athlete.css" />
+</head>
+<body>
+<header class="sheet-head">
+  <a class="brand" href="/"><span class="mark">✂</span> PAPER LEAGUE</a>
+  <p class="crumb">THE FOLD DEPT. <b>ATHLETE SHEET</b></p>
+  <a class="back" href="/">← Arcade</a>
+</header>
+
+<main>
+  <section class="intro">
+    <p class="eyebrow">One printed sheet · six athletes</p>
+    <h1>Meet the <em>fold.</em></h1>
+    <p class="lede">Six animal cutouts share one rig: hips, torso, head, shoulders, elbows, wrists, knees and feet, plus a palm for the ball and a grip for the racket. Player colour and number are printed on the paper, so they travel with every fold.</p>
+    <div class="facts" id="rig-facts"></div>
+  </section>
+
+  <section class="sheet-panel">
+    <div class="panel-head">
+      <div>
+        <p class="eyebrow">Printed reference</p>
+        <h2>Front · side · rear</h2>
+      </div>
+      <p class="fine">Same rig, same numbers, same six panels.</p>
+    </div>
+    <div class="views">
+      <figure><canvas id="view-front" width="320" height="410" aria-label="Front reference of the selected paper athlete"></canvas><figcaption>FRONT · READY</figcaption></figure>
+      <figure><canvas id="view-side" width="320" height="410" aria-label="Side profile of the selected paper athlete"></canvas><figcaption>SIDE · PROFILE</figcaption></figure>
+      <figure><canvas id="view-back" width="320" height="410" aria-label="Rear reference of the selected paper athlete"></canvas><figcaption>REAR · JERSEY NUMBER</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="looks-panel">
+    <div class="panel-head">
+      <div>
+        <p class="eyebrow">The six cuts</p>
+        <h2 id="look-name">Crane</h2>
+      </div>
+      <p class="fine" id="look-blurb">Long reach. Quiet release.</p>
+    </div>
+    <div class="look-grid" id="look-grid"></div>
+  </section>
+
+  <section class="motion-panel">
+    <div class="motion-copy">
+      <p class="eyebrow">Motion study</p>
+      <h2 id="motion-title">Hoops · pickup &amp; release</h2>
+      <p class="fine" id="motion-copy">Gather, knee load, wrist snap, follow-through. The ball is attached to the palm until the release event.</p>
+      <div class="motion-tabs" id="motion-tabs"></div>
+      <p class="beats" id="beats">LOAD <b>0.28s</b> · SNAP <b>0.51s</b> · SETTLE <b>1.05s</b></p>
+    </div>
+    <div class="motion-stage">
+      <canvas id="motion" width="620" height="440" aria-label="Animated sport action using the selected paper athlete"></canvas>
+      <span class="motion-tag" id="motion-tag">HOOPS · REAR 3/4</span>
+    </div>
+  </section>
+
+  <section class="clips-panel">
+    <div class="panel-head">
+      <div>
+        <p class="eyebrow">Motion checks</p>
+        <h2>Two clips, one rig</h2>
+      </div>
+      <p class="fine">Shot at 30 fps from the reference canvas. No video effects.</p>
+    </div>
+    <div class="clip-grid">
+      <figure class="clip-card">
+        <video src="/clips/hoops-pickup-release.webm" data-cue="0.45" poster="/clips/hoops-poster.png" muted loop autoplay playsinline controls preload="auto"></video>
+        <figcaption><b>HOOPS · PICKUP &amp; RELEASE</b><span>Palm contact · knee load · snap · follow-through</span></figcaption>
+        <a href="/clips/hoops-pickup-release.webm" download>Download WebM ↓</a>
+      </figure>
+      <figure class="clip-card">
+        <video src="/clips/paper-tennis-forehand.webm" data-cue="0.32" poster="/clips/tennis-poster.png" muted loop autoplay playsinline controls preload="auto"></video>
+        <figcaption><b>TENNIS · FOREHAND</b><span>Split step · opposite shoulder · contact · high finish</span></figcaption>
+        <a href="/clips/paper-tennis-forehand.webm" download>Download WebM ↓</a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="gameplay-panel">
+    <div class="panel-head">
+      <div>
+        <p class="eyebrow">Gameplay scale</p>
+        <h2>Read at a glance</h2>
+      </div>
+      <p class="fine">Measured from live frames at 390 px phone / 1280 px desktop. Labels are the cutout height in CSS pixels.</p>
+    </div>
+    <div class="gameplay-strip">
+      <figure><canvas data-game-size="240" width="130" height="180"></canvas><figcaption>LOCKER · 240 PX</figcaption></figure>
+      <figure><canvas data-game-size="170" width="110" height="150"></canvas><figcaption>HOOPS PHONE · 170 PX</figcaption></figure>
+      <figure><canvas data-game-size="88" width="110" height="150"></canvas><figcaption>TENNIS · 88 PX</figcaption></figure>
+      <figure><canvas data-game-size="84" width="100" height="125"></canvas><figcaption>PICKER · 84 PX</figcaption></figure>
+    </div>
+  </section>
+
+  <footer class="sheet-foot">
+    <p>Rig adapted from the <b>Hoop Heroes</b> jointed-sports idea; crease response follows <b>Origami Simulator</b>'s fold model; the idle, run and landing reference comes from <b>Quaternius</b>'s universal animation library. Drawn here with Paper League's own Canvas polygon system.</p>
+    <p class="fine">Try <a href="/">the locker</a> or <a href="/controller.html">the phone</a>.</p>
+  </footer>
+</main>
+<script type="module" src="/js/athlete-lab.js"></script>
+</body>
+</html>

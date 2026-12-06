@@ -17,6 +17,7 @@ import QRCode from 'qrcode';
 import { Server } from 'socket.io';
 import { ensureCert, localAddresses } from './lib/cert.js';
 import { attachRelay, createRoom, roomExists } from './lib/relay.js';
+import { attachKaleydoHub } from './lib/kaleydo-hub.js';
 import * as accounts from './lib/accounts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +47,91 @@ const tokenOf = (req) => {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, tls: Boolean(tls), rooms: true, now: new Date().toISOString() });
+});
+
+// The copied Kaleydo page asks this before choosing its local or cloud room
+// transport. Paper League serves the local transport through lib/kaleydo-hub.js.
+app.get('/api/info', (_req, res) => {
+  res.json({ cloud: false });
+});
+
+// Kaleydo's join card expects its own static brand images at the root. Only
+// this small public set is exposed; the rest of the source stays in kaleydo/.
+app.use('/brand', express.static(path.join(here, 'kaleydo', 'public', 'brand'), {
+  maxAge: '1h',
+  fallthrough: true,
+}));
+
+// The copied TV renders its phone QR from this endpoint. Encode the same
+// controller URL the local hub hands out so a scan joins the right origin.
+app.get('/api/qr.svg', async (req, res) => {
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
+  const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const hostname = String(host).replace(/^\[|\]:?\d*$/g, '').split(':')[0];
+    const localHost = ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname);
+  const proto = forwarded || (req.socket.encrypted || !localHost ? 'https' : 'http');
+  const localBase = tls
+    ? `https://${localAddresses()[0] || 'localhost'}:${TLS_PORT}`
+    : `http://${localAddresses()[0] || 'localhost'}:${PORT}`;
+  const target = req.query.u || `${localHost ? localBase : `${proto}://${host}`}/kaleydo/controller.html`;
+  const dark = /^[0-9a-fA-F]{6}$/.test(String(req.query.dark || '')) ? `#${req.query.dark}` : '#1d1c33';
+  try {
+    const svg = await QRCode.toString(String(target), {
+      type: 'svg', margin: 0, errorCorrectionLevel: 'M',
+      color: { dark, light: '#0000' },
+    });
+    res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+  } catch {
+    res.status(500).json({ error: 'qr' });
+  }
+});
+
+// The Kaleydo TV's own join card (the QR with four seats) lives on its title
+// screen only. Paper League's Kaleydo view can sit on a sport setup screen, so
+// it asks for the same controller here, but through Paper League's own phone
+// page: /controller.html?kaleydo=1 hosts the exact copied remote in a frame.
+// The LAN/HTTPS address is used when the TV is local, the page's origin otherwise.
+app.get('/api/kaleydo/pad', async (req, res) => {
+  const origin = String(req.query.origin || '');
+  const local = !origin || /\/\/(localhost|127\.|\[::1\])/.test(origin);
+  const lan = localAddresses()[0] || 'localhost';
+  const base = local
+    ? (tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`)
+    : origin.replace(/\/+$/, '');
+  const url = `${base}/controller.html?kaleydo=1`;
+  try {
+    const qr = await QRCode.toDataURL(url, {
+      margin: 1,
+      width: 320,
+      color: { dark: '#1d2230', light: '#f7f3ea' },
+    });
+    res.set('Cache-Control', 'no-store').json({ url, qr });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// The built Kaleydo remote is a normal static page under /kaleydo/. Keep a
+// short alias so its own QR links can use either spelling.
+app.get(['/kaleydo/c', '/kaleydo/c/'], (req, res) => {
+  const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+  res.redirect(302, `/kaleydo/controller.html${query}`);
+});
+
+// Kaleydo's LAN join page is normally served by its own HTTP server. The
+// public Paper League QR goes straight to the controller, so alias the old
+// entry point rather than leaving a dead QR destination.
+app.get(['/join', '/join/'], (req, res) => {
+  const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+  res.redirect(302, `/kaleydo/controller.html${query}`);
+});
+app.get('/api/trust', (_req, res) => {
+  res.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'no-store').json({ ok: 1 });
+});
+// This copy runs on the host's trusted HTTPS certificate. Do not hand a phone
+// a fake CA profile just because the original LAN copy had that route.
+app.get('/kaleido.mobileconfig', (_req, res) => {
+  res.status(410).type('text/plain').send('Paper League uses this origin\'s HTTPS certificate; no local CA profile is needed.');
 });
 
 app.post('/api/rooms', (_req, res) => {
@@ -143,6 +229,8 @@ if (tls) {
 }
 
 const lan = localAddresses()[0] || 'localhost';
+const localJoinBase = tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`;
+attachKaleydoHub([httpServer, httpsServer], { fallbackOrigin: localJoinBase });
 
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log('\n  ✂  PAPER LEAGUE');

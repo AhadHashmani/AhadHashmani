@@ -231,6 +231,31 @@ test('crossing into a water sector folds the plane into a boat', () => {
   assert.ok(MODES[run.mode].speed > 1, 'a hull is faster than a dart');
 });
 
+test('a water gate counts a hull that visibly fits between the buoys', () => {
+  const { run, events } = make();
+  run.ringsPassed = 20; // water sector
+  run.step(DT);
+  assert.equal(run.mode, 'water');
+  const ring = run.nextRing();
+  ring.z = 0.05;
+  run.plane.x = ring.x + 2.5; // inside the visible buoy pair
+  run.plane.tilt = 0;
+  run.step(DT);
+  assert.equal(run.ringsPassed, 21);
+  assert.equal(run.misses, 0);
+  assert.ok(events.some((e) => e.type === 'ring'));
+
+  // The same offset on an air ring is still a miss: the water channel is the
+  // only gate with a hull-wide visible gap.
+  const air = make();
+  const airRing = air.run.nextRing();
+  airRing.z = 0.05;
+  air.run.plane.x = airRing.x + 2.5;
+  air.run.step(DT);
+  assert.equal(air.run.ringsPassed, 0);
+  assert.equal(air.run.misses, 1);
+});
+
 test('the later sectors bring wheels onto land', () => {
   const { run } = make();
   run.ringsPassed = 30; // fourth sector: land

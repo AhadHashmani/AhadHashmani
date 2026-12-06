@@ -201,7 +201,7 @@
   }
   .shots-label b { color: var(--orange-deep); font-size: 11px; letter-spacing: 0.04em; }
   .hint-inline { margin-left: auto; letter-spacing: 0.04em; font-weight: 700; opacity: 0.55; }
-  .shots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .shots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
   .shots button {
     padding: 9px 2px; border: var(--edge) solid var(--ink); border-radius: 10px;
     background: var(--paper); color: var(--ink); cursor: pointer;
@@ -240,6 +240,52 @@
     border-color: var(--ink); color: #fff; background: var(--indigo);
     box-shadow: 0 4px 0 rgba(30,38,70,0.5);
   }
+
+  /* ── paper isles: the phone as a throw controller ───────────────────── */
+  .isle-pad { padding: 10px 11px 11px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .isle-pad[hidden] { display: none; }
+  .isle-pad-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .isle-pad-head .tag { margin: 0; }
+  .isle-pad-head b { color: var(--orange-deep); }
+  .isle-cross {
+    position: relative; height: 82px; overflow: hidden;
+    border: var(--edge) solid rgba(42,43,61,0.16); border-radius: 14px;
+    background: linear-gradient(180deg, #fffdf6, #efe3c8);
+  }
+  .isle-cross::before, .isle-cross::after {
+    content: ''; position: absolute; background: rgba(42,43,61,0.1);
+  }
+  .isle-cross::before { left: 50%; top: 8px; bottom: 8px; width: 1px; }
+  .isle-cross::after { top: 50%; left: 9px; right: 9px; height: 1px; }
+  .isle-horizon {
+    position: absolute; left: 8%; right: 8%; top: 50%; height: 0;
+    border-top: 2px dashed rgba(241,101,47,0.45);
+  }
+  .isle-dot {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+    margin: -11px 0 0 -11px; border-radius: 50%;
+    background: var(--orange); border: 2.5px solid var(--ink);
+    box-shadow: 0 2px 0 rgba(42,43,61,0.22);
+    transition: left 0.06s linear, top 0.06s linear;
+  }
+  .isle-actions { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
+  .isle-launch {
+    position: relative; overflow: hidden; min-height: 74px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    border: var(--edge) solid var(--ink); border-radius: 18px;
+    background: linear-gradient(160deg, #ff8459, var(--orange)); color: #fff;
+    text-shadow: 0 2px 0 rgba(150,45,15,0.35);
+    box-shadow: 0 6px 0 var(--orange-deep), 0 8px 0 rgba(42,43,61,0.28);
+    transition: transform 0.06s ease, box-shadow 0.06s ease;
+  }
+  .isle-launch b { font: 800 25px/1 var(--display); letter-spacing: 0.08em; }
+  .isle-launch small { font: 800 8.5px/1.2 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; }
+  .isle-launch i {
+    position: absolute; left: 0; bottom: 0; height: 8px; width: 0%;
+    background: var(--sun); transition: width 0.05s linear;
+  }
+  .isle-launch.charging { transform: translateY(3px); box-shadow: 0 3px 0 var(--orange-deep), 0 5px 0 rgba(42,43,61,0.28); }
+  .isle-boost { border-radius: 18px; background: var(--indigo); color: #fff; font-size: 12px; }
 
   /* ── gate ───────────────────────────────────────────────────────────── */
   #gate {
@@ -298,7 +344,7 @@
     border-radius: 12px; font: 800 14px/1 var(--sans); color: var(--ink); cursor: pointer;
     box-shadow: 0 3px 0 rgba(42,43,61,0.16);
   }
-  .ov { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0 4px; }
+  .ov { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 12px 0 4px; }
   .ov div {
     border: var(--edge) solid rgba(42,43,61,0.14); background: var(--paper-2);
     border-radius: 13px; padding: 8px 6px; border-top: 4px solid var(--orange);
@@ -336,6 +382,53 @@
     background: var(--indigo); border-radius: 999px; padding: 5px 8px;
   }
   .rival.none { color: var(--soft); font-size: 11.5px; display: block; font-weight: 700; }
+
+  /* ── the phone's six printed looks ──────────────────────────────────── */
+  .look-picker { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; margin: 2px 0 12px; }
+  .look-btn {
+    border: 2px solid rgba(42,43,61,0.16); border-radius: 10px; background: var(--paper-2);
+    padding: 3px 2px 4px; cursor: pointer; color: var(--ink); min-width: 0;
+  }
+  .look-btn.sel { border-color: var(--ink); box-shadow: 0 2px 0 rgba(42,43,61,0.16); background: #fff8e9; }
+  .look-btn canvas { display: block; width: 100%; height: 45px; }
+  .look-btn span { display: block; font: 800 6.5px/1.1 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .look-btn:disabled { opacity: 0.55; }
+
+  /* ── the phone's achievement shelf ───────────────────────────────────── */
+  .career-sub b { color: var(--orange-deep); }
+  .ach-list { display: grid; gap: 7px; margin-top: 7px; }
+  .ach {
+    display: flex; gap: 8px; align-items: flex-start;
+    padding: 8px; border-radius: 12px; border: 2px solid var(--line);
+    background: rgba(247,237,216,0.55); opacity: 0.68;
+  }
+  .ach.on { opacity: 1; border-color: rgba(255,201,77,0.9); background: #fff7dc; }
+  .ach-icon {
+    display: grid; place-items: center; flex: 0 0 auto;
+    width: 27px; height: 27px; border-radius: 8px;
+    background: var(--ink); color: var(--paper-2); font: 800 15px/1 var(--display);
+  }
+  .ach.on .ach-icon { background: var(--orange); }
+  .ach-body { min-width: 0; flex: 1; }
+  .ach-name { font: 800 12px/1.15 var(--display); color: var(--ink); }
+  .ach-desc { font: 600 10px/1.25 var(--sans); color: var(--soft); margin-top: 1px; }
+  .ach-bar { height: 4px; border-radius: 999px; background: rgba(42,43,61,0.12); overflow: hidden; margin-top: 5px; }
+  .ach-bar i { display: block; height: 100%; background: var(--leaf); border-radius: inherit; }
+  .ach.on .ach-bar i { background: var(--orange); }
+  .ach-meta { display: flex; justify-content: space-between; gap: 6px; margin-top: 3px; font: 800 8.5px/1 var(--sans); letter-spacing: 0.03em; color: var(--soft); }
+  .ach.on .ach-meta { color: var(--orange-deep); }
+
+  .auth-alt { display: block; margin: 7px 0 0; text-align: center; font: 800 10px/1.2 var(--sans); color: rgba(253,246,231,0.72); text-decoration: underline; text-underline-offset: 2px; }
+
+  /* A death quip arrives over whatever is on the phone. */
+  .death {
+    position: fixed; left: 11px; right: 11px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 60;
+    padding: 13px 15px; border: 3px solid var(--ink); border-radius: 16px;
+    background: #20232d; color: var(--paper-2); box-shadow: 0 6px 0 rgba(0,0,0,0.3);
+    transform: translateY(0); transition: transform 0.18s ease, opacity 0.18s ease;
+  }
+  .death b { display: block; font: 800 21px/1.05 var(--display); color: var(--sun); }
+  .death span { display: block; margin-top: 3px; font: 700 9px/1.2 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(253,246,231,0.62); }
 </style>
 </head>
 <body>
@@ -346,9 +439,10 @@
 
 <div id="gate">
   <span class="mark">✂</span>
-  <h1>Fold your phone<br /><em>into a racket.</em></h1>
-  <p>Motion needs permission and a secure page. Tap once, then swing like you mean it.</p>
+  <h1 id="gate-title">Fold your phone<br /><em>into a racket.</em></h1>
+  <p id="gate-copy">Motion needs permission and a secure page. Tap once, then swing like you mean it.</p>
   <button class="btn" id="enable">Enable motion</button>
+  <button class="btn ghost" id="enable-buttons">Play with buttons</button>
   <p class="hint" id="gate-note"></p>
 </div>
 
@@ -383,6 +477,7 @@
     <button type="submit">Go</button>
   </form>
   <p id="auth-error" class="err"></p>
+  <a id="auth-page" class="auth-alt" href="/login.html?next=controller">Create account or switch player →</a>
 
   <p class="pun" id="pun">Crease to meet you.</p>
 
@@ -405,12 +500,34 @@
       <button data-shot="lob">LOB</button>
       <button data-shot="drop">DROP</button>
       <button data-shot="smash">SMASH</button>
+      <button data-shot="power">CANNON</button>
+      <button data-shot="chip">CHIP</button>
     </div>
     <label class="gyro-row" for="precision">
       <span>GYRO</span>
       <input id="precision" type="range" min="55" max="160" step="5" value="100" />
       <b id="precision-v">1.00×</b>
     </label>
+  </section>
+
+  <section id="isle-pad" class="sheet isle-pad" hidden>
+    <div class="isle-pad-head">
+      <span class="tag">THROW <b id="isle-mode-label">RING RUN</b></span>
+      <span class="tag">TILT <b id="isle-tilt">0.00</b></span>
+    </div>
+    <div class="isle-cross">
+      <span class="isle-horizon"></span>
+      <i class="isle-dot" id="isle-dot"></i>
+    </div>
+    <div class="isle-actions">
+      <button class="isle-launch" id="isle-launch">
+        <b>THROW</b>
+        <small>hold, swing, release</small>
+        <i id="isle-launch-fill"></i>
+      </button>
+      <button class="ghost isle-boost" id="isle-boost">BOOST</button>
+    </div>
+    <p class="rail-label" id="isle-hint">Hold THROW, swing the phone, release to fly.</p>
   </section>
 
   <div class="pad">
@@ -431,6 +548,10 @@
       <button id="career-close" class="career-x" aria-label="Close">✕</button>
     </header>
     <div class="ov" id="career-overall"></div>
+    <p class="career-sub">Your printed look <b id="career-look-name">CRANE</b></p>
+    <div class="look-picker" id="look-picker" hidden></div>
+    <p class="career-sub">Achievements <b id="career-ach-count">0/15</b></p>
+    <div class="ach-list" id="career-achievements"></div>
     <p class="career-sub">By game</p>
     <div class="career-modes" id="career-modes"></div>
     <p class="career-sub">Rivals</p>
@@ -439,9 +560,39 @@
   </div>
 </section>
 
+<div id="death" class="death" role="status" aria-live="assertive" hidden>
+  <b id="death-quip">You've been folded.</b>
+  <span id="death-by">SENT TO RECYCLING</span>
+</div>
+
 <div id="diag"></div>
 
-<script src="/socket.io/socket.io.js"></script>
-<script type="module" src="/js/controller.js"></script>
+<script>
+  // ?kaleydo=1: this Paper League phone page is the shell for the exact
+  // Kaleydo remote (the copied build's own controller page) in a frame, so the
+  // same phone page joins the Kaleydo games and our own matches.
+  if (new URLSearchParams(location.search).get('kaleydo') === '1') {
+    document.documentElement.dataset.kaleydo = '1';
+    const style = document.createElement('style');
+    style.textContent = 'html[data-kaleydo] body{padding:0;margin:0;background:#101020;overflow:hidden}#kaleydo-remote{position:fixed;inset:0;width:100%;height:100%;border:0}';
+    document.head.append(style);
+    const frame = document.createElement('iframe');
+    frame.id = 'kaleydo-remote';
+    frame.title = 'Kaleydo remote';
+    frame.src = '/kaleydo/controller.html';
+    frame.allow = 'accelerometer; gyroscope; magnetometer; fullscreen; gamepad; autoplay';
+    document.body.replaceChildren(frame);
+  } else {
+    const socket = document.createElement('script');
+    socket.src = '/socket.io/socket.io.js';
+    socket.onload = () => {
+      const app = document.createElement('script');
+      app.type = 'module';
+      app.src = '/js/controller.js';
+      document.body.append(app);
+    };
+    document.body.append(socket);
+  }
+</script>
 </body>
 </html>

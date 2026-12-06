@@ -17,15 +17,17 @@
  */
 
 export const COURT = {
-  length: 11.885,    // baseline to net
-  half: 4.115,       // singles sideline
+  // A bigger show court: the extra depth gives a hard serve somewhere to
+  // land, and the wider sidelines make the open-court angles matter.
+  length: 15.0,      // baseline to net
+  half: 5.0,         // singles sideline
   net: 0.914,
-  service: 6.4,      // service line from net
+  service: 7.8,      // service line from net
 };
 
 export const GRAVITY = 12.0;      // arcade gravity: snappier than 9.81
-export const CONTACT_Z = 9.4;     // where a player meets the ball
-export const REACH = 1.95;        // how far a lean can cover, metres
+export const CONTACT_Z = 11.2;    // where a player meets the ball
+export const REACH = 2.2;         // how far a lean can cover, metres
 export const GRACE = 0.62;        // a swing still connects this far outside reach
 export const SWING_WINDOW = 0.26; // seconds either side of contact
 export const PERFECT_WINDOW = 0.14;
@@ -48,8 +50,21 @@ export const SHOTS = {
   lob: { id: 'lob', label: 'Lob', speed: 0.78, arc: 1.74, curve: 0, dip: 0, clearance: 2.3, targetZ: 1.16 },
   drop: { id: 'drop', label: 'Drop shot', speed: 0.54, arc: 1.04, curve: 0.4, dip: 2.2, clearance: 0.62, targetZ: 0.42 },
   smash: { id: 'smash', label: 'Smash', speed: 1.26, arc: 0.74, curve: -0.7, dip: 2.6, clearance: 0.24, targetZ: 1.1 },
+  // The two heavy options: Cannon trades height for pure pace, Chip trades
+  // pace for a short, skidding ball that pulls the returner forward.
+  power: { id: 'power', label: 'Cannon', speed: 1.34, arc: 0.8, curve: -1.6, dip: 4.4, clearance: 0.42, targetZ: 1.2 },
+  chip: { id: 'chip', label: 'Chip', speed: 0.72, arc: 1.3, curve: 0.8, dip: 3.1, clearance: 1.25, targetZ: 0.7 },
 };
-export const SHOT_ORDER = ['flat', 'topspin', 'slice', 'lob', 'drop', 'smash'];
+export const SHOT_ORDER = ['flat', 'topspin', 'slice', 'lob', 'drop', 'smash', 'power', 'chip'];
+
+/** Pace comes mostly from how hard the phone was swung. */
+export function shotSpeed(power, cfg, { gain = 1, heat = 0, fan = false } = {}) {
+  return (18 + clamp(power, 0.45, 1) * 20)
+    * gain
+    * (cfg?.speed || 1)
+    * (1 + Math.min(5, Math.max(0, heat)) * 0.035)
+    * (fan ? 1.16 : 1);
+}
 
 /** Pickups that hang over the court and reward a shot threaded through them. */
 export const POWERUPS = {
@@ -62,8 +77,8 @@ export const POWERUP_ORDER = ['fan', 'magnet', 'feather', 'stamp'];
 
 /** Where a token may hang, in metres, so pickups never sit on the lines. */
 const TOKEN_SLOTS = [
-  { x: -2.4, z: 5.2 }, { x: 2.3, z: 6.6 }, { x: -1.2, z: 7.8 }, { x: 2.8, z: 4.4 },
-  { x: 0.4, z: 8.4 }, { x: -3.1, z: 6.0 },
+  { x: -3.0, z: 6.6 }, { x: 2.9, z: 8.3 }, { x: -1.5, z: 9.8 }, { x: 3.4, z: 5.6 },
+  { x: 0.5, z: 10.7 }, { x: -3.8, z: 7.4 },
 ];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -75,6 +90,7 @@ function makeSeat(i, { human = false, name = `P${i + 1}`, avatar = null, hand = 
     x: homeX, tilt: 0, swingAt: -9, swingPower: 0.7,
     swingKind: 'flat', swingSide: null, backhand: false,
     aimY: 0, grace: GRACE, powerAt: -9, streak: 0, swingAnim: 0,
+    vx: 0, lean: 0,
   };
 }
 
@@ -101,7 +117,10 @@ export class TennisMatch {
     this.pauseUntil = 0;
     this.lastPoint = null;
     this.lastShot = null;
-    this.stats = { aces: 0, winners: 0, errors: 0, perfect: 0, shots: 0, tokens: 0, curves: 0, powerups: 0 };
+    // Doubles only: the side that just lost a point is briefly down. If the
+    // same side takes the next point, the partner has bailed them out.
+    this.down = null;
+    this.stats = { aces: 0, winners: 0, errors: 0, perfect: 0, shots: 0, tokens: 0, curves: 0, powerups: 0, revives: 0 };
 
     this.player = {
       x: 0, tilt: 0, hand: 'right', swingAt: -9, swingPower: 0.7,
@@ -121,10 +140,10 @@ export class TennisMatch {
       const roster = Array.isArray(players) ? players : [];
       this.seats = [0, 1, 2, 3].map((i) => makeSeat(i, {
         human: Boolean(roster[i]?.human),
-        name: String(roster[i]?.name || `P${i + 1}`).slice(0, 14),
+        name: String(roster[i]?.name || `P${i + 1}`).slice(0, 32),
         avatar: roster[i]?.avatar || null,
         hand: roster[i]?.hand === 'left' ? 'left' : 'right',
-        homeX: i % 2 ? 2.4 : -2.4,
+        homeX: i % 2 ? COURT.half * 0.58 : -COURT.half * 0.58,
       }));
       this.player = this.seats[0];
       this.ai = this.seats[2];
@@ -243,8 +262,15 @@ export class TennisMatch {
       ? { x: -1.9, z: COURT.service - 0.6 }
       : { x: 1.9, z: -(COURT.service - 0.6) };
 
-    this.launch(from, target, { speed: 17, arc: 1.15, by, kind: 'serve' });
-    this.onEvent({ type: 'serve', by });
+    // Serves are deliberately hot: the scoreboard reads the speed before the
+    // first rally ball, which is the tennis equivalent of a starting gun.
+    this.launch(from, target, { speed: 36, arc: 1.15, by, kind: 'serve' });
+    this.onEvent({
+      type: 'serve', by,
+      speed: this.lastShot.speed,
+      speedKmh: Math.round(this.lastShot.speed * 3.6),
+      speedMph: Math.round(this.lastShot.speed * 2.23694),
+    });
   }
 
   /**
@@ -301,10 +327,13 @@ export class TennisMatch {
     b.dip = cfg.dip || 0;
     b.owner = by;
     b.fire = Math.min(5, heat);
+    // The speed gun must report the ball that actually exists, not the nominal
+    // speed requested before the arc solver stretched the flight time.
+    const actualSpeed = Math.hypot(b.vx, b.vy, b.vz);
 
     this.rally += 1;
     this.longestRally = Math.max(this.longestRally, this.rally);
-    this.lastShot = { by, kind, t: this.t, from: { ...from }, target: { ...target }, speed };
+    this.lastShot = { by, kind, t: this.t, from: { ...from }, target: { ...target }, speed: actualSpeed };
     this.onEvent({ type: 'launch', by, kind, target, curve: b.curve });
   }
 
@@ -361,8 +390,8 @@ export class TennisMatch {
     const sign = seat.tilt;
     const assist = (this.t < this.assistUntil[0] ? 1 : 0) + (perfect ? 0.25 : 0);
 
-    let targetX = sign * (2.4 + power * 1.9);
-    let targetZ = (4.8 + power * 5.6) * cfg.targetZ;
+    let targetX = sign * (3.0 + power * 2.4);
+    let targetZ = (6.0 + power * 7.2) * cfg.targetZ;
     targetZ += seat.aimY * 2.4 * (seat.swingKind === 'lob' || seat.swingKind === 'drop' ? 1.5 : 1);
     targetX += (this.rng() - 0.5) * (perfect ? 0.5 : 1.1);
 
@@ -389,7 +418,7 @@ export class TennisMatch {
 
     return {
       x: clamp(targetX, -COURT.half + 0.25, COURT.half - 0.25),
-      z: clamp(targetZ, 2.2, COURT.length - 0.2),
+      z: clamp(targetZ, 3.0, COURT.length - 0.2),
       locked,
       assist: assist > 0,
     };
@@ -426,7 +455,7 @@ export class TennisMatch {
     if (shotCfg.curve) this.stats.curves += 1;
 
     const gain = perfect ? 1 : 0.9;
-    const speed = (16.5 + power * 10) * gain * shotCfg.speed * (fan ? 1.16 : 1);
+    const speed = shotSpeed(power, shotCfg, { gain, fan });
     const arc = shotCfg.arc * (perfect ? 1 : 1.04);
 
     this.launch(
@@ -445,8 +474,9 @@ export class TennisMatch {
       perfect: grade === 'perfect',
       early: since > 0,
       gap,
-      speed,
-      speedKmh: Math.round(speed * 3.6),
+      speed: this.lastShot.speed,
+      speedKmh: Math.round(this.lastShot.speed * 3.6),
+      speedMph: Math.round(this.lastShot.speed * 2.23694),
       target: { x: aimed.x, z: aimed.z },
       assist: aimed.assist,
       token: aimed.locked ? { x: aimed.locked.x, z: aimed.locked.z, reward: aimed.locked.reward } : null,
@@ -467,7 +497,7 @@ export class TennisMatch {
     const away = this.player.x >= 0 ? -1 : 1;
     const noise = (1 - this.aiSkill) * 2.6;
     let targetX = clamp(away * (1.9 + this.rng() * 2.0) + (this.rng() - 0.5) * noise, -COURT.half + 0.4, COURT.half - 0.4);
-    let targetZ = -(4.8 + this.rng() * 5.4);
+    let targetZ = -(6.2 + this.rng() * 7.2);
     if (this.rng() < (1 - this.aiSkill) * 0.12) targetX = COURT.half + 1.4;
 
     // The rival threads a hoop when one is on its line, too.
@@ -483,7 +513,7 @@ export class TennisMatch {
     this.launch(
       { x: this.ball.x, y: Math.max(0.4, this.ball.y), z: this.ball.z },
       { x: targetX, z: targetZ },
-      { speed: 17 + this.rng() * 8, arc: 1.0, by: 1, kind: 'flat' },
+      { speed: 23 + this.rng() * 9, arc: 1.0, by: 1, kind: 'flat' },
     );
     this.aiUsePowerup();
   }
@@ -497,7 +527,14 @@ export class TennisMatch {
     if (this.state === 'over' || this.state === 'point') return;
     this.ball.live = false;
     this.points[side] += 1;
+    if (this.doubles && this.down?.side === side && this.t - this.down.at <= 8) {
+      this.stats.revives += 1;
+      this.onEvent({ type: 'revive', side, at: this.t });
+    }
     this.lastPoint = { side, reason, at: this.t };
+    // The side that conceded is down until the next point tells us whether
+    // their partner answered.
+    this.down = { side: 1 - side, at: this.t };
     this.onEvent({ type: 'point', side, reason, points: [...this.points], games: [...this.games] });
 
     if (this.points[side] >= 4) return this.awardGame(side);
@@ -544,7 +581,12 @@ export class TennisMatch {
         : clamp(target, 0.15, COURT.half + 0.2);
       const frozen = this.t < this.freezeUntil[team];
       const speed = (frozen ? 0 : 4.8) * step;
+      const before = seat.x;
       seat.x += clamp(target - seat.x, -speed, speed);
+      // Lean into the step: the avatar reading is the difference between a
+      // player sliding on rails and one whose weight is going somewhere.
+      seat.vx = (seat.x - before) / Math.max(step, 1e-4);
+      seat.lean = clamp(seat.vx * 0.045, -0.3, 0.3);
     }
   }
 
@@ -587,7 +629,7 @@ export class TennisMatch {
     const aimed = this.aimTarget({ side: stroke, power, perfect }, seat);
     const heat = seat.streak;
     const gain = perfect ? 1 : 0.9;
-    const speed = (16.5 + power * 10) * gain * cfg.speed * (1 + Math.min(5, heat) * 0.035);
+    const speed = shotSpeed(power, cfg, { gain, heat });
     const arc = cfg.arc * (perfect ? 1 : 1.04);
 
     this.launch(
@@ -603,7 +645,8 @@ export class TennisMatch {
     this.onEvent({
       type: 'hit', by: side, seat: seat.slot, name: seat.name, side: stroke, stroke,
       kind: shotKind, grade: perfect ? 'perfect' : 'good', perfect,
-      early: since > 0, gap, speed, speedKmh: Math.round(speed * 3.6),
+      early: since > 0, gap, speed: this.lastShot.speed,
+      speedKmh: Math.round(this.lastShot.speed * 3.6), speedMph: Math.round(this.lastShot.speed * 2.23694),
       target: { x: aimed.x, z: aimed.z }, assist: aimed.assist,
       token: aimed.locked ? { x: aimed.locked.x, z: aimed.locked.z, reward: aimed.locked.reward } : null,
       heat: seat.streak, streak: seat.streak,
@@ -619,18 +662,21 @@ export class TennisMatch {
     }
     const away = this.player.x >= 0 ? -1 : 1;
     let targetX = clamp(away * (1.9 + this.rng() * 2.0), -COURT.half + 0.4, COURT.half - 0.4);
-    let targetZ = side === 1 ? -(4.8 + this.rng() * 5.4) : (4.8 + this.rng() * 5.4);
+    let targetZ = side === 1 ? -(6.2 + this.rng() * 7.2) : (6.2 + this.rng() * 7.2);
     const heat = seat.streak;
+    const speed = 23 + this.rng() * 9;
     this.launch(
       { x: this.ball.x, y: Math.max(0.4, this.ball.y), z: this.ball.z },
       { x: targetX, z: targetZ },
-      { speed: 17 + this.rng() * 8, arc: 1.0, by: side, kind: 'flat', heat },
+      { speed, arc: 1.0, by: side, kind: 'flat', heat },
     );
     seat.streak = Math.min(5, heat + 1);
     this.onEvent({
       type: 'hit', by: side, seat: seat.slot, name: seat.name, side: 'forehand', stroke: 'forehand',
       kind: 'flat', grade: 'good', perfect: false, early: false, gap: 0,
-      speed: 20, speedKmh: 72, target: { x: targetX, z: targetZ }, heat: seat.streak, streak: seat.streak,
+      speed: this.lastShot.speed, speedKmh: Math.round(this.lastShot.speed * 3.6),
+      speedMph: Math.round(this.lastShot.speed * 2.23694),
+      target: { x: targetX, z: targetZ }, heat: seat.streak, streak: seat.streak,
     });
   }
 
@@ -734,7 +780,9 @@ export class TennisMatch {
       tokens: this.stats.tokens,
       curves: this.stats.curves,
       powerups: this.stats.powerups,
+      revives: this.stats.revives,
       longestRally: this.longestRally,
+      duration: Math.round(this.t * 10) / 10,
     };
   }
 }

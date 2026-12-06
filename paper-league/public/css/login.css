@@ -1,0 +1,62 @@
+/* The account page is a sheet on a desk: one big intro, one form. */
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: clamp(18px, 5vw, 56px);
+}
+.login-shell {
+  width: min(1080px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(300px, 0.92fr);
+  gap: clamp(26px, 6vw, 74px);
+  align-items: center;
+  position: relative;
+  z-index: 1;
+}
+.login-brand { display: flex; width: max-content; margin-bottom: clamp(24px, 5vw, 54px); color: var(--ink); text-decoration: none; }
+.login-intro h1 { margin: 14px 0 0; max-width: 12ch; }
+.login-intro .lede { max-width: 46ch; }
+.login-points {
+  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px;
+}
+.login-points div {
+  min-width: 104px; padding: 10px 13px;
+  border: 2.5px solid var(--ink); border-radius: 14px;
+  background: rgba(255,253,246,0.8);
+  box-shadow: 0 3px 0 rgba(42,43,61,0.18);
+}
+.login-points b { display: block; font: 800 27px/1 var(--display); color: var(--orange-deep); }
+.login-points span { display: block; margin-top: 4px; font: 800 9px/1.2 var(--sans); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
+.login-loading {
+  display: inline-block; margin-top: 24px; padding: 9px 12px;
+  border: 2px dashed rgba(42,43,61,0.2); border-radius: 10px;
+  font: italic 700 12px/1.4 var(--sans); color: var(--ink-soft);
+  background: rgba(255,253,246,0.55);
+}
+.login-card { padding: clamp(20px, 3vw, 30px); align-self: center; }
+.login-tabs { margin-bottom: 16px; }
+.login-form-title { margin-top: 0; font: 800 21px/1.1 var(--display); }
+.login-form { display: grid; gap: 10px; margin-top: 14px; }
+.login-form .field { margin: 0; }
+.login-form .fine { margin: 0 0 4px; }
+.login-submit { margin-top: 4px; width: 100%; }
+.login-card .error { min-height: 18px; margin: 2px 0 0; }
+.login-fine { margin-top: 16px; padding-top: 13px; border-top: 2px dashed rgba(42,43,61,0.15); font-size: 12px; color: var(--ink-soft); }
+.signed { display: grid; gap: 10px; padding-top: 4px; }
+.signed h2 { font-size: clamp(26px, 4vw, 38px); }
+.signed .btn { width: 100%; }
+.signed .eyebrow { justify-self: start; }
+@media (max-width: 760px) {
+  .login-page { place-items: start center; padding-top: 26px; }
+  .login-shell { grid-template-columns: 1fr; gap: 26px; }
+  .login-brand { margin-bottom: 18px; }
+  .login-intro h1 { max-width: 14ch; }
+  .login-points { margin-top: 16px; }
+  .login-loading { margin-top: 16px; }
+}
+@media (max-width: 420px) {
+  .login-points { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .login-points div { min-width: 0; padding: 8px; }
+  .login-points b { font-size: 22px; }
+}

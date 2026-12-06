@@ -8,7 +8,9 @@
  */
 import { tiltFromSample } from '/shared/motion.js';
 import { drawAvatar, idlePose } from './avatar.js';
+import { ATHLETE_LOOKS } from '/shared/athlete-looks.js';
 import { rotatePun } from './puns.js';
+import { ACHIEVEMENT_TOTAL, achievementPercent, achievementProgressText } from './achievements.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -36,7 +38,9 @@ let heldItem = null;
 let dragTilt = null;
 let shot = localStorage.getItem('paper-league-shot') || 'auto';
 let precision = Number(localStorage.getItem('paper-league-gyro')) || 1;
-const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH' };
+let islesLaunch = null;
+let islesPitch = 0;
+const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH', power: 'CANNON', chip: 'CHIP' };
 
 const socket = window.io({ transports: ['websocket', 'polling'] });
 
@@ -71,6 +75,7 @@ socket.on('command', (cmd) => {
   if (cmd.type === 'mode') setMode(cmd.mode);
   else if (cmd.type === 'form' && (cmd.target === undefined || cmd.target === slot)) {
     formLabel = String(cmd.form || 'dart').toUpperCase();
+    if (mode === 'isles' && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
     paintAction();
     pulse($('chip'), 220);
   } else if (cmd.type === 'item' && (cmd.target === undefined || cmd.target === slot)) {
@@ -89,6 +94,8 @@ socket.on('profile:update', (profile) => {
   profileCache = profile;
   renderLocker(profile);
   if (!$('career').hidden) renderCareer(profile);
+  const fresh = profile.newAchievements || [];
+  if (fresh.length) showBanner(`Achievement: ${fresh[0].name}`, 'STAMPED IN YOUR LOCKER · +50 COINS');
 });
 
 // The TV pushes the live score; the phone is the second screen.
@@ -100,7 +107,11 @@ socket.on('hud', (h) => {
   $('live-label').textContent = String(h.game || 'live').toUpperCase();
   $('live-big').textContent = h.big ?? '—';
   $('live-small').textContent = h.small || '';
-  $('live-detail').textContent = h.detail || '';
+  const two = h.game === 'hoops' && Number(h.players) > 1;
+  const mine = Number(h.turn) === slot;
+  $('live-detail').textContent = two
+    ? `${mine ? 'YOUR BALL' : `P${Number(h.turn) + 1} BALL`}${h.detail ? ` · ${h.detail}` : ''}`
+    : h.detail || '';
   $('live-fill').style.width = `${Math.round((Number(h.progress) || 0) * 100)}%`;
 });
 setInterval(() => {
@@ -110,8 +121,30 @@ setInterval(() => {
   }
 }, 1000);
 
+let bannerTimer = 0;
+function showBanner(quip, byline) {
+  const el = $('death');
+  if (!el) return;
+  $('death-quip').textContent = quip;
+  $('death-by').textContent = byline;
+  el.hidden = false;
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => { el.hidden = true; }, 4300);
+}
+
 socket.on('feedback', (msg) => {
-  if (msg && typeof msg.slot === 'number' && msg.slot !== slot) return;
+  if (!msg) return;
+  const target = Number.isInteger(msg.target) ? msg.target : msg.slot;
+  if (msg.type === 'death' && !Number.isInteger(target)) return;
+  if (Number.isInteger(target) && target !== slot) return;
+  if (msg.type === 'death') {
+    const byline = msg.multi >= 3
+      ? `SHEET DISTURBER · ×${msg.multi}`
+      : msg.killer ? `${msg.killer} folded ${msg.victim}` : 'SENT TO RECYCLING';
+    showBanner(msg.quip || "You've been folded.", byline);
+    navigator.vibrate?.([18, 30, 45, 30, 70]);
+    return;
+  }
   if (!navigator.vibrate) return;
   if (msg.type === 'slice') navigator.vibrate([12, 18, 22]);
   else if (msg.type === 'hit') navigator.vibrate(14);
@@ -159,6 +192,10 @@ function onMotion(e) {
   motion = {
     a: a ? { x: a.x || 0, y: a.y || 0, z: a.z || 0 } : null,
     r: r ? { x: r.beta || 0, y: r.gamma || 0, z: r.alpha || 0 } : null,
+    // Tell the screen whether the magnitude includes gravity. A phone that
+    // only exposes linear acceleration reports ~0 at rest, which must not be
+    // mistaken for a snap.
+    hasGravity: Boolean(e.accelerationIncludingGravity),
   };
   flush();
 }
@@ -170,12 +207,21 @@ function flush() {
   lastEmit = now;
   // `hand` travels with every sample: the screen needs both halves of the
   // stroke, the hand and the direction the phone is moving.
+  // The paper plane climbs when the phone lies flat and dives when it is stood
+  // upright. Beta is the phone's angle from the table, so it is a free pitch
+  // stick whenever the screen is in Paper Isles; the other games ignore it.
+  const beta = Number(latest?.beta);
+  if (Number.isFinite(beta)) {
+    const targetPitch = Math.max(-1, Math.min(1, (60 - beta) / 55));
+    islesPitch += (targetPitch - islesPitch) * 0.2;
+  }
   const packet = {
     ...(latest || {}), ...(motion || {}), hand, cal: calOffset, t: now,
     // The shot the player armed on the phone, and how twitchy they want the
     // gyro to be. The screen applies both; the phone stays a sensor.
     shot: shot === 'auto' ? null : shot,
     precision,
+    pitch: islesPitch,
   };
   // No working sensors (or a refused permission) still gets a controller: the
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
@@ -197,6 +243,33 @@ function flush() {
   const tilt = Math.max(-1, Math.min(1, raw - calOffset));
   lastTilt += (tilt - lastTilt) * 0.2;
   $('marker').style.left = `${50 + lastTilt * 42}%`;
+  if (mode === 'isles') {
+    const dot = $('isle-dot');
+    if (dot) {
+      dot.style.left = `${50 + lastTilt * 40}%`;
+      dot.style.top = `${50 - islesPitch * 34}%`;
+    }
+    const tiltLabel = $('isle-tilt');
+    if (tiltLabel) tiltLabel.textContent = lastTilt.toFixed(2);
+    if (islesLaunch) {
+      const fill = $('isle-launch-fill');
+      if (fill) fill.style.width = `${Math.min(100, Math.round(((now - islesLaunch.since) / 1400) * 100))}%`;
+    }
+  }
+}
+
+function playWithButtons() {
+  // Phones without a working gyro still get the full button path: SWING sends
+  // the same button-A command the screen already understands, and the rail
+  // emits the drag tilt on the same motion channel as a real gyro.
+  streaming = true;
+  dragTilt = 0;
+  $('gate').style.display = 'none';
+  $('play').classList.add('live');
+  setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
+  navigator.vibrate?.(10);
+  requestWakeLock();
+  flush();
 }
 
 async function enableSensors() {
@@ -269,30 +342,107 @@ function paintHand() {
     ? `${which} hand · swing to boost`
     : mode === 'race'
       ? `${which} hand · swing to boost`
-      : `${which} hand · swing across`;
+      : mode === 'isles'
+        ? `${which} hand · swing to flap`
+        : mode === 'hoops'
+          ? `${which} hand · dip to grab · snap to shoot`
+          : mode === 'golf'
+            ? `${which} hand · swing to putt`
+            : mode === 'hockey'
+              ? 'tilt to slide your mallet'
+              : `${which} hand · swing across`;
 }
 
-/** The second button is the mode's own verb: chip, fold or throw. */
+/** The second button is the mode's own verb: chip, club, fold or throw. */
 function paintAction() {
   if (mode === 'flight') {
     $('chip').textContent = `FOLD · ${formLabel}`;
   } else if (mode === 'race') {
     $('chip').textContent = heldItem ? `ITEM · ${heldItem.toUpperCase()}` : 'ITEM';
+  } else if (mode === 'isles') {
+    $('chip').textContent = 'BOOST';
+  } else if (mode === 'hoops') {
+    $('chip').textContent = 'RESET';
+  } else if (mode === 'golf') {
+    $('chip').textContent = 'CLUB';
+  } else if (mode === 'hockey') {
+    $('chip').textContent = 'RESET';
   } else {
     $('chip').textContent = 'CHIP';
   }
-  $('chip').classList.toggle('armed', mode === 'race' && Boolean(heldItem));
+  $('chip').classList.toggle('armed', (mode === 'race' && Boolean(heldItem)) || mode === 'golf');
 }
 
 function setMode(next) {
-  mode = next === 'flight' ? 'flight' : next === 'race' ? 'race' : 'tennis';
-  $('mode').textContent = mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
+  mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
+  const isles = mode === 'isles';
+  const hoops = mode === 'hoops';
+  const golf = mode === 'golf';
+  const hockey = mode === 'hockey';
+  const lobby = mode === 'lobby';
+  const fullScreen = isles || hoops || golf || hockey;
+  $('mode').textContent = isles ? 'PAPER ISLES'
+    : hoops ? 'PAPER HOOPS'
+      : golf ? 'DESK MINI GOLF'
+        : hockey ? 'DESK AIR HOCKEY'
+          : lobby ? 'PAPER LEAGUE'
+            : mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
   $('hand').style.visibility = mode === 'tennis' ? 'visible' : 'hidden';
-  $('rail-note').innerHTML = mode === 'flight'
-    ? 'Tilt to bank <b>·</b> swing to boost <b>·</b> FOLD changes the paper'
-    : mode === 'race'
-      ? 'Tilt to steer <b>·</b> swing to boost <b>·</b> ITEM throws the powerup'
-      : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
+  $('rail-note').innerHTML = isles
+    ? 'Tilt to bank <b>·</b> hold THROW, swing, release <b>·</b> BOOST flaps'
+    : hoops
+      ? 'Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
+      : golf
+        ? 'Tilt to aim the paper line <b>·</b> swing to putt <b>·</b> CLUB cycles three paperclips <b>·</b> A also putts'
+        : hockey
+          ? 'Tilt to slide your mallet <b>·</b> move it fast into the puck for pace <b>·</b> no button needed'
+          : lobby
+            ? 'Pick a game on the big screen to pick up its controls.'
+            : mode === 'flight'
+              ? 'Tilt to bank <b>·</b> swing to boost <b>·</b> FOLD changes the paper'
+              : mode === 'race'
+                ? 'Tilt to steer <b>·</b> hold a turn to drift <b>·</b> ITEM throws the powerup'
+                : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
+  const shots = document.querySelector('.shots-card');
+  const pad = document.querySelector('.pad');
+  const rail = document.querySelector('.rail-card');
+  if (shots) shots.hidden = isles || lobby || hoops || golf || hockey;
+  // Golf keeps the big SWING button as a putt fallback. Air hockey is
+  // tilt-only, so its pad goes away and only pause/reset remain.
+  if (pad) pad.hidden = isles || lobby || hockey;
+  if ($('swing')) $('swing').hidden = hoops || hockey;
+  if ($('chip')) $('chip').hidden = hockey;
+  if ($('use')) $('use').hidden = isles || hoops || golf || hockey;
+  // No sensor fallback exists in hoops: there is no button shot at all.
+  if ($('enable-buttons')) $('enable-buttons').hidden = hoops;
+  // Golf and hockey keep the tilt rail; it is the aim/mallet axis.
+  if (rail) rail.hidden = isles || lobby || hoops;
+  // The auth form is the way a guest signs in; keep it in the lobby, hide it
+  // while a one-screen game is using its height.
+  if ($('auth-form')) $('auth-form').hidden = fullScreen;
+  if ($('auth-error')) $('auth-error').hidden = fullScreen;
+  if ($('auth-page')) $('auth-page').hidden = fullScreen;
+  if ($('isle-pad')) $('isle-pad').hidden = !isles;
+  if (isles && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
+  if (isles && $('isle-hint')) $('isle-hint').textContent = 'Hold THROW, swing, release. Tilt down to dive.';
+  if ($('gate-title')) {
+    $('gate-title').innerHTML = hoops
+      ? 'Fold your phone<br /><em>into a shot.</em>'
+      : golf
+        ? 'Fold your phone<br /><em>into a putter.</em>'
+        : hockey
+          ? 'Fold your phone<br /><em>into a mallet.</em>'
+          : 'Fold your phone<br /><em>into a racket.</em>';
+  }
+  if ($('gate-copy')) {
+    $('gate-copy').textContent = hoops
+      ? 'Hold still to calibrate your grip, dip down and out to grab, then raise and snap. No fire button — the phone is the shot.'
+      : golf
+        ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
+        : hockey
+          ? 'Tilt the phone to slide your mallet. Move it fast into the puck — the pace comes from the mallet, not a button.'
+          : 'Motion needs permission and a secure page. Tap once, then swing like you mean it.';
+  }
   paintHand();
   paintAction();
 }
@@ -329,10 +479,45 @@ function paintPrecision() {
 paintShot();
 paintPrecision();
 
- tap($('swing'), () => socket.emit('command', { type: 'button', button: 'A' }));
-tap($('chip'), () => socket.emit('command', { type: 'button', button: 'B' }));
+ // Carry the seat with the button. The relay also stamps the socket slot, but
+// sending it here keeps the command meaningful if it is ever routed locally.
+tap($('swing'), () => socket.emit('command', { type: 'button', button: 'A', slot }));
+tap($('chip'), () => socket.emit('command', { type: 'button', button: 'B', slot }));
 tap($('pause'), () => socket.emit('command', { type: 'pause' }));
 tap($('use'), () => socket.emit('command', { type: 'use' }));
+
+/* ── paper isles: hold, swing, release ─────────────────────────────────── */
+
+const launchBtn = $('isle-launch');
+if (launchBtn) {
+  launchBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (islesLaunch) return;
+    islesLaunch = { since: performance.now() };
+    launchBtn.classList.add('charging');
+    navigator.vibrate?.(8);
+  });
+}
+
+function releaseIslesLaunch() {
+  if (!islesLaunch) return;
+  const held = (performance.now() - islesLaunch.since) / 1000;
+  islesLaunch = null;
+  launchBtn?.classList.remove('charging');
+  const fill = $('isle-launch-fill');
+  if (fill) fill.style.width = '0%';
+  // The hold is the wind-up; the phone's line when it lets go is the throw's
+  // direction. That is Kaleydo's bowling release, handed to a paper plane.
+  const power = Math.max(0.3, Math.min(1, 0.32 + Math.min(0.46, (held / 1.4) * 0.46) + Math.min(0.22, Math.abs(lastTilt) * 0.22)));
+  socket.emit('command', { type: 'throw', power, angle: lastTilt, spin: 0 });
+  navigator.vibrate?.([10, 20, 12]);
+}
+
+window.addEventListener('pointerup', releaseIslesLaunch);
+window.addEventListener('pointercancel', releaseIslesLaunch);
+
+const boostBtn = $('isle-boost');
+if (boostBtn) tap(boostBtn, () => socket.emit('command', { type: 'boost' }));
 tap($('hand'), () => {
   hand = hand === 'right' ? 'left' : 'right';
   localStorage.setItem(HAND_KEY, hand);
@@ -356,10 +541,11 @@ function paintMini(avatar, time) {
 
   // 2.35 m of headroom for a 1.7 m figure plus the raised racket.
   const px = h / 2.35;
+  const pose = idlePose(time, { racket: mode === 'tennis' });
   ctx.save();
   ctx.translate(w / 2, h * 0.95);
   ctx.scale(px, -px);
-  drawAvatar(ctx, avatar, idlePose(time), px, false);
+  drawAvatar(ctx, avatar, pose, px, false);
   ctx.restore();
 }
 
@@ -390,7 +576,7 @@ function renderLocker(profile) {
     $('who-handle').textContent = 'Guest';
     $('who-line').textContent = 'Sign in to save every match';
     stats.innerHTML = '';
-    $('auth-form').hidden = false;
+    $('auth-form').hidden = mode === 'isles';
     $('career-open').hidden = false;
     paintMini({ species: 'crane', palette: 0 }, performance.now() / 1000);
     return;
@@ -403,11 +589,46 @@ function renderLocker(profile) {
   stats.innerHTML = `<span><b>${o.wins || 0}–${o.losses || 0}</b>all games</span>
        <span><b>${o.winRate || 0}%</b>win rate</span>`;
   $('auth-form').hidden = true;
-  paintMini(profile.avatar, performance.now() / 1000);
+  paintMini({ ...profile.avatar, handle: profile.handle }, performance.now() / 1000);
   if (!$('career').hidden) renderCareer(profile);
 }
 
 /* ── career sheet ───────────────────────────────────────────────────────── */
+
+/** Six printed looks, tappable from the phone and saved to the same profile. */
+function renderLooks(p) {
+  const picker = $('look-picker');
+  if (!picker) return;
+  const current = p.avatar?.look || p.avatar?.species || 'crane';
+  const look = ATHLETE_LOOKS.find((l) => l.id === current) || ATHLETE_LOOKS[0];
+  $('career-look-name').textContent = look.label.toUpperCase();
+  picker.hidden = false;
+  picker.innerHTML = ATHLETE_LOOKS.map((l) => `
+    <button class="look-btn ${l.id === current ? 'sel' : ''}" data-look="${l.id}" type="button" aria-pressed="${l.id === current}">
+      <canvas width="60" height="58" data-look-preview="${l.id}" aria-hidden="true"></canvas>
+      <span>${l.label}</span>
+    </button>`).join('');
+  for (const canvas of picker.querySelectorAll('[data-look-preview]')) {
+    paintLookThumb(canvas, { ...p.avatar, handle: p.handle, look: canvas.dataset.lookPreview, species: canvas.dataset.lookPreview });
+  }
+}
+
+function paintLookThumb(canvas, avatar) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth || 50;
+  const h = canvas.clientHeight || 45;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const s = Math.min(w / 1.8, h / 2.1);
+  ctx.save();
+  ctx.translate(w / 2, h - 2);
+  ctx.scale(s, -s);
+  drawAvatar(ctx, avatar, idlePose(0.8, { yaw: 0.18 }), s, false);
+  ctx.restore();
+}
 
 function renderCareer(profile) {
   const p = profile || profileCache;
@@ -415,7 +636,12 @@ function renderCareer(profile) {
     $('career-handle').textContent = 'Guest';
     $('career-line').textContent = 'Sign in and every fold is written down.';
     $('career-overall').innerHTML = '';
+    $('career-ach-count').textContent = `0/${ACHIEVEMENT_TOTAL}`;
+    $('career-achievements').innerHTML = '<div class="rival none">Sign in to start a paper trail.</div>';
     $('career-modes').innerHTML = '';
+    $('look-picker').hidden = true;
+    $('look-picker').innerHTML = '';
+    $('career-look-name').textContent = 'CRANE';
     $('career-rivals').innerHTML = '<div class="rival none">No paper trail yet.</div>';
     return;
   }
@@ -429,11 +655,32 @@ function renderCareer(profile) {
     [`${o.winRate || 0}%`, 'win rate'],
     [`${o.played || 0}`, 'played'],
     [`L${p.level || 1}`, `${p.xp || 0} xp`],
+    [`◉ ${p.coins || 0}`, 'coins'],
   ].map(([value, key]) => `<div><b>${value}</b><span>${key}</span></div>`).join('');
+  renderLooks(p);
+
+  const achievements = p.achievements || [];
+  $('career-ach-count').textContent = `${p.achievementCount || 0}/${achievements.length || ACHIEVEMENT_TOTAL}`;
+  $('career-achievements').innerHTML = achievements.length
+    ? achievements.map((a) => `
+      <div class="ach ${a.unlocked ? 'on' : ''}">
+        <span class="ach-icon">${a.icon}</span>
+        <div class="ach-body">
+          <p class="ach-name">${a.name}</p>
+          <p class="ach-desc">${a.desc}</p>
+          <div class="ach-bar"><i style="width:${achievementPercent(a)}%"></i></div>
+          <div class="ach-meta"><span>${a.unlocked ? 'STAMPED' : 'LOCKED'}</span><span>${a.unlocked ? '+50 COINS' : achievementProgressText(a)}</span></div>
+        </div>
+      </div>`).join('')
+    : '<div class="rival none">Sign in to start a paper trail.</div>';
 
   const t = p.stats?.tennis?.stats || {};
   const f = p.stats?.flight?.stats || {};
   const r = p.stats?.race?.stats || {};
+  const i = p.stats?.isles?.stats || {};
+  const h = p.stats?.hoops?.stats || {};
+  const g = p.stats?.golf?.stats || {};
+  const k = p.stats?.hockey?.stats || {};
   const mode = (title, rows) => `<div class="mode"><p class="mode-t">${title}</p>${rows
     .map(([k, v]) => `<div class="mode-row"><span>${k}</span><b>${v}</b></div>`)
     .join('')}</div>`;
@@ -452,6 +699,30 @@ function renderCareer(profile) {
       ['Podiums', r.podiums || 0],
       ['Best finish', r.bestPlace ? `${r.bestPlace}` : '—'],
       ['Powerups thrown', r.items || 0],
+    ]),
+    mode('Paper Isles', [
+      ['Record', `${i.wins || 0}W – ${i.losses || 0}L`],
+      ['Hoops', i.islesRings || 0],
+      ['Best landing', i.bestLanding ? `${i.bestLanding}%` : '—'],
+      ['Best run', `${i.bestIslesScore || 0} pts`],
+    ]),
+    mode('Paper Hoops', [
+      ['Record', `${h.wins || 0}W – ${h.losses || 0}L`],
+      ['Makes', `${h.hoopsMakes || 0}/${h.hoopsAttempts || 0}`],
+      ['Swishes', h.hoopsSwishes || 0],
+      ['Best shootout', `${h.bestHoopsScore || 0} pts`],
+    ]),
+    mode('Desk Mini Golf', [
+      ['Rounds', g.golfRounds || 0],
+      ['Best round', g.bestGolfStrokes ? `${g.bestGolfStrokes} strokes` : '—'],
+      ['Best to par', g.golfRounds ? `${g.bestGolfRelative > 0 ? '+' : ''}${g.bestGolfRelative || 0}` : '—'],
+      ['Birdies', g.golfBirdies || 0],
+    ]),
+    mode('Desk Air Hockey', [
+      ['Record', `${k.wins || 0}W – ${k.losses || 0}L`],
+      ['Goals for', k.hockeyGoalsFor || 0],
+      ['Goals against', k.hockeyGoalsAgainst || 0],
+      ['Shutouts', k.hockeyShutouts || 0],
     ]),
   ].join('');
 
@@ -478,6 +749,30 @@ $('career-open').addEventListener('click', () => {
   renderCareer(profileCache);
   $('career').hidden = false;
   rotatePun($('career-pun'), 'locker', 9000);
+});
+
+$('look-picker').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-look]');
+  if (!button || !profileCache || !token) return;
+  const look = button.dataset.look;
+  if (look === (profileCache.avatar?.look || profileCache.avatar?.species)) return;
+  button.disabled = true;
+  try {
+    const res = await fetch('/api/me/avatar', {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...profileCache.avatar, look, species: look }),
+    });
+    const payload = await res.json();
+    if (!res.ok) throw new Error(payload.error || `look ${res.status}`);
+    profileCache = payload.profile;
+    renderLocker(profileCache);
+    renderCareer(profileCache);
+  } catch (err) {
+    console.warn('look change failed', err);
+    button.disabled = false;
+    $('who-line').textContent = 'Could not change look — try again';
+  }
 });
 $('career-close').addEventListener('click', () => { $('career').hidden = true; });
 $('career').addEventListener('click', (e) => {
@@ -518,6 +813,7 @@ $('auth-form').addEventListener('submit', async (e) => {
 /* ── boot ───────────────────────────────────────────────────────────────── */
 
 $('enable').addEventListener('click', enableSensors);
+$('enable-buttons').addEventListener('click', playWithButtons);
 if (!window.isSecureContext) {
   $('enable').textContent = 'Needs HTTPS';
   $('gate-note').textContent = 'This page is on http:// — motion sensors are blocked. Scan the QR again.';
@@ -555,6 +851,8 @@ $('rail').addEventListener('pointerdown', (e) => {
   const apply = (ev) => {
     dragTilt = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
     if (Math.abs(ev.clientX - startX) > 8) moved = true;
+    // In button-only mode this is the only way the screen learns the aim.
+    if (streaming && !sensorEvents) flush();
   };
   if (!sensorEvents) apply(e);
   const move = (ev) => apply(ev);
@@ -567,13 +865,20 @@ $('rail').addEventListener('pointerdown', (e) => {
   window.addEventListener('pointerup', up);
 });
 
+const authPage = $('auth-page');
+if (authPage) {
+  authPage.href = `/login.html?next=controller${room ? `&room=${encodeURIComponent(room)}` : ''}`;
+}
+
 setMode('tennis');
 rotatePun($('pun'), 'phone', 11000);
 
 loadProfile().then((profile) => {
   renderLocker(profile);
   setInterval(() => {
-    const avatar = profile?.avatar || { species: 'crane', palette: 0 };
+    const avatar = profile?.avatar
+      ? { ...profile.avatar, handle: profile.handle }
+      : { species: 'crane', palette: 0 };
     paintMini(avatar, performance.now() / 1000);
   }, 1000 / 12);
 });

@@ -11,6 +11,7 @@
  */
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
+import { achievementsFor, careerFrom, MAX_LEVEL, LEGENDARY_LEVEL, LEGENDARY_PALETTE, unlockedIds } from '../shared/achievements.js';
 import { JsonStore } from './store.js';
 
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data');
@@ -18,18 +19,58 @@ const store = new JsonStore(join(DATA_DIR, 'store.json'), { accounts: [] });
 
 const HANDLE_RE = /^[A-Za-z0-9_]{3,16}$/;
 const PIN_RE = /^\d{4,8}$/;
-export const SPECIES = ['crane', 'fox', 'frog', 'rabbit'];
+export const SPECIES = ['crane', 'fox', 'frog', 'rabbit', 'moth', 'tortoise'];
 export const PALETTE_COUNT = 6;
-export const SPORTS = ['tennis', 'flight', 'race'];
+export const SPORTS = ['tennis', 'flight', 'race', 'isles', 'hoops', 'golf', 'hockey'];
 /** The two rival labels on the phone. Pun first, data second. */
 export const RIVAL_LABELS = {
   nemesis: { key: 'nemesis', label: 'Paper Cut', blurb: 'The one who keeps folding you.' },
   favourite: { key: 'favourite', label: 'Folded Duck', blurb: 'The one you keep flattening.' },
 };
 
+function migrateAccount(acc) {
+  let changed = false;
+  if (!Number.isFinite(Number(acc.coins))) { acc.coins = 0; changed = true; }
+  if (!acc.avatarsSeen || typeof acc.avatarsSeen !== 'object') { acc.avatarsSeen = {}; changed = true; }
+  const species = acc.avatar?.species;
+  if (species && !acc.avatarsSeen[species]) { acc.avatarsSeen[species] = true; changed = true; }
+  if (acc.avatar?.palette === LEGENDARY_PALETTE && !acc.legendaryUnlocked) {
+    acc.legendaryUnlocked = true;
+    changed = true;
+  }
+  for (const sport of SPORTS) {
+    const s = acc.stats?.[sport]?.stats;
+    // A mode added after a player registered still needs a blank shelf, or the
+    // locker and the leaderboard would have to guard every read.
+    if (!s) {
+      if (!acc.stats) acc.stats = {};
+      acc.stats[sport] = blankSport();
+      changed = true;
+      continue;
+    }
+    for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials', 'landings', 'bestLanding', 'islesRings', 'bestIslesScore', 'hoopsMakes', 'hoopsAttempts', 'hoopsSwishes', 'bestHoopsScore', 'bestHoopsStreak', 'golfRounds', 'golfStrokes', 'bestGolfStrokes', 'bestGolfRelative', 'golfBirdies', 'hockeyGoalsFor', 'hockeyGoalsAgainst', 'bestHockeyScore', 'hockeyShutouts']) {
+      if (!Number.isFinite(Number(s[key]))) { s[key] = 0; changed = true; }
+    }
+    // Before tutorials existed, a played mode was the only proof a player had
+    // seen its lesson. Backfill one tutorial per sport so an old career is not
+    // permanently barred from Academic Weapon.
+    if (s.played > 0 && !s.tutorials) { s.tutorials = 1; changed = true; }
+  }
+  return changed;
+}
+
 let loading = null;
 function db() {
-  if (!loading) loading = store.load();
+  if (!loading) {
+    loading = store.load().then(async (data) => {
+      let changed = false;
+      for (const account of data.accounts || []) {
+        if (migrateAccount(account)) changed = true;
+      }
+      if (changed) await store.save();
+      return data;
+    });
+  }
   return loading;
 }
 
@@ -73,6 +114,17 @@ export function emptyStats() {
     rings: 0, bestScore: 0, bestRings: 0, bestCombo: 0, distance: 0,
     // race: podiums, best finish, powerups thrown and planes put down
     podiums: 0, bestPlace: 0, items: 0, knockouts: 0,
+    // isles: hoops threaded, landings made and the best runway score
+    islesRings: 0, landings: 0, bestLanding: 0, bestIslesScore: 0,
+    // hoops: makes, attempts, swishes and the best shootout score
+    hoopsMakes: 0, hoopsAttempts: 0, hoopsSwishes: 0, bestHoopsScore: 0, bestHoopsStreak: 0,
+    // golf: one long office hole
+    golfRounds: 0, golfStrokes: 0, bestGolfStrokes: 0, bestGolfRelative: 0, golfBirdies: 0,
+    // hockey: exact table sport
+    hockeyGoalsFor: 0, hockeyGoalsAgainst: 0, bestHockeyScore: 0, hockeyShutouts: 0,
+    // achievement counters
+    eliminations: 0, bestMultiKill: 0, waterFalls: 0, revives: 0,
+    seconds: 0, fastLosses: 0, holySheetWins: 0, tutorials: 0,
   };
 }
 
@@ -127,7 +179,7 @@ export function rivalsFor(acc) {
 }
 
 function bumpRival(acc, name, field) {
-  const clean = String(name || '').trim().slice(0, 16);
+  const clean = String(name || '').trim().slice(0, 32);
   if (!clean) return;
   acc.rivals = acc.rivals || {};
   const key = clean.toLowerCase();
@@ -147,17 +199,42 @@ function recordRivals(acc, result) {
 }
 
 export function publicProfile(acc) {
+  const achievements = achievementsFor(acc);
   return {
     id: acc.id,
     handle: acc.handle,
     avatar: acc.avatar,
     xp: acc.xp,
     level: Math.floor(acc.xp / 500) + 1,
+    maxLevel: MAX_LEVEL,
+    coins: Math.max(0, Number(acc.coins) || 0),
     stats: acc.stats,
+    career: careerFrom(acc),
+    achievements,
+    achievementCount: achievements.filter((a) => a.unlocked).length,
     overall: overallFor(acc),
     rivals: rivalsFor(acc),
     createdAt: acc.createdAt,
   };
+}
+
+/**
+ * Stamp any newly earned achievements, paying a small coin bounty for each.
+ * The loop is capped: an achievement bounty can itself cross the Paper Chaser
+ * coin target, so a second pass is allowed to pick it up.
+ */
+function settleAchievements(acc, before = unlockedIds(acc)) {
+  const fresh = [];
+  for (let pass = 0; pass < 3; pass += 1) {
+    const added = achievementsFor(acc).filter(
+      (a) => a.unlocked && !before.has(a.id) && !fresh.some((f) => f.id === a.id),
+    );
+    if (!added.length) break;
+    fresh.push(...added);
+    for (const achievement of added) before.add(achievement.id);
+    acc.coins = Math.max(0, Number(acc.coins) || 0) + added.length * 50;
+  }
+  return fresh;
 }
 
 async function issue(acc) {
@@ -176,14 +253,20 @@ export async function register({ handle, pin, avatar }) {
     throw httpError(409, 'That handle is already taken.');
   }
   const salt = randomBytes(16).toString('hex');
+  // A registration that only sends a handle (the phone form) still gets that
+  // handle as the printed shirt name, not the generic 'Rookie' placeholder.
+  const normalized = normalizeAvatar({ ...(avatar || {}), name: avatar?.name || clean });
   const account = {
     id: randomBytes(8).toString('hex'),
     handle: clean,
     handleLower: clean.toLowerCase(),
     salt,
     pinHash: hashPin(String(pin), salt),
-    avatar: normalizeAvatar(avatar),
+    avatar: normalized,
     xp: 0,
+    coins: 0,
+    avatarsSeen: { [normalized.species]: true },
+    legendaryUnlocked: false,
     stats: Object.fromEntries(SPORTS.map((s) => [s, blankSport()])),
     tokens: [],
     createdAt: Date.now(),
@@ -221,9 +304,18 @@ export async function logout(token) {
 }
 
 export async function updateAvatar(acc, avatar) {
-  acc.avatar = normalizeAvatar({ ...acc.avatar, ...avatar });
+  const next = normalizeAvatar({ ...acc.avatar, ...avatar });
+  const level = Math.floor((Number(acc.xp) || 0) / 500) + 1;
+  if (next.palette === LEGENDARY_PALETTE && level < LEGENDARY_LEVEL) {
+    throw httpError(403, `The legendary Slate skin unlocks at level ${LEGENDARY_LEVEL}.`);
+  }
+  const before = unlockedIds(acc);
+  acc.avatar = next;
+  acc.avatarsSeen = { ...(acc.avatarsSeen || {}), [next.species]: true };
+  if (next.palette === LEGENDARY_PALETTE) acc.legendaryUnlocked = true;
+  const fresh = settleAchievements(acc, before);
   await store.save();
-  return publicProfile(acc);
+  return { ...publicProfile(acc), newAchievements: fresh };
 }
 
 /**
@@ -237,13 +329,46 @@ export async function recordMatch(acc, sport, result) {
   if (!SPORTS.includes(sport)) throw httpError(400, 'Unknown sport.');
   const bucket = acc.stats[sport] || (acc.stats[sport] = blankSport());
   const s = bucket.stats;
+  // Accounts written before the achievement columns existed get zeros, not
+  // NaN, the first time a new counter is incremented.
+  for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials']) {
+    if (!Number.isFinite(Number(s[key]))) s[key] = 0;
+  }
   const won = result.result === 'win';
+  const draw = result.result === 'draw';
   const inc = (value, max) => Math.max(0, Math.min(max ?? 1e9, Math.round(Number(value) || 0)));
+  const duration = inc(result.duration ?? result.time, 4 * 60 * 60);
+  const before = unlockedIds(acc);
 
   s.played += 1;
+  // The first run in each mode is the tutorial: it teaches the controls and
+  // completes that mode's tutorial card. Academic Weapon tracks all three.
+  if (s.played === 1) s.tutorials = (s.tutorials || 0) + 1;
   recordRivals(acc, result);
 
-  if (sport === 'race') {
+  if (sport === 'isles') {
+    // A Paper Isles run is a win when it ends on the strip, the way a landing
+    // trial is; a crash or the clock is a loss, but every hoop still counts.
+    const score = inc(result.score, 100000);
+    const rings = inc(result.rings, 10000);
+    const landings = inc(result.landings, 10000);
+    const landing = inc(result.bestLanding ?? result.landing, 100);
+    const landed = result.landed === true || result.result === 'win' || landings > 0;
+    s.islesRings += rings;
+    s.landings += landings;
+    s.bestLanding = Math.max(s.bestLanding, landing);
+    s.bestIslesScore = Math.max(s.bestIslesScore, score);
+    // Free flight has no clock and no opponent: log the flying, but do not
+    // count a casual crash as a competitive loss or break a win streak.
+    if (result.mode !== 'free') {
+      s.wins += landed ? 1 : 0;
+      s.losses += landed ? 0 : 1;
+      s.streak = landed ? s.streak + 1 : 0;
+      s.bestStreak = Math.max(s.bestStreak, s.streak);
+    }
+    s.distance += inc(result.distance, 100000);
+    acc.xp += landed ? 120 : 45;
+  } else if (sport === 'race') {
     // The grid is a placement, not a score: first is a win, the rest learn.
     const place = Math.max(1, inc(result.place, 12) || 4);
     const of = Math.max(place, inc(result.of, 12) || 4);
@@ -257,7 +382,62 @@ export async function recordMatch(acc, sport, result) {
     s.pointsWon += inc(result.score, 100000);
     s.items += inc(result.items, 200);
     s.knockouts += inc(result.knockouts, 200);
+    s.eliminations += inc(result.eliminations, 500);
+    s.bestMultiKill = Math.max(s.bestMultiKill, inc(result.bestMulti, 10));
+    s.distance += inc((Number(result.length) || 0) * (Number(result.laps) || 1), 100000);
+    if (first && inc(result.hp, 10) === 1) s.holySheetWins += 1;
     acc.xp += first ? 160 : 55 + (of - place) * 12;
+  } else if (sport === 'hoops') {
+    // A shootout is scored like a contest: every made shot counts, a swish is
+    // a clean one, and your best single run is the number the board ranks.
+    const score = inc(result.score, 100000);
+    const makes = inc(result.makes, 10000);
+    const attempts = Math.max(makes, inc(result.attempts, 10000));
+    const swishes = inc(result.swishes, 10000);
+    const bestStreak = inc(result.bestStreak, 1000);
+    s.hoopsMakes += makes;
+    s.hoopsAttempts += attempts;
+    s.hoopsSwishes += swishes;
+    s.bestHoopsScore = Math.max(s.bestHoopsScore, score);
+    s.bestHoopsStreak = Math.max(s.bestHoopsStreak, bestStreak);
+    s.pointsWon += score;
+    s.wins += won ? 1 : 0;
+    s.losses += won || draw ? 0 : 1;
+    // A tie is neither a win nor a loss, and it must not wipe a live streak.
+    if (!draw) s.streak = won ? s.streak + 1 : 0;
+    s.bestStreak = Math.max(s.bestStreak, s.streak);
+    acc.xp += won ? 110 : draw ? 70 : 40;
+  } else if (sport === 'golf') {
+    // A round is one long hole; par or better is the win. The best score is a
+    // stroke count, so lower is better, unlike the point sports above.
+    const strokes = inc(result.strokes, 1000);
+    const par = inc(result.par, 1000) || 18;
+    const relative = strokes - par;
+    s.golfRounds += 1;
+    s.golfStrokes += strokes;
+    if (strokes > 0 && (!s.bestGolfStrokes || strokes < s.bestGolfStrokes)) s.bestGolfStrokes = strokes;
+    s.bestGolfRelative = s.golfRounds === 1 ? relative : Math.min(s.bestGolfRelative || relative, relative);
+    s.golfBirdies += relative <= -1 ? 1 : 0;
+    s.wins += won ? 1 : 0;
+    s.losses += won ? 0 : 1;
+    s.streak = won ? s.streak + 1 : 0;
+    s.bestStreak = Math.max(s.bestStreak, s.streak);
+    acc.xp += won ? 130 : 50;
+  } else if (sport === 'hockey') {
+    // The table is first to seven; the score is the goals, and a clean sheet is
+    // its own little stamp. Draws are impossible in the copied rules but the
+    // common branch still tolerates them.
+    const goalsFor = inc(result.goalsFor ?? result.score, 100);
+    const goalsAgainst = inc(result.goalsAgainst, 100);
+    s.hockeyGoalsFor += goalsFor;
+    s.hockeyGoalsAgainst += goalsAgainst;
+    s.bestHockeyScore = Math.max(s.bestHockeyScore, goalsFor);
+    if (won && goalsAgainst === 0) s.hockeyShutouts += 1;
+    s.wins += won ? 1 : 0;
+    s.losses += won || draw ? 0 : 1;
+    if (!draw) s.streak = won ? s.streak + 1 : 0;
+    s.bestStreak = Math.max(s.bestStreak, s.streak);
+    acc.xp += won ? 120 : draw ? 60 : 40;
   } else if (sport === 'flight') {
     // A run is a win when it beats your own best: the only opponent in the sky.
     const score = inc(result.score, 100000);
@@ -268,6 +448,7 @@ export async function recordMatch(acc, sport, result) {
     s.bestRings = Math.max(s.bestRings, rings);
     s.bestCombo = Math.max(s.bestCombo, inc(result.bestCombo, 500));
     s.distance += inc(result.distance, 100000);
+    s.waterFalls += inc(result.waterFalls, 100);
     s.wins += isBest ? 1 : 0;
     s.losses += isBest ? 0 : 1;
     s.streak = isBest ? s.streak + 1 : 0;
@@ -285,12 +466,28 @@ export async function recordMatch(acc, sport, result) {
     s.errors += inc(result.errors, 500);
     s.perfect += inc(result.perfect, 500);
     s.longestRally = Math.max(s.longestRally, inc(result.longestRally, 500));
+    s.revives += inc(result.revives, 200);
     acc.xp += won ? 120 : 45;
   }
 
+  // Career clocks and the quick-loss stamp are common to every sport.
+  s.seconds = (s.seconds || 0) + duration;
+  if (result.mode !== 'free' && !won && !draw && duration > 0 && duration <= 5) s.fastLosses = (s.fastLosses || 0) + 1;
+
+  // Coins are the career's pocket money: a little for showing up, more for
+  // winning, and a slice of the score. Achievements add their own bounty below.
+  const score = inc(result.score, 100000) || inc(result.pointsWon, 500);
+  const earned = 10 + (won ? 25 : draw ? 15 : 5) + Math.min(80, Math.floor(score / 150));
+  acc.coins = Math.max(0, Number(acc.coins) || 0) + earned;
+  const fresh = settleAchievements(acc, before);
+
   acc.lastPlayedAt = Date.now();
   await store.save();
-  return publicProfile(acc);
+  return {
+    ...publicProfile(acc),
+    coinsEarned: earned + fresh.length * 50,
+    newAchievements: fresh,
+  };
 }
 
 export async function leaderboard(sport = 'tennis', limit = 10) {
@@ -306,15 +503,24 @@ export async function leaderboard(sport = 'tennis', limit = 10) {
         wins: s.wins,
         played: s.played,
         bestStreak: s.bestStreak,
-        bestScore: s.bestScore || 0,
-        rings: s.rings || 0,
+        bestScore: sport === 'isles' ? (s.bestIslesScore || 0)
+          : sport === 'hoops' ? (s.bestHoopsScore || 0)
+            : (s.bestScore || 0),
+        rings: sport === 'isles' ? (s.islesRings || 0)
+          : sport === 'hoops' ? (s.hoopsSwishes || 0)
+            : (s.rings || 0),
+        landings: sport === 'hoops' ? (s.hoopsMakes || 0) : (s.landings || 0),
         podiums: s.podiums || 0,
         bestPlace: s.bestPlace || 0,
         rank: sport === 'flight'
           ? (s.bestScore || 0)
-          : sport === 'race'
-            ? (s.wins || 0) * 10 + (s.podiums || 0) * 3
-            : s.wins,
+          : sport === 'isles'
+            ? (s.bestIslesScore || 0)
+            : sport === 'hoops'
+              ? (s.bestHoopsScore || 0)
+              : sport === 'race'
+                ? (s.wins || 0) * 10 + (s.podiums || 0) * 3
+                : s.wins,
       };
     })
     .filter((r) => r.played > 0)

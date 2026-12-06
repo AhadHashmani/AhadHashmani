@@ -20,6 +20,7 @@
   <nav class="nav">
     <button id="nav-lobby" class="navbtn sel">Play</button>
     <button id="nav-locker" class="navbtn">Your fold</button>
+    <a id="nav-account" class="navbtn" href="/login.html?next=/">Sign in</a>
     <span id="net-dot" class="dot" title="relay connection"></span>
   </nav>
 </header>
@@ -29,18 +30,24 @@
   <section id="view-lobby" class="view">
     <div class="lobby-grid">
       <div class="hero">
-        <p class="eyebrow">Origami sports arcade · three games, one sheet</p>
+        <p class="eyebrow">Origami sports arcade · seven games, one sheet</p>
         <h1>Fold yourself<br /><em>a player.</em></h1>
         <p class="lede">
-          Three games cut from the same sheet. Your phone is the racket in tennis,
-          the stick in a paper plane, and the wheel in a four-way grand prix.
-          Every match, every flight and every race is written into your locker.
+          Seven games cut from the same sheet. Your phone is the racket in tennis,
+          the stick in a paper plane, the wheel in a four-way grand prix, the
+          folded dart you throw across a pop-up book, the ball in a paper contest,
+          a paperclip putter on a 63-metre office putt, and a mallet in the
+          breakroom air-hockey derby. Every result is written into your locker.
         </p>
         <p id="lobby-pun" class="pun">Crease to meet you.</p>
         <div class="hero-actions">
           <button id="play-tennis" class="btn primary big">Play tennis</button>
           <button id="play-flight" class="btn big">Fly a paper plane</button>
           <button id="play-race" class="btn big">Paper grand prix</button>
+          <button id="play-isles" class="btn big">Fly Paper Isles</button>
+          <button id="play-hoops" class="btn big">Tip off Paper Hoops</button>
+          <button id="play-golf" class="btn big">Play desk mini golf</button>
+          <button id="play-hockey" class="btn big">Rattle the air hockey table</button>
           <button id="open-locker" class="btn quiet">Create your player</button>
         </div>
       </div>
@@ -75,6 +82,8 @@
             <button class="segbtn sel" data-table="tennis">Tennis</button>
             <button class="segbtn" data-table="flight">Flight</button>
             <button class="segbtn" data-table="race">GP</button>
+            <button class="segbtn" data-table="isles">Isles</button>
+            <button class="segbtn" data-table="hoops">Hoops</button>
           </div>
         </div>
         <ol id="paper-table" class="paper-table">
@@ -86,27 +95,32 @@
       <aside class="panel how">
         <h2>How it plays</h2>
         <ul class="controls">
-          <li><b>Phone</b> tilt to aim · swing across for a forehand, back for a backhand · 1–6 picks the shot · E spends a powerup</li>
+          <li><b>Tennis</b> the paper court: tilt and swing the phone like a racket · rallies build heat until the ball catches fire · perfect hits drop Fan, Magnet, Feather and Stamp powerups</li>
           <li><b>Flight</b> tilt to bank · swing to boost · E fires the stapler or drops a clip · the paper folds into a boat or kart</li>
-          <li><b>Grand prix</b> tilt to steer · swing to boost · B throws the powerup · kart, glider and boat in one lap</li>
+          <li><b>Paper Isles</b> hold <b>THROW</b> on the phone, swing and release to launch · tilt to bank and climb · <b>BOOST</b> or a swing flaps · land slowly down the middle of the paper strip</li>
+          <li><b>Paper Hoops</b> calibrate your grip · dip to grab · raise and snap · five racks, two Splash Shots, twenty-seven attempts in sixty seconds</li>
+          <li><b>Desk Mini Golf</b> tilt to aim · swing the phone to putt · B cycles the paperclip clubs · one 63-metre hole from desk one to the boardroom</li>
+          <li><b>Desk Air Hockey</b> tilt to slide your mallet · move it fast into the puck for pace · first to seven in the breakroom</li>
+          <li><b>Grand prix</b> tilt to steer · hold a hard turn to drift (gold → blue → pink tiers) · tuck in behind a rival for a slipstream · swing at GO for a rocket start · B throws the powerup</li>
           <li><b>Keyboard</b> ← → move · Space swing · Shift chip · F fold/item · T hand</li>
         </ul>
       </aside>
     </div>
 
     <section class="next">
-      <h2>Three games in the fold</h2>
+      <h2>Games in the fold</h2>
       <div class="cards">
         <article class="card live">
           <span class="tag">live</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art" data-art="tennis" aria-label="Two origami athletes on a paper court"></canvas>
           <div class="card-body">
-            <p class="genre">Racket sport</p>
+            <p class="genre">Racket sport · shared athlete</p>
             <h3>Tennis</h3>
-            <p>Phone as racket. Tilt to aim, swing for a forehand or backhand, shape drives, lobs, drops and smashes, and thread the ball through powerup hoops.</p>
+            <p>The paper court is the house tennis: the animal you folded in the locker, tilt and swing, heat building until the ball catches fire. Kaleydo's Rush build is one tap below.</p>
           </div>
           <button class="card-play" data-play="tennis">Play tennis →</button>
+          <button class="card-alt" data-play="tennis-kaleydo">Kaleydo arcade build · Foldverse cast · Rush rallies →</button>
         </article>
         <article class="card live">
           <span class="tag">live</span>
@@ -136,10 +150,72 @@
           </div>
           <button class="card-play" data-play="race">Take a seat →</button>
         </article>
-        <article class="card"><span class="tag">soon</span><span class="players">1–4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Shooting</p><h3>Hoops</h3><p>Release-timing meter, five racks, money ball. Sheet nothing but net.</p></div></article>
-        <article class="card"><span class="tag">soon</span><span class="players">1–4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Shot shaping</p><h3>Golf</h3><p>Nine holes, wind, and a shot-shape meter. Par-fect folds only.</p></div></article>
+        <article class="card live">
+          <span class="tag">new</span>
+          <span class="players">1 player</span>
+          <canvas class="card-art" data-art="isles" aria-label="A folded paper plane flying through hoops over a pop-up book"></canvas>
+          <div class="card-body">
+            <p class="genre">Pop-up flight</p>
+            <h3>Paper Isles</h3>
+            <p>Throw a folded dart over a giant desk, thread eighteen hoops around a pop-up book, then grease a landing on a strip of paper. Tilt the phone to bank, raise it to climb, and swing through the release to send it flying.</p>
+          </div>
+          <button class="card-play" data-play="isles">Throw a plane →</button>
+        </article>
+        <article class="card live">
+          <span class="tag">new</span>
+          <span class="players">1–2 players</span>
+          <canvas class="card-art" data-art="hoops" aria-label="A paper basketball arcing toward a hoop in a paper gym"></canvas>
+          <div class="card-body">
+            <p class="genre">Three-point contest</p>
+            <h3>Paper Hoops</h3>
+            <p>Five racks, two deep Splash Shots, twenty-seven attempts and sixty seconds. Calibrate your grip, dip to grab a ball, raise the phone and snap through the release window. A standard rack is 1s and a 2-point Money Ball; one chosen Money Rack is all 2s; Splash Shots are 3.</p>
+          </div>
+          <button class="card-play" data-play="hoops">Tip off →</button>
+        </article>
+        <article class="card live">
+          <span class="tag">new</span>
+          <span class="players">1 player</span>
+          <div class="card-art golf-art" aria-hidden="true"><i class="golf-art-desk"></i><i class="golf-art-clip"></i><i class="golf-art-ball"></i><b>PAR 18</b></div>
+          <div class="card-body">
+            <p class="genre">Desk sport · one long hole</p>
+            <h3>Desk Mini Golf</h3>
+            <p>Tee off from a real desk, roll a crumpled sheet down the ramp, past the copier, through the elevator bank and up the stairs to the boardroom cup. Tilt to aim, swing the phone to putt, and switch between three paperclip clubs. The opening camera walks the whole route.</p>
+          </div>
+          <button class="card-play" data-play="golf">Tee off →</button>
+        </article>
+        <article class="card live">
+          <span class="tag">exact build</span>
+          <span class="players">1–2 players</span>
+          <div class="card-art hockey-art" aria-hidden="true"><i class="hockey-art-table"></i><i class="hockey-art-puck"></i><b>FIRST TO 7</b></div>
+          <div class="card-body">
+            <p class="genre">Breakroom table sport</p>
+            <h3>Desk Air Hockey</h3>
+            <p>The exact phone-party-games air hockey: tilt to slide your mallet, measure pace from how fast it is moving at contact, and play to seven. A still puck gets a face-off.</p>
+          </div>
+          <button class="card-play" data-play="hockey">Rattle the table →</button>
+        </article>
         <article class="card"><span class="tag">soon</span><span class="players">4 players</span><div class="card-art soon-art" aria-hidden="true"></div><div class="card-body"><p class="genre">Team racket sport</p><h3>2v2 tennis</h3><p>Four phones, one court, shared halves. Fold in good company.</p></div></article>
       </div>
+      <aside class="kaleydo-callout" aria-labelledby="kaleydo-heading">
+        <div class="kaleydo-copy">
+          <p class="eyebrow">The second sheet · the exact build</p>
+          <h2 id="kaleydo-heading">Five exact sports,<br /><em>folded into the arcade.</em></h2>
+          <p>Kaleydo World's own build runs here with a paper effects layer added for the big screen: tennis, ten-pin bowling, sword duels, archery and the home run derby. Pick one and the big screen starts it; its own phone card and QR join on the same Wi-Fi once a sport is open.</p>
+          <div class="kaleydo-tiles" aria-label="Open a Kaleydo sport">
+            <button class="kaleydo-tile" data-kaleydo-open="tennis"><b>Tennis</b><span>Rally &amp; smash</span></button>
+            <button class="kaleydo-tile" data-kaleydo-open="bowling"><b>Bowling</b><span>Ten frames</span></button>
+            <button class="kaleydo-tile" data-kaleydo-open="duel"><b>Sword Duel</b><span>Beta · slash</span></button>
+            <button class="kaleydo-tile" data-kaleydo-open="archery"><b>Archery</b><span>Beta · draw</span></button>
+            <button class="kaleydo-tile" data-kaleydo-open="baseball"><b>Home Run Derby</b><span>Beta · swing</span></button>
+            <button class="kaleydo-tile quiet" data-kaleydo-open="world"><b>Kaleydo World</b><span>Its own menu</span></button>
+          </div>
+          <p class="fine">Kaleydo World build with the Foldverse overlay · MIT © the Kaleydo authors · local play over Paper League's LAN relay · <a href="/kaleydo/" target="_blank" rel="noreferrer">open the build ↗</a></p>
+        </div>
+        <div class="kaleydo-doll">
+          <canvas id="kaleydo-ornament" aria-label="A folded-paper athlete, built in Blender and exported as a glTF animation"></canvas>
+          <span class="stamp">Blender · paper athlete</span>
+        </div>
+      </aside>
     </section>
   </section>
 
@@ -151,6 +227,7 @@
         <p class="handle" id="handle-label">Guest</p>
         <p class="level" id="level-label">LEVEL 1 · 0 XP</p>
         <div id="stat-grid" class="stat-grid"></div>
+        <div id="achievement-shelf" class="achievement-shelf"></div>
       </div>
 
       <div class="panel editor-panel">
@@ -167,12 +244,14 @@
             <input id="auth-pin" inputmode="numeric" maxlength="8" placeholder="1234" autocomplete="new-password" />
           </label>
           <button id="auth-submit" class="btn primary" data-kind="register">Create player</button>
+          <a class="auth-page-link" href="/login.html?next=/">Open the full login page →</a>
           <p id="auth-error" class="error"></p>
         </div>
 
         <div id="profile-panel" hidden>
           <h2>Your fold</h2>
           <div id="species-row" class="species-row"></div>
+          <p class="sheet-link"><a href="/athlete.html">Open the athlete reference sheet →</a></p>
           <div id="palette-row" class="palette-row"></div>
           <div class="field-row">
             <label class="field">Shirt name
@@ -208,6 +287,329 @@
   <!-- ── grand prix ────────────────────────────────────────────────────── -->
   <section id="view-race" class="view race" hidden>
     <canvas id="race"></canvas>
+  </section>
+
+  <!-- ── paper hoops ───────────────────────────────────────────────────── -->
+  <section id="view-hoops" class="view hoops" hidden>
+    <canvas id="hoops-canvas" role="img" tabindex="0" aria-label="Paper Hoops basketball court. Calibrate your phone grip, dip to grab a ball, raise the phone and snap your wrist in the release window.">Paper Hoops: a phone-motion three-point contest. Five racks, two deep Splash Shots, twenty-seven attempts and sixty seconds.</canvas>
+    <div class="hoops-grade" aria-hidden="true"></div>
+    <div class="hoops-grain" aria-hidden="true"></div>
+
+    <div id="hoops-hud" class="hoops-hud" hidden>
+      <div class="hoops-strip" aria-live="polite" aria-atomic="true">
+        <div class="hoops-strip-cell hoops-clock">
+          <small id="hoops-time-label">TIME</small>
+          <b id="hoops-time">60</b>
+          <em id="hoops-time-unit">sec</em>
+        </div>
+        <div class="hoops-strip-cell hoops-score-card">
+          <small id="hoops-score-label">SCORE</small>
+          <b id="hoops-score">0</b>
+        </div>
+        <div class="hoops-strip-cell hoops-rack-cell">
+          <small id="hoops-rack-label">RACK</small>
+          <b id="hoops-spot">LC</b>
+          <em id="hoops-streak">5 LEFT</em>
+        </div>
+        <span id="hoops-turn" class="hoops-strip-turn">YOUR BALL</span>
+      </div>
+      <div class="hoops-status" aria-live="polite">
+        <span class="hoops-pill" id="hoops-phase">READY</span>
+        <span class="hoops-pill hoops-ball-pill" id="hoops-ball" data-type="orange">NEXT BALL</span>
+        <span class="hoops-pill hoops-grip-pill" id="hoops-grip-note" data-locked="0">HOLD STILL</span>
+      </div>
+      <div class="hoops-spot-track" id="hoops-track" aria-hidden="true"></div>
+      <div id="hoops-message" class="hoops-message" role="status" aria-live="polite" hidden></div>
+    </div>
+
+    <div id="hoops-start" class="hoops-start" role="dialog" aria-modal="true" aria-labelledby="hoops-title">
+      <div class="hoops-start-card">
+        <p class="eyebrow">The three-point contest</p>
+        <h2 id="hoops-title">Five racks. <br /><em>Twenty-seven balls.</em></h2>
+        <p class="fine">A phone-motion three-point contest. Calibrate your grip, then dip toward the rack to grab. Raise the phone and snap your wrist in the clean window. No aim cursor, no fire button.</p>
+        <div class="hoops-rules">
+          <span><b>27</b> attempts</span>
+          <span><b>5</b> racks + <b>2</b> splash</span>
+          <span><b>60</b> seconds</span>
+          <span><b>40</b> max points</span>
+          <span><b>1</b> orange · <b>2</b> striped/money</span>
+          <span><b>3</b> deep Splash</span>
+        </div>
+        <div class="hoops-tutorial">
+          <div class="hoops-tut-art" aria-hidden="true">
+            <svg viewBox="0 0 360 180" role="presentation">
+              <defs>
+                <linearGradient id="tut-glass" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#d6edf4" stop-opacity=".44" />
+                  <stop offset=".55" stop-color="#fffaf0" stop-opacity=".24" />
+                  <stop offset="1" stop-color="#8fc4d4" stop-opacity=".38" />
+                </linearGradient>
+                <linearGradient id="tut-floor" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#e2c79b" />
+                  <stop offset="1" stop-color="#f8e8c8" />
+                </linearGradient>
+              </defs>
+              <rect x="0" y="118" width="360" height="62" fill="url(#tut-floor)" />
+              <path d="M0 118 H360" stroke="#2a2b3d" stroke-opacity=".28" />
+              <path d="M86 180 L176 118" stroke="#fffdf7" stroke-opacity=".2" />
+              <path d="M272 180 L218 118" stroke="#fffdf7" stroke-opacity=".2" />
+              <text x="16" y="21" fill="#2a2b3d" font-family="Baloo 2, sans-serif" font-size="9" font-weight="800" letter-spacing="1.4">THREE-POINT CONTEST</text>
+              <text x="344" y="21" fill="#d94b25" font-family="Baloo 2, sans-serif" font-size="9" font-weight="800" text-anchor="end">27 BALLS / 60 SEC</text>
+
+              <path class="tut-arc" d="M135 44 C 190 12, 255 24, 303 78" stroke="#ff6a3d" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".8" />
+              <path class="tut-arc tut-arc--ghost" d="M135 44 C 195 92, 254 112, 307 99" stroke="#8db7c7" stroke-width="2" fill="none" stroke-linecap="round" opacity=".35" stroke-dasharray="4 6" />
+
+              <g class="tut-rim">
+                <rect x="282" y="38" width="46" height="36" fill="url(#tut-glass)" stroke="#59627a" stroke-width="2.2" />
+                <rect x="293" y="45" width="24" height="19" fill="none" stroke="#fffaf0" stroke-width="2" />
+                <rect x="297" y="49" width="16" height="11" fill="none" stroke="#ff6a3d" stroke-width="1.7" />
+                <path d="M280 80 H330" stroke="#ff6a3d" stroke-width="4" stroke-linecap="round" />
+                <ellipse cx="305" cy="81" rx="18" ry="5" fill="none" stroke="#ff8a5c" stroke-width="2" />
+                <path d="M291 83 L294 106 M299 85 L301 108 M305 85 L305 109 M311 84 L309 108 M317 83 L316 106 M322 82 L320 104" stroke="#8b765c" stroke-width="1.1" opacity=".78" />
+                <path d="M292 92 Q305 102 320 90 M294 101 Q305 108 318 99" fill="none" stroke="#8b765c" stroke-width="1" opacity=".6" />
+                <path d="M331 38 V128" stroke="#59627a" stroke-width="4" stroke-linecap="round" />
+                <path d="M331 86 H347" stroke="#59627a" stroke-width="3" />
+                <circle class="tut-rim-pulse" cx="305" cy="81" r="17" fill="none" stroke="#ff6a3d" stroke-width="2" />
+                <rect x="281" y="30" width="50" height="10" rx="3" fill="#22263c" stroke="#fffdf7" stroke-opacity=".25" />
+                <text x="306" y="38" fill="#ff8a4d" font-family="Baloo 2, sans-serif" font-size="7" font-weight="900" text-anchor="middle">24</text>
+              </g>
+
+              <g class="tut-shot">
+                <path d="M78 126 L66 151 L87 151 L89 132 Z" fill="#2a3048" stroke="#2a2b3d" stroke-width="1.2" />
+                <path d="M100 126 L111 151 L90 151 L89 132 Z" fill="#2a3048" stroke="#2a2b3d" stroke-width="1.2" />
+                <path d="M67 152 L85 152 L85 160 L64 160 Z" fill="#fdf8e9" stroke="#2a2b3d" stroke-width="1.1" />
+                <path d="M91 152 L112 152 L115 160 L92 160 Z" fill="#fdf8e9" stroke="#2a2b3d" stroke-width="1.1" />
+                <path d="M84 95 Q96 83 106 95 L101 127 L84 127 Z" fill="#ff6a3d" stroke="#2a2b3d" stroke-width="1.3" />
+                <path d="M92 94 L92 126" stroke="#fffdf7" stroke-width="1.2" opacity=".6" />
+                <path d="M86 100 L101 100" stroke="#fffdf7" stroke-width="2" opacity=".85" />
+                <circle cx="95" cy="81" r="9" fill="#e9bd93" stroke="#2a2b3d" stroke-width="1.2" />
+                <path d="M86 80 Q88 70 96 70 Q104 71 104 81 Q99 76 94 77 Q89 78 86 80 Z" fill="#3a2a23" />
+                <path d="M86 80 L104 79" stroke="#ff6a3d" stroke-width="2.4" />
+                <g class="tut-shot-rig">
+                  <path d="M100 98 L112 84 L119 66" fill="none" stroke="#e9bd93" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M119 66 L123 57" fill="none" stroke="#e9bd93" stroke-width="5" stroke-linecap="round" />
+                  <path d="M122 58 Q118 54 121 50 M124 57 Q123 52 126 49 M127 57 Q128 52 131 50" stroke="#e9bd93" stroke-width="2.1" stroke-linecap="round" />
+                  <path d="M100 98 L106 88" fill="none" stroke="#d9a97e" stroke-width="4" stroke-linecap="round" opacity=".7" />
+                </g>
+                <g transform="translate(135 44)">
+                  <g class="tut-ball">
+                    <circle cx="0" cy="0" r="9" fill="#ff6a3d" stroke="#2a2b3d" stroke-width="1.3" />
+                    <path d="M-8 0 Q0 5 8 0 M0 -8 Q4 0 0 8" fill="none" stroke="#6b2411" stroke-width="1" opacity=".7" />
+                  </g>
+                </g>
+                <path d="M70 128 Q74 140 84 127 M104 128 Q110 139 114 126" fill="none" stroke="#fffdf7" stroke-width="2" opacity=".45" />
+              </g>
+              <g opacity=".86">
+                <rect x="222" y="140" width="112" height="22" rx="7" fill="#22263c" opacity=".9" />
+                <text x="278" y="155" fill="#ffc94d" font-family="Baloo 2, sans-serif" font-size="8" font-weight="900" text-anchor="middle">DIP · RAISE · SNAP</text>
+              </g>
+            </svg>
+          </div>
+          <div class="hoops-tut-steps">
+            <span><b>1</b> Hold still; the comfortable grip locks</span>
+            <span><b>2</b> Dip down and out, then lift the ball</span>
+            <span><b>3</b> Snap the wrist through the gold window</span>
+          </div>
+        </div>
+        <div class="hoops-money">
+          <p class="eyebrow">Choose your Money Rack</p>
+          <div id="hoops-money-racks" class="hoops-money-racks" role="group" aria-label="Money Rack choice"></div>
+          <p class="fine">That rack's five gold balls are worth <b>2</b> each. The striped fifth ball on every other rack is also <b>2</b>. Deep Splash Shots are <b>3</b>.</p>
+        </div>
+        <div id="hoops-roster" class="hoops-roster"></div>
+        <button id="hoops-start-btn" class="hoops-start-btn">START PRACTICE</button>
+        <p class="fine hoops-keys">Connect a phone from the lobby's controller link to enable START. Three untimed practice shots, then GO. Phone only during the round: dip to grab, raise, snap. RESET on the phone recalibrates your grip. Keyboard starts only — it cannot shoot.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── desk mini golf ─────────────────────────────────────────────────── -->
+  <section id="view-golf" class="view golf" hidden>
+    <canvas id="golf-canvas" role="img" tabindex="0" aria-label="Desk Mini Golf: a crumpled paper ball on a desk, a 63-metre office course, a paperclip club, and a boardroom cup at the far end.">Desk Mini Golf: one long office hole played with a phone and a paperclip.</canvas>
+    <div class="golf-grade" aria-hidden="true"></div>
+    <div class="golf-grain" aria-hidden="true"></div>
+
+    <div id="golf-hud" class="golf-hud" hidden>
+      <div class="golf-hud-top">
+        <div class="golf-card golf-score-card">
+          <p class="golf-kicker">THE LONG FOLD</p>
+          <p class="golf-digits"><b id="golf-strokes">0</b><span>strokes</span></p>
+          <p class="golf-sub"><b id="golf-par">PAR 18</b> · 63 m</p>
+        </div>
+        <div class="golf-card golf-club-card">
+          <p class="golf-kicker">PAPERCLIP IN HAND</p>
+          <p class="golf-club-name" id="golf-club">Standard Clip</p>
+          <p class="golf-club-blurb" id="golf-club-blurb">The faithful paperclip. Flat, honest roll.</p>
+          <p class="golf-club-hint"><b>B</b> change club</p>
+        </div>
+        <div class="golf-card golf-map-card">
+          <canvas id="golf-minimap" width="238" height="178" aria-label="Office minimap with the ball, the aiming line and the cup"></canvas>
+          <span class="golf-map-note">ball · aim · cup</span>
+        </div>
+      </div>
+
+      <div class="golf-compass" id="golf-arrow-wrap">
+        <div class="golf-compass-copy">
+          <p class="golf-kicker">CUP FROM YOUR LINE</p>
+          <p><b id="golf-arrow-dist">63 m</b><span>away</span></p>
+        </div>
+        <span class="golf-compass-dial"><i id="golf-arrow">↑</i></span>
+      </div>
+
+      <div class="golf-bottom">
+        <div class="golf-distance-card">
+          <p class="golf-kicker">TO THE CUP</p>
+          <p id="golf-distance">63 m</p>
+        </div>
+        <div class="golf-status-card">
+          <p id="golf-status">WALKING THE ROUTE</p>
+          <div class="golf-power"><i id="golf-power"></i></div>
+        </div>
+        <p class="golf-help" id="golf-help">TILT <b>aim</b> · SWING <b>putt</b> · <b>B</b> club · <b>R</b> drop</p>
+      </div>
+    </div>
+
+    <div id="golf-caption" class="golf-caption">
+      <p class="golf-kicker" id="golf-caption-kicker">THE LONG FOLD</p>
+      <h3 id="golf-caption-sub">A 63-metre putt from desk one to the boardroom.</h3>
+    </div>
+    <div class="golf-tour-track"><i id="golf-tour-progress"></i></div>
+    <button id="golf-skip" class="golf-skip" hidden>Skip tour →</button>
+
+    <div id="golf-toast" class="golf-toast"><b></b><span></span></div>
+
+    <div id="golf-start" class="golf-start">
+      <div class="golf-start-card">
+        <p class="eyebrow">Desk Mini Golf · one long hole</p>
+        <h2>The long fold<br /><em>across the office.</em></h2>
+        <p class="fine">A paper ball on desk one. A paperclip in your hand. The cup is 63 metres away in the boardroom, past the copier, the elevator bank, the breakroom and the stairs. Tilt the phone to aim, swing to putt, and press <b>B</b> when the shot needs a different clip. The tour starts along the route.</p>
+        <div class="golf-start-stats">
+          <span><b>PAR 18</b> one hole</span>
+          <span><b>63 m</b> desk to boardroom</span>
+          <span><b>3</b> paperclip clubs</span>
+          <span><b>JOLT</b> paper physics</span>
+        </div>
+        <p class="golf-start-note" id="golf-load">Folding the office…</p>
+        <button id="golf-start-btn" class="golf-start-btn" disabled>LOADING THE COURSE</button>
+        <p class="fine golf-keys">Phone: tilt to aim · swing to putt · B switches clubs · A also putts. Keyboard: ← → aim · Space putt · C club · R drop.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── desk air hockey, exact copied sport ───────────────────────────── -->
+  <section id="view-hockey" class="view hockey" hidden>
+    <canvas id="hockey-canvas" role="img" tabindex="0" aria-label="Desk Air Hockey: an exact phone-controlled air hockey table, first to seven.">Desk Air Hockey: tilt your phone to move the mallet.</canvas>
+    <div class="hockey-grade" aria-hidden="true"></div>
+    <div id="hockey-hud" class="hockey-hud"></div>
+    <div id="hockey-prompt" class="hockey-prompt"></div>
+    <div id="hockey-toast" class="hockey-toast"></div>
+  </section>
+
+  <!-- ── paper isles ───────────────────────────────────────────────────── -->
+  <section id="view-isles" class="view isles" hidden>
+    <canvas id="isles"></canvas>
+    <div id="isle-grade" class="isle-grade" aria-hidden="true"></div>
+    <div id="isle-grain" class="isle-grain" aria-hidden="true"></div>
+    <div id="isle-speedlines" class="isle-speedlines" aria-hidden="true"><i></i><i></i></div>
+    <div id="isle-flash" class="isle-flash" aria-hidden="true"></div>
+
+    <div id="isles-hud" class="isles-hud" hidden>
+      <div class="isle-hud-card isle-hud-left">
+        <p class="isle-kicker" id="isle-mode">RING RUN</p>
+        <p class="isle-clock"><b id="isle-time">80</b><span>sec</span></p>
+        <div class="isle-timer"><i id="isle-fill"></i></div>
+      </div>
+      <div class="isle-hud-card isle-hud-score">
+        <p class="isle-kicker">score</p>
+        <p class="isle-score"><b id="isle-score">0</b><em id="isle-combo"></em></p>
+      </div>
+      <div class="isle-hud-card isle-hud-right">
+        <p class="isle-kicker">hoops · speed</p>
+        <p class="isle-rings"><b id="isle-rings">0/18</b><span id="isle-speed">0</span><em>km/h</em></p>
+      </div>
+      <div id="isle-banner" class="isle-banner" hidden></div>
+      <div id="isle-compass" class="isle-compass" hidden>
+        <i id="isle-arrow">▲</i>
+        <b id="isle-dist">0 m</b>
+      </div>
+    </div>
+
+    <div id="isle-start" class="isle-start">
+      <div class="isle-start-card">
+        <p class="eyebrow">Paper Isles · a pop-up flight</p>
+        <h2>Throw a plane<br /><em>into a pop-up book.</em></h2>
+        <p class="fine isle-intro">A folded dart, a giant desk, a book that opens under you. Hold <b>THROW</b> (or Space) to wind up, release to fly. Bank with A/D, climb with W, dive with S, tuck with Shift. The phone's tilt is the stick; a swing is a flap.</p>
+        <p class="fine isle-blurb" id="isle-mode-blurb">Eighteen hoops over the book, then land on the paper strip.</p>
+        <div class="isle-modes" id="isle-modes">
+          <button class="isle-mode sel" data-isle-mode="rings"><b>Ring run</b><span>18 hoops · 80s</span></button>
+          <button class="isle-mode" data-isle-mode="landing"><b>Landing trial</b><span>glide · 65s</span></button>
+          <button class="isle-mode" data-isle-mode="free"><b>Free flight</b><span>no clock</span></button>
+        </div>
+        <button id="isle-throw" class="isle-throw">
+          <b>THROW</b>
+          <small id="isle-throw-note">hold to charge, release to fly</small>
+          <i id="isle-charge" class="isle-charge"></i>
+        </button>
+        <div class="isle-start-actions">
+          <button id="isle-body" class="btn quiet isle-small">Fly with your body (webcam)</button>
+        </div>
+        <p class="fine isle-keys">Keyboard: A/D bank · W/S pitch · Shift tuck · Space throw/boost · B body. Phone: tilt to steer, THROW then swing to launch, BOOST to flap.</p>
+      </div>
+    </div>
+
+    <div id="isle-body-panel" class="isle-body-panel" hidden>
+      <div class="isle-body-frame">
+        <video id="isle-video" playsinline muted></video>
+        <canvas id="isle-body-canvas"></canvas>
+      </div>
+      <div class="isle-body-copy">
+        <p class="isle-kicker" id="isle-body-label">Body control</p>
+        <p class="isle-body-sub" id="isle-body-sub">Allow the camera.</p>
+        <div class="isle-cal"><i id="isle-cal-fill"></i></div>
+        <div class="isle-body-actions">
+          <button id="isle-body-cal" class="isle-mini">Recalibrate</button>
+          <button id="isle-body-stop" class="isle-mini">Off</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── kaleydo world, the exact build ─────────────────────────────────── -->
+  <section id="view-kaleydo" class="view kaleido" hidden>
+    <div class="kaleido-bar">
+      <button id="back-kaleydo" class="btn quiet kaleido-back">← Directory</button>
+      <div class="kaleido-name">
+                    <p class="eyebrow">The exact sports · with a paper overlay</p>
+        <h1 id="kaleydo-title">Kaleydo World</h1>
+        <p id="kaleydo-sub" class="fine">The exact five sports from the Kaleydo build, plus the Foldverse paper overlay.</p>
+      </div>
+      <div class="kaleido-tabs" id="kaleydo-tabs" role="tablist" aria-label="Kaleydo sport">
+        <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="tennis">Tennis</button>
+        <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="bowling">Bowling</button>
+        <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="duel">Sword Duel</button>
+        <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="archery">Archery</button>
+        <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="baseball">Home Run Derby</button>
+      </div>
+      <aside class="kaleido-pad">
+        <img id="kaleydo-qr" alt="Scan to join Kaleydo with a phone" hidden />
+        <span><b>Phone remote</b><br />same Wi-Fi · <a id="kaleydo-pad-link" href="/controller.html?kaleydo=1" target="_blank" rel="noreferrer">open</a></span>
+      </aside>
+    </div>
+    <div class="kaleido-stage">
+      <iframe id="kaleydo-frame" title="Kaleydo World — the exact copied build" allow="autoplay; fullscreen; gamepad; accelerometer; gyroscope" loading="eager"></iframe>
+      <div class="kaleido-splash" id="kaleydo-splash">
+        <div class="kaleido-splash-art">
+          <canvas id="kaleydo-athlete" aria-label="The Blender paper athlete folding into Kaleydo World"></canvas>
+        </div>
+        <div class="kaleido-splash-copy">
+          <p class="eyebrow">Blender · paper athlete</p>
+          <h2 id="kaleydo-splash-title">Kaleydo World</h2>
+          <p id="kaleydo-splash-note">Unfolding the exact build…</p>
+          <button id="kaleydo-retry" class="btn quiet" hidden>Try again</button>
+        </div>
+      </div>
+      <p class="kaleido-hint" id="kaleydo-hint"></p>
+    </div>
   </section>
 </main>
 

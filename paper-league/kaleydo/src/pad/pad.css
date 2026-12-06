@@ -1,0 +1,2582 @@
+/* Kaleydo World remote.
+ *
+ * The page may be turned (portrait.ts): sizes come from the remote's own box
+ * (container units cqw/cqh on .pad, never vw/vh) and the safe-area insets from
+ * --sat/--sar/--sab/--sal, which follow the phone's edges when it's turned. */
+
+:root {
+  --pc: #8a7dff;
+  --pc-deep: color-mix(in oklab, var(--pc) 70%, black);
+  --pc-soft: color-mix(in oklab, var(--pc) 18%, transparent);
+  --ink: #1d1c33;
+  --ink-2: rgba(29, 28, 51, 0.6);
+  /* the page, the remote's body, a quiet fill for fields and keys */
+  --bg: #f1f1f7;
+  --pearl: #ffffff;
+  --fill: rgba(29, 28, 51, 0.06);
+  --line: rgba(29, 28, 51, 0.1);
+  --good: #3ee08f;
+  --warn: #f5c542;
+  --bad: #ff5a5a;
+  --ui: 'Fredoka', ui-rounded, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.2, 1, 0.3, 1);
+  --spring: cubic-bezier(0.2, 2, 0.4, 1);
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --rot: 0deg;
+  color-scheme: light;
+}
+
+/* ------------------------------------------------------------ portrait lock */
+
+/* turned to landscape: turn the remote back, sized to the phone's portrait axes */
+html[data-rot] #app {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: var(--app-w);
+  height: var(--app-h);
+  transform: translate(-50%, -50%) rotate(var(--rot));
+}
+
+/* (the top of the phone to the left) the remote's top is the page's left, its right the page's top… */
+html[data-rot='-90'] {
+  --rot: -90deg;
+  --sat: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-right, 0px);
+  --sal: env(safe-area-inset-bottom, 0px);
+}
+
+/* (the top of the phone to the right) */
+html[data-rot='90'] {
+  --rot: 90deg;
+  --sat: env(safe-area-inset-right, 0px);
+  --sar: env(safe-area-inset-bottom, 0px);
+  --sab: env(safe-area-inset-left, 0px);
+  --sal: env(safe-area-inset-top, 0px);
+}
+
+html.rotating *,
+html.rotating *::before,
+html.rotating *::after {
+  transition: none !important;
+}
+
+/* ------------------------------------------------------------ base */
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  font-family: var(--ui);
+  color: var(--ink);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  position: fixed;
+  inset: 0;
+}
+
+#app,
+.pad {
+  position: absolute;
+  inset: 0;
+}
+
+.pad {
+  container: pad / size;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 45% at 50% -12%, color-mix(in oklab, var(--pc) 16%, transparent), transparent 70%),
+    var(--bg);
+  transition: background 0.6s;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+svg {
+  display: block;
+}
+
+section {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+.pad[data-screen='join'] .join,
+.pad[data-screen='remote'] .remote {
+  display: flex;
+}
+
+/* ------------------------------------------------------------ join */
+
+.join {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: calc(var(--sat) + 20px) calc(var(--sar) + 20px) calc(var(--sab) + 18px) calc(var(--sal) + 20px);
+  overflow-y: auto;
+}
+
+.logo {
+  display: block;
+  width: 60%;
+  max-width: 260px;
+  height: auto;
+}
+
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(2deg);
+  }
+}
+
+.tagline {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink-2);
+  margin-top: -4px;
+}
+
+.card {
+  width: min(100%, 390px);
+  background: #fff;
+  border-radius: 28px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 1px 0 var(--line), 0 16px 40px rgba(30, 30, 80, 0.08);
+}
+
+.name-input {
+  -webkit-user-select: text;
+  user-select: text;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--ink);
+  background: var(--fill);
+  border: 2px solid transparent;
+  border-radius: 18px;
+  padding: 14px;
+  min-height: 56px;
+  outline: none;
+  width: 100%;
+  transition: border-color 0.15s;
+}
+
+.name-input::placeholder {
+  color: rgba(29, 28, 51, 0.35);
+}
+
+.name-input:focus {
+  border-color: var(--pc);
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: var(--fill);
+  padding: 4px;
+  border-radius: 18px;
+}
+
+.seg.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.seg-btn {
+  min-height: 46px;
+  padding: 10px 6px;
+  border-radius: 13px;
+  font-size: 16px;
+  font-weight: 600;
+  opacity: 0.55;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    opacity 0.18s,
+    transform 0.08s;
+}
+
+.seg-btn:active {
+  transform: scale(0.96);
+}
+
+.seg-btn.on {
+  background: #fff;
+  color: var(--ink);
+  opacity: 1;
+  box-shadow: 0 1px 0 var(--line), 0 3px 10px rgba(30, 30, 80, 0.1);
+}
+
+.join-btn {
+  position: relative;
+  margin-top: 2px;
+  min-height: 62px;
+  padding: 16px;
+  border-radius: 99px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ink);
+  box-shadow: 0 10px 24px rgba(29, 28, 51, 0.18);
+  transition:
+    transform 0.08s,
+    box-shadow 0.08s;
+}
+
+.join-btn:active {
+  transform: scale(0.97);
+  box-shadow: 0 4px 10px rgba(29, 28, 51, 0.18);
+}
+
+/* (the round remote buttons' .small sets size, shape and colour: a sheet button undoes all three) */
+.join-btn.small {
+  display: block;
+  width: auto;
+  height: auto;
+  min-height: 54px;
+  border-radius: 99px;
+  font-size: 19px;
+  padding: 14px;
+  color: #fff;
+  box-shadow: none;
+}
+
+.join-btn.small.recenter {
+  background: var(--fill);
+  color: var(--ink);
+  font-size: 17px;
+  min-height: 50px;
+  padding: 12px;
+}
+
+.join-note {
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+
+.cert {
+  width: min(100%, 390px);
+  font-size: 14px;
+  line-height: 1.45;
+  background: #fff6dc;
+  border: 1px solid #f3dd9a;
+  border-radius: 18px;
+  padding: 12px 14px;
+  color: #6b5010;
+}
+
+.cert[hidden] {
+  display: none;
+}
+
+.cert summary {
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+  text-align: center;
+}
+
+.cert summary::-webkit-details-marker {
+  display: none;
+}
+
+.cert a {
+  color: #1a6fd6;
+  font-weight: 600;
+}
+
+.cert ol {
+  padding-left: 20px;
+  margin: 10px 0 6px;
+}
+
+.cert p {
+  margin: 0;
+  opacity: 0.8;
+}
+
+/* ------------------------------------------------------------ remote */
+
+.remote {
+  flex-direction: column;
+  padding: calc(var(--sat) + 8px) calc(var(--sar) + 12px) calc(var(--sab) + 6px) calc(var(--sal) + 12px);
+}
+
+.remote > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 2px 2px 2px 4px;
+  position: relative;
+  z-index: 2;
+}
+
+/* you: your face, with your player number on it */
+.me {
+  position: relative;
+  flex: none;
+}
+
+.face.mini {
+  width: 42px;
+  height: 42px;
+  background: color-mix(in oklab, var(--pc) 22%, white);
+  box-shadow: 0 0 0 2.5px var(--pc);
+}
+
+.badge {
+  position: absolute;
+  right: -7px;
+  bottom: -4px;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 7px;
+  background: var(--pc);
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  padding-left: 4px;
+}
+
+.who {
+  font-weight: 600;
+  font-size: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.score {
+  font-size: 14px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.score:empty {
+  display: none;
+}
+
+/* the link to the TV: a pill that says how it is */
+.net {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: 99px;
+  font-size: 13px;
+  color: var(--ink-2);
+  background: var(--fill);
+  transition: background 0.3s;
+}
+
+.net b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.net.connecting {
+  background: #fff1c9;
+  color: #7a5a00;
+}
+
+.net.offline {
+  background: #ffe1e1;
+  color: #b3261e;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.dot.online {
+  background: var(--good);
+  color: var(--good);
+}
+
+.dot.connecting {
+  animation: blink 1s ease-in-out infinite;
+}
+
+.dot.offline {
+  background: var(--bad);
+  color: var(--bad);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.gear {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--fill);
+  display: grid;
+  place-items: center;
+  transition:
+    transform 0.08s,
+    background 0.15s;
+}
+
+.gear svg {
+  width: 23px;
+  height: 23px;
+  opacity: 0.75;
+}
+
+.gear:active {
+  transform: scale(0.9);
+  background: rgba(29, 28, 51, 0.12);
+}
+
+/* the remote's body */
+.shell {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  margin: 8px 0 4px;
+  border-radius: 30px;
+  background: var(--pearl);
+  box-shadow: 0 1px 0 var(--line), 0 16px 40px rgba(30, 30, 80, 0.08);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+/* a hit: the remote kicks in the hand */
+.shell.rumble {
+  animation: rumble 0.22s linear;
+}
+
+.shell.rumble.big {
+  animation: rumble-big 0.42s linear;
+}
+
+@keyframes rumble {
+  20% {
+    transform: translate(-2px, 1px);
+  }
+  40% {
+    transform: translate(2px, -1px);
+  }
+  60% {
+    transform: translate(-1px, 1px);
+  }
+  80% {
+    transform: translate(1px, 0);
+  }
+}
+
+@keyframes rumble-big {
+  10% {
+    transform: translate(-4px, 2px) rotate(-0.6deg);
+  }
+  25% {
+    transform: translate(4px, -2px) rotate(0.6deg);
+  }
+  40% {
+    transform: translate(-3px, 1px) rotate(-0.4deg);
+  }
+  55% {
+    transform: translate(3px, -1px);
+  }
+  70% {
+    transform: translate(-2px, 0);
+  }
+  85% {
+    transform: translate(1px, 0);
+  }
+}
+
+.panel {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 8px;
+  padding: 14px 14px 16px;
+}
+
+.panel.on {
+  display: flex;
+  animation: panel-in 0.32s var(--ease-out);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+
+/* the TV lost: the panel waits, a banner says why */
+.netbar {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 600;
+  font-size: 16px;
+  white-space: nowrap;
+  box-shadow: 0 10px 30px rgba(20, 10, 60, 0.35);
+  opacity: 0;
+  transform: translate(-50%, -24px);
+  pointer-events: none;
+  transition:
+    opacity 0.25s,
+    transform 0.35s var(--ease-out);
+}
+
+.remote.lost .netbar {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.remote.lost .panel.on {
+  filter: saturate(0.3);
+  opacity: 0.55;
+  transition:
+    opacity 0.3s,
+    filter 0.3s;
+}
+
+.mini-spin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+}
+
+/* ------------------------------------------------------------ buttons: they press in */
+
+.pb,
+.small {
+  position: relative;
+  transition:
+    transform 0.07s,
+    box-shadow 0.07s,
+    background 0.12s;
+}
+
+/* a ring that goes out from a press */
+.pb::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--pc) 60%, transparent);
+  opacity: 0;
+}
+
+.pb.down::after {
+  animation: ring 0.4s ease-out;
+}
+
+@keyframes ring {
+  from {
+    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--pc) 60%, transparent);
+  }
+  to {
+    opacity: 0;
+    box-shadow: 0 0 0 14px color-mix(in oklab, var(--pc) 0%, transparent);
+  }
+}
+
+/* ------------------------------------------------------------ the pad (menus, pause) */
+
+.mhead,
+.shead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.mhead {
+  width: 100%;
+  padding: 0 8px;
+}
+
+.dpad {
+  --k: min(70px, 19cqw, 9cqh);
+  display: grid;
+  grid-template: repeat(3, var(--k)) / repeat(3, var(--k));
+  filter: drop-shadow(0 3px 0 #dcdbe6);
+}
+
+/* one flat piece (per-cell gradients would show seams) */
+.dpad .pb,
+.d-mid {
+  background: #eeedf4;
+}
+
+.d-mid {
+  grid-area: 2 / 2;
+  background: radial-gradient(circle, rgba(29, 28, 51, 0.08) 0 26%, transparent 28%), #eeedf4;
+}
+.d-up {
+  grid-area: 1 / 2;
+  border-radius: 14px 14px 0 0;
+}
+.d-left {
+  grid-area: 2 / 1;
+  border-radius: 14px 0 0 14px;
+}
+.d-right {
+  grid-area: 2 / 3;
+  border-radius: 0 14px 14px 0;
+}
+.d-down {
+  grid-area: 3 / 2;
+  border-radius: 0 0 14px 14px;
+}
+
+.dpad .pb {
+  display: grid;
+  place-items: center;
+}
+
+.dpad .pb.down {
+  background: #e0dfea;
+}
+
+.dpad .pb.down .tri {
+  opacity: 1;
+}
+
+.tri {
+  width: 0;
+  height: 0;
+  border: 10px solid transparent;
+  opacity: 0.45;
+  transition: opacity 0.1s;
+}
+.tri.up {
+  border-bottom: 13px solid var(--ink);
+  margin-bottom: 9px;
+}
+.tri.down {
+  border-top: 13px solid var(--ink);
+  margin-top: 9px;
+}
+.tri.left {
+  border-right: 13px solid var(--ink);
+  margin-right: 9px;
+}
+.tri.right {
+  border-left: 13px solid var(--ink);
+  margin-left: 9px;
+}
+
+.a-btn {
+  --s: min(124px, 32cqw, 15cqh);
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  font-size: calc(var(--s) * 0.42);
+  font-weight: 700;
+  color: #fff;
+  background: var(--pc);
+  box-shadow:
+    0 6px 0 color-mix(in oklab, var(--pc) 70%, black),
+    0 14px 26px color-mix(in oklab, var(--pc) 30%, transparent);
+}
+
+.a-btn.down {
+  transform: translateY(5px);
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--pc) 70%, black);
+}
+
+.small {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ink-2);
+  background: #eeedf4;
+  box-shadow: 0 3px 0 #dcdbe6;
+  display: grid;
+  place-items: center;
+}
+
+.small.down,
+.small:not(.pb):active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #dcdbe6;
+}
+
+.house {
+  width: 20px;
+  height: 18px;
+  background: var(--ink-2);
+  clip-path: polygon(50% 0, 100% 45%, 86% 45%, 86% 100%, 14% 100%, 14% 45%, 0 45%);
+}
+
+/* up in a game panel's corner, home is "pause" and looks it */
+.stop .house {
+  width: 15px;
+  height: 17px;
+  clip-path: none;
+  border-radius: 1.5px;
+  background: linear-gradient(90deg, var(--ink) 0 36%, transparent 36% 64%, var(--ink) 64%);
+  opacity: 0.75;
+}
+
+.b-btn {
+  width: min(170px, 46cqw);
+  height: 60px;
+  border-radius: 30px;
+  font-size: 27px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #eeedf4;
+  box-shadow: 0 4px 0 #dcdbe6;
+}
+
+.b-btn.down {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #dcdbe6;
+}
+
+/* ------------------------------------------------------------ game panels: shared */
+
+/* the top row: pause · title & what to do now · a corner button (all the sports) */
+.stop {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  align-items: start;
+  gap: 4px;
+  flex: none;
+}
+
+.shead {
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.sbtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.sbtn > span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  opacity: 0.4;
+  white-space: nowrap;
+}
+
+.stop .small {
+  width: 48px;
+  height: 48px;
+}
+
+.ptitle {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ink);
+  min-height: 1.1em;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* what to do right now */
+.phint {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.ptitle.long {
+  font-size: min(22px, 6cqw);
+}
+
+.ptitle.xlong {
+  font-size: min(19px, 5.2cqw);
+}
+
+.ptitle.pop,
+.wtitle.pop {
+  animation: pop 0.4s var(--spring);
+}
+
+.ptitle.pop2,
+.wtitle.pop2 {
+  animation: pop2 0.4s var(--spring);
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.88);
+  }
+}
+
+/* (the same animation under another name: main.ts flips between the two to play it again without a forced layout) */
+@keyframes pop2 {
+  from {
+    transform: scale(0.88);
+  }
+}
+
+/* the middle: the TV's verdict, the big pad, your last move */
+.sstage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* the TV's verdict ("STRIKE! · 7.6 m/s"): a dark pill that pops */
+.tvline {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-align: center;
+  color: #fff;
+  background: var(--ink);
+  padding: 7px 16px;
+  border-radius: 99px;
+  max-width: 100%;
+  box-shadow: 0 6px 16px rgba(20, 10, 60, 0.2);
+}
+
+.tvline:empty {
+  visibility: hidden;
+  padding: 7px 0;
+  min-height: calc(1.2em + 14px);
+}
+
+.tvline.pop2 {
+  animation: pop2 0.4s var(--spring);
+}
+
+.tvline.pop {
+  animation: pop 0.4s var(--spring);
+}
+
+/* your last move ("72% power · aim ↑") */
+.shotline {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--pc-deep);
+  min-height: 1.3em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* a pad's swing meter: an arc round it that fills with the swing */
+.grip-meter,
+.guard-meter {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, var(--pc) calc(var(--p) * 300deg), rgba(60, 50, 110, 0.1) 0 300deg, transparent 0);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 12px), #000 calc(100% - 11px));
+  mask: radial-gradient(closest-side, transparent calc(100% - 12px), #000 calc(100% - 11px));
+}
+
+/* your ball is rolling / your arrow is flying: the panel stays, the pad rests */
+.panel.locked .grip,
+.panel.locked .guard {
+  filter: saturate(0.55);
+  opacity: 0.72;
+  animation: none;
+  pointer-events: none;
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(0.975);
+  }
+}
+
+/* A held grip / guard pulses a halo. The halo used to animate a big blurred box-shadow, which the
+   page has to repaint every frame — while the player is mid-swing. Now two static halos (the pulse's
+   two ends) sit on the pad's ::before / ::after and trade places by opacity, which the compositor
+   does on its own. */
+.grip.held,
+.guard.held {
+  animation: none;
+  box-shadow: inset 0 -8px 0 rgba(0, 0, 0, 0.14);
+}
+
+.grip.held::before,
+.grip.held::after,
+.guard.held::before,
+.guard.held::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: glow 0.9s ease-in-out infinite alternate;
+  will-change: opacity;
+}
+
+.grip.held::before,
+.guard.held::before {
+  animation-direction: alternate-reverse;
+  box-shadow:
+    0 0 0 5px color-mix(in oklab, var(--pc) 40%, transparent),
+    0 0 24px 6px color-mix(in oklab, var(--pc) 65%, transparent);
+}
+
+.grip.held::after,
+.guard.held::after {
+  box-shadow:
+    0 0 0 9px color-mix(in oklab, var(--pc) 28%, transparent),
+    0 0 46px 16px color-mix(in oklab, var(--pc) 80%, transparent);
+}
+
+@keyframes glow {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------ tennis & baseball */
+
+.gauge {
+  position: relative;
+  width: min(66cqw, 260px, 36cqh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.gauge > * {
+  grid-area: 1 / 1;
+}
+
+.ring {
+  --p: 0.04;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--pearl) 78%, transparent 79%),
+    conic-gradient(from 210deg, var(--pc) calc(var(--p) * 300deg), rgba(60, 50, 110, 0.1) 0 300deg, transparent 0);
+  box-shadow: 0 12px 30px rgba(30, 20, 70, 0.12);
+}
+
+.ring.pop {
+  animation: pop 0.35s var(--spring);
+}
+
+.ring.pop2 {
+  animation: pop2 0.35s var(--spring);
+}
+
+.live {
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--pc) 70%, white), transparent 70%);
+  opacity: 0.2;
+  transition:
+    transform 0.08s linear,
+    opacity 0.08s linear;
+}
+
+.gtext {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.gtext b {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.gtext span {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--ink-2);
+  margin-top: 7px;
+  min-height: 1em;
+}
+
+/* no motion sensor: swipe here */
+.swipe-zone {
+  display: none;
+  flex: none;
+  width: 100%;
+  min-height: min(170px, 22cqh);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 26px;
+  border: 2.5px dashed color-mix(in oklab, var(--pc) 45%, transparent);
+  background: var(--pc-soft);
+  text-align: center;
+  touch-action: none;
+  transition: background 0.15s;
+}
+
+.swipe-zone.on {
+  display: flex;
+}
+
+.swipe-zone:active {
+  background: color-mix(in oklab, var(--pc) 28%, transparent);
+}
+
+.swipe-zone svg {
+  width: 44px;
+  height: 44px;
+  color: var(--pc-deep);
+  animation: sway 1.8s ease-in-out infinite;
+}
+
+.swipe-zone b {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--pc-deep);
+}
+
+.swipe-zone span {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+@keyframes sway {
+  50% {
+    transform: translateX(8px);
+  }
+}
+
+/* with the swipe pad the gauge makes room */
+.play:has(.swipe-zone.on) .gauge {
+  width: min(50cqw, 200px, 26cqh);
+}
+
+/* at bat (baseball): a ball for a gauge */
+.play.bat .ring {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23e0394b' stroke-linecap='round' opacity='.5'%3E%3Cpath d='M19 9C37 33 37 67 19 91M81 9C63 33 63 67 81 91' stroke-width='1.4'/%3E%3Cpath d='M23.5 11C41.5 35 41.5 65 23.5 89M76.5 11C58.5 35 58.5 65 76.5 89' stroke-width='3.2' stroke-dasharray='.1 5.2'/%3E%3C/g%3E%3C/svg%3E") center / 76% no-repeat,
+    radial-gradient(closest-side, #fdfcf8 78%, transparent 79%),
+    conic-gradient(from 210deg, var(--pc) calc(var(--p) * 300deg), rgba(60, 50, 110, 0.1) 0 300deg, transparent 0);
+}
+
+/* the serve: one big pad in your colour */
+.toss {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border-radius: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--pc) 86%, white), var(--pc) 70%);
+  box-shadow:
+    inset 0 -6px 0 rgba(0, 0, 0, 0.1),
+    0 12px 26px color-mix(in oklab, var(--pc) 28%, transparent);
+  animation: breathe 1.4s ease-in-out infinite;
+  touch-action: none;
+  transition: transform 0.1s;
+}
+
+.toss:active {
+  transform: scale(0.97);
+}
+
+.toss b {
+  font-size: min(42px, 11cqw);
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: center;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.2);
+}
+
+.toss span {
+  font-size: 18px;
+  font-weight: 500;
+  opacity: 0.92;
+  text-align: center;
+}
+
+/* the ball, going up */
+.toss-ball {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.36' cy='.3' r='.75'%3E%3Cstop offset='0' stop-color='%23f6ffa8'/%3E%3Cstop offset='.6' stop-color='%23d2ea3c'/%3E%3Cstop offset='1' stop-color='%23a6c01a'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='20' cy='20' r='19' fill='url(%23g)'/%3E%3Cpath d='M6 7c7 5 7 21 0 26M34 7c-7 5-7 21 0 26' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.22));
+  animation: toss-up 1.4s var(--ease-out) infinite;
+}
+
+@keyframes toss-up {
+  0%,
+  100% {
+    transform: translateY(8px);
+  }
+  45% {
+    transform: translateY(-16px);
+  }
+}
+
+.toss.tossed {
+  background: radial-gradient(circle at 50% 35%, #fff, #f0eef8);
+  color: var(--pc-deep);
+  animation: none;
+  box-shadow:
+    inset 0 -10px 0 rgba(0, 0, 0, 0.06),
+    0 0 0 6px var(--pc);
+}
+
+.toss.tossed .toss-ball {
+  animation: toss-high 0.5s var(--ease-out) forwards;
+}
+
+@keyframes toss-high {
+  to {
+    transform: translateY(-30px) scale(0.8);
+    opacity: 0.4;
+  }
+}
+
+.toss.tossed b {
+  text-shadow: none;
+  font-size: min(60px, 15cqw);
+}
+
+/* skip the replay */
+.toss.skip {
+  flex: 0 1 auto;
+  height: min(52%, 280px);
+  background: radial-gradient(circle at 50% 35%, #ffffff, #efedf7);
+  color: var(--ink);
+  animation: none;
+  box-shadow:
+    inset 0 -8px 0 rgba(0, 0, 0, 0.08),
+    0 0 0 6px color-mix(in oklab, var(--pc) 80%, white),
+    0 14px 30px rgba(30, 20, 70, 0.15);
+}
+
+.toss.skip:active {
+  transform: translateY(4px);
+}
+
+.toss.skip b {
+  font-size: min(56px, 14cqw);
+  text-shadow: none;
+}
+
+.panel.serve,
+.panel.skip {
+  justify-content: flex-start;
+  gap: 14px;
+}
+
+.panel.skip {
+  justify-content: space-between;
+}
+
+.panel.skip::after {
+  content: '';
+}
+
+/* ------------------------------------------------------------ waiting / watching */
+
+.wait {
+  gap: 14px;
+  justify-content: center;
+  padding: 24px;
+}
+
+.wicon {
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+
+.wicon > * {
+  grid-area: 1 / 1;
+}
+
+.spinner {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: conic-gradient(var(--pc), transparent 70%);
+  -webkit-mask: radial-gradient(closest-side, transparent 64%, #000 66%);
+  mask: radial-gradient(closest-side, transparent 64%, #000 66%);
+  animation: spin 1s linear infinite;
+  display: none;
+}
+
+.tvglyph {
+  width: 96px;
+  height: 96px;
+  border-radius: 30px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: radial-gradient(circle at 50% 30%, color-mix(in oklab, var(--pc) 80%, white), var(--pc));
+  box-shadow:
+    inset 0 -6px 0 rgba(0, 0, 0, 0.14),
+    0 12px 26px color-mix(in oklab, var(--pc) 40%, transparent);
+  animation: bob 3s ease-in-out infinite;
+}
+
+.tvglyph svg {
+  width: 54px;
+  height: 54px;
+}
+
+.wait.busy .spinner {
+  display: block;
+}
+
+.wait.busy .tvglyph {
+  display: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.wtitle {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.whint {
+  font-size: 18px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+/* ------------------------------------------------------------ footer, flash, toast */
+
+.flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 45%, #fff, var(--pc) 70%);
+  opacity: 0;
+  z-index: 5;
+}
+
+.flash.go {
+  animation: flash 0.28s ease-out;
+}
+
+.flash.go.strong {
+  animation: flash 0.6s ease-out;
+}
+
+@keyframes flash {
+  from {
+    opacity: 0.85;
+  }
+}
+
+/* flash tints: hit (red), guard held (steel) */
+.flash.red {
+  background: radial-gradient(circle at 50% 45%, #fff, #ff3b4f 70%);
+}
+
+.flash.steel {
+  background: radial-gradient(circle at 50% 45%, #fff, #9cc4ff 70%);
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  /* low, over the pads' read-outs rather than the heading */
+  bottom: calc(var(--sab) + 64px);
+  transform: translate(-50%, 20px) scale(0.9);
+  padding: 12px 24px;
+  border-radius: 26px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 20px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 6;
+  box-shadow:
+    0 0 0 4px var(--pc),
+    0 12px 30px rgba(0, 0, 0, 0.35);
+  width: max-content;
+  max-width: calc(100% - 40px);
+  text-align: center;
+  line-height: 1.2;
+  transition:
+    opacity 0.2s,
+    transform 0.3s var(--spring);
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+/* ------------------------------------------------------------ settings sheet */
+
+.sheet {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(20, 20, 45, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s;
+  z-index: 10;
+}
+
+.sheet.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sheet-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100cqh - var(--sat) - 8px);
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 30px 30px 0 0;
+  padding: 10px calc(var(--sar) + 20px) calc(var(--sab) + 20px) calc(var(--sal) + 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 -10px 40px rgba(30, 30, 80, 0.15);
+  transform: translateY(60px);
+  transition: transform 0.35s var(--spring);
+}
+
+.sheet.open .sheet-card {
+  transform: none;
+}
+
+.grabber {
+  align-self: center;
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(29, 28, 51, 0.15);
+}
+
+.sheet h2 {
+  margin: 2px 0 0;
+  font-size: 23px;
+  text-align: center;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.chip {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 99px;
+  background: var(--fill);
+  color: var(--ink-2);
+}
+
+.chip:empty {
+  display: none;
+}
+
+.chip.good {
+  background: #dcf7e9;
+  color: #146c43;
+}
+
+.chip.meh {
+  background: #fff1c9;
+  color: #7a5a00;
+}
+
+.chip.bad {
+  background: #ffe1e1;
+  color: #b3261e;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  margin: 4px 0 -4px 4px;
+}
+
+/* ------------------------------------------------------------ bowling */
+
+.panel.bowl {
+  justify-content: space-between;
+}
+
+.bowl .sstage {
+  gap: 10px;
+}
+
+.grip-wrap {
+  --p: 0;
+  position: relative;
+  flex: none;
+  width: min(84cqw, 330px, 42cqh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.grip-wrap.pop .grip-meter {
+  animation: pop 0.35s var(--spring);
+}
+
+.grip-wrap.pop2 .grip-meter {
+  animation: pop2 0.35s var(--spring);
+}
+
+/* the grip: a bowling ball in the player's colour */
+.grip {
+  position: relative;
+  width: 83%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--pc) 86%, white), var(--pc) 70%);
+  box-shadow:
+    inset 0 -6px 0 rgba(0, 0, 0, 0.1),
+    0 12px 26px color-mix(in oklab, var(--pc) 28%, transparent);
+  touch-action: none;
+  cursor: grab;
+  animation: breathe 1.6s ease-in-out infinite;
+  transition: transform 0.12s;
+}
+
+.grip .holes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.grip .holes i {
+  position: absolute;
+  top: 15%;
+  width: 11%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--pc) 30%, #1d1c2b);
+  box-shadow:
+    inset 0 4px 5px rgba(0, 0, 0, 0.55),
+    0 1.5px 0 rgba(255, 255, 255, 0.4);
+}
+
+.grip .holes i:nth-child(1) {
+  left: 34%;
+}
+
+.grip .holes i:nth-child(2) {
+  left: 55%;
+}
+
+/* the thumb hole */
+.grip .holes i:nth-child(3) {
+  top: 30%;
+  left: 43.5%;
+  width: 13%;
+}
+
+.grip b {
+  margin-top: 24%;
+  font-size: min(48px, 12cqw);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.2);
+}
+
+.grip span {
+  margin-top: 6px;
+  font-size: 17px;
+  font-weight: 600;
+  opacity: 0.94;
+}
+
+.grip.held {
+  cursor: grabbing;
+  transform: scale(0.95);
+}
+
+.grip.thrown {
+  animation: none;
+}
+
+.grip.thrown b {
+  font-size: min(56px, 14cqw);
+  letter-spacing: 0;
+}
+
+/* move (◀ ▶) and aim (↖ ↗): low in the corners, away from the thumb on the grip */
+.bowl-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding-bottom: 4px;
+}
+
+/* the swing meter round the ball: only while it's in your hand or rolling */
+.grip-wrap .grip-meter {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.grip-wrap:has(.grip.held, .grip.thrown) .grip-meter {
+  opacity: 1;
+}
+
+/* move and aim: one pill each, ◀ label ▶ */
+.stepper {
+  display: flex;
+  align-items: center;
+  border-radius: 99px;
+  background: #eeedf4;
+  box-shadow: 0 3px 0 #dcdbe6;
+}
+
+.stepper > span {
+  min-width: 42px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+.step {
+  width: 54px;
+  height: 54px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  transition: background 0.1s;
+}
+
+.step.down {
+  background: #dddcea;
+}
+
+.step svg {
+  width: 24px;
+  height: 24px;
+  opacity: 0.75;
+}
+
+/* (a narrow phone, an SE: both pills still fit side by side) */
+@container pad (max-width: 369px) {
+  .bowl-row {
+    gap: 6px;
+  }
+  .step {
+    width: 44px;
+    height: 48px;
+  }
+  .stepper > span {
+    min-width: 34px;
+    font-size: 11px;
+  }
+  .step svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* ------------------------------------------------------------ sword duel */
+
+.panel.sword,
+.panel.bow {
+  justify-content: flex-start;
+}
+
+.recenter-wrap svg {
+  width: 26px;
+  height: 26px;
+  color: #3a8dff;
+}
+
+/* the guard: a round shield in the player's colour, and on it the sword lying as the blade does */
+.guard-wrap {
+  --p: 0;
+  position: relative;
+  flex: none;
+  width: min(86cqw, 340px, 44cqh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.guard-wrap.pop .guard-meter {
+  animation: pop 0.35s var(--spring);
+}
+
+.guard-wrap.pop2 .guard-meter {
+  animation: pop2 0.35s var(--spring);
+}
+
+/* blades met: the shield takes the knock */
+.guard-wrap.clank {
+  animation: clank 0.32s ease-out;
+}
+
+@keyframes clank {
+  20% {
+    transform: translate(-7px, 2px) rotate(-3deg);
+  }
+  45% {
+    transform: translate(6px, -1px) rotate(2deg);
+  }
+  70% {
+    transform: translate(-3px, 0) rotate(-1deg);
+  }
+}
+
+.guard {
+  position: relative;
+  width: 84%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 13%;
+  color: #fff;
+  background:
+    radial-gradient(circle, transparent 60%, rgba(255, 255, 255, 0.28) 61%, rgba(255, 255, 255, 0.28) 64.5%, transparent 65.5%),
+    linear-gradient(180deg, color-mix(in oklab, var(--pc) 86%, white), var(--pc) 70%);
+  box-shadow:
+    inset 0 -6px 0 rgba(0, 0, 0, 0.1),
+    0 12px 26px color-mix(in oklab, var(--pc) 28%, transparent);
+  touch-action: none;
+  cursor: pointer;
+  animation: breathe 1.6s ease-in-out infinite;
+  transition: transform 0.12s;
+}
+
+.guard .blade {
+  position: absolute;
+  top: 9%;
+  left: 29%;
+  width: 42%;
+  aspect-ratio: 1;
+  pointer-events: none;
+  transition:
+    transform 0.07s linear,
+    opacity 0.2s;
+}
+
+.guard .blade svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.2));
+}
+
+/* pointed at the screen, the blade hardly shows across the view */
+.guard[data-line='forward'] .blade {
+  opacity: 0.35;
+}
+
+.guard b {
+  font-size: min(42px, 11cqw);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.2);
+}
+
+.guard span {
+  margin-top: 5px;
+  font-size: 16px;
+  font-weight: 600;
+  opacity: 0.94;
+  letter-spacing: 0.04em;
+}
+
+/* held: the shield's rim lights up and it glows */
+.guard.held {
+  transform: scale(0.95);
+  background:
+    radial-gradient(circle, transparent 59.5%, rgba(255, 255, 255, 0.85) 60.5%, rgba(255, 255, 255, 0.85) 65%, transparent 66%),
+    radial-gradient(30% 22% at 32% 22%, rgba(255, 255, 255, 0.55), transparent 72%),
+    radial-gradient(circle at 50% 36%, color-mix(in oklab, var(--pc) 60%, white), var(--pc) 58%, color-mix(in oklab, var(--pc) 70%, black));
+}
+
+/* no motion sensor: swipe the pad to slash, tap it to thrust; the toggle sets the guard's angle */
+.slash-zone,
+.gseg {
+  display: none;
+}
+
+.sword.touch .sstage {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sword.touch .slash-zone {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 96px;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 26px;
+  border: 2.5px dashed color-mix(in oklab, var(--pc) 45%, transparent);
+  background: var(--pc-soft);
+  touch-action: none;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.slash-zone b {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--pc-deep);
+}
+
+.slash-zone span {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.slash-zone.down {
+  background: color-mix(in oklab, var(--pc) 28%, transparent);
+  border-color: var(--pc);
+}
+
+.sword.touch .guard-wrap {
+  width: min(52cqw, 200px, 26cqh);
+}
+
+.sword.touch .guard b {
+  font-size: 28px;
+}
+
+.sword.touch .guard span {
+  font-size: 13px;
+  margin-top: 3px;
+}
+
+.sword.touch .recenter-wrap {
+  visibility: hidden;
+}
+
+.sword.touch .gseg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+  padding: 5px;
+  border-radius: 18px;
+  background: rgba(40, 30, 90, 0.08);
+  flex: none;
+}
+
+.gseg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 10px 6px;
+  border-radius: 13px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.62;
+  transition:
+    background 0.15s,
+    opacity 0.15s,
+    transform 0.08s;
+}
+
+.gseg-btn:active {
+  transform: scale(0.96);
+}
+
+.gseg-btn.on {
+  background: var(--pc);
+  color: #fff;
+  opacity: 1;
+  box-shadow: 0 3px 0 color-mix(in oklab, var(--pc) 60%, black);
+}
+
+/* the toggle's little blades */
+.gl {
+  width: 4px;
+  height: 20px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.gl.h {
+  width: 20px;
+  height: 4px;
+}
+
+/* ------------------------------------------------------------ archery */
+
+/* the bow lies across the pad, arrow nocked, pointing at the screen */
+.draw .bowglyph {
+  top: 8%;
+  left: 27%;
+  width: 46%;
+}
+
+.draw.held .bowglyph {
+  transform: scale(0.94) translateX(4%);
+}
+
+/* ------------------------------------------------------------ your character */
+
+.face-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin: -2px auto 0;
+  transition: transform 0.08s;
+}
+
+.face-btn:active {
+  transform: scale(0.95);
+}
+
+.face {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--pc) 16%, white);
+  overflow: hidden;
+}
+
+.face svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.face-btn span {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--fill);
+  color: var(--ink-2);
+}
+
+.look {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.face.big {
+  width: 96px;
+  height: 96px;
+}
+
+.look-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.look-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.look-row .label {
+  margin: 0;
+  font-size: 11px;
+}
+
+.cycle {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  background: var(--fill);
+  border-radius: 13px;
+}
+
+.cycle b {
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cyc {
+  height: 42px;
+  font-size: 13px;
+  opacity: 0.8;
+  border-radius: 13px;
+  transition: background 0.1s;
+}
+
+.cyc:active {
+  background: rgba(29, 28, 51, 0.08);
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sw {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(29, 28, 51, 0.12);
+  transition: transform 0.1s;
+}
+
+.sw:active {
+  transform: scale(0.88);
+}
+
+.sw.on {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px var(--ink);
+}
+
+.seg-btn.surprise {
+  background: var(--fill);
+  opacity: 1;
+  min-height: 42px;
+  font-size: 15px;
+}
+
+/* ------------------------------------------------------------ small phones (SE, a turned phone in Safari) */
+
+@container pad (max-height: 700px) {
+  .ptitle {
+    font-size: 24px;
+  }
+  .phint {
+    font-size: 15px;
+  }
+  .guard b {
+    font-size: 32px;
+  }
+  .tvline {
+    font-size: 16px;
+    padding: 5px 14px;
+  }
+  .b-btn {
+    height: 50px;
+  }
+}
+
+@container pad (max-height: 600px) {
+  .stop .small,
+  .small {
+    width: 44px;
+    height: 44px;
+  }
+  .gtext b {
+    font-size: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toss,
+  .grip,
+  .guard,
+  .toss-ball,
+  .tvglyph,
+  .swipe-zone svg {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------ tennis: the smash */
+
+/* a smash chance: the pearl body blushes red and gold, the gauge becomes a
+   burning target shouting SMASH!, the whole panel throbs */
+.panel.play.smash {
+  --pc: #ff3d2e;
+  background:
+    radial-gradient(90% 55% at 50% 45%, rgba(255, 196, 40, 0.42), transparent 70%),
+    radial-gradient(130% 70% at 50% 110%, rgba(255, 61, 46, 0.35), transparent 70%);
+}
+
+.panel.play.smash .gauge {
+  animation: smash-throb 0.42s ease-in-out infinite alternate;
+}
+
+.smash-badge {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.smash-badge b {
+  font-size: min(15cqw, 60px);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  background: linear-gradient(180deg, #fff3a6, #ffc21a 45%, #ff6a1f 75%, #e0201a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 3px 0 #6a0d05) drop-shadow(0 0 14px rgba(255, 120, 20, 0.7));
+  transform: rotate(-4deg);
+}
+
+.smash-badge span {
+  margin-top: 8px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a1208;
+}
+
+.panel.play.smash .gtext,
+.panel.play.smashed .gtext {
+  display: none;
+}
+
+.panel.play.smash .smash-badge,
+.panel.play.smashed .smash-badge {
+  display: flex;
+  animation: pop 0.4s var(--spring);
+}
+
+.panel.play.smash .ring {
+  background:
+    radial-gradient(closest-side, #fff7e0 74%, transparent 75%),
+    conic-gradient(#ffc21a, #ff3d2e, #ffc21a, #ff6a1f, #ffc21a);
+  box-shadow:
+    0 0 0 6px rgba(255, 194, 26, 0.35),
+    0 0 40px 10px rgba(255, 90, 30, 0.55);
+  animation: smash-ring 0.9s linear infinite;
+  will-change: transform;
+}
+
+.panel.play.smash .live {
+  opacity: 0.7;
+  background: radial-gradient(circle, #ffe27a, transparent 70%);
+}
+
+.panel.play.smash .ptitle {
+  color: #c21a0e;
+}
+
+/* just smashed: the gauge flares gold for a moment */
+.panel.play.smashed .ring {
+  box-shadow:
+    0 0 0 10px rgba(255, 194, 26, 0.45),
+    0 0 60px 18px rgba(255, 150, 30, 0.7);
+  transition: box-shadow 1.2s ease-out;
+}
+
+/* (the ring's colours turn by turning the ring: a transform, which the compositor does; animating the
+   gradient's angle repainted the ring, its glow and its shadows on every frame of the smash) */
+@keyframes smash-ring {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes smash-throb {
+  to {
+    transform: scale(1.05);
+  }
+}
+
+.flash.gold {
+  background: radial-gradient(circle at 50% 45%, #fffbe0, #ffc21a 45%, #ff3d2e 85%);
+}
+
+/* ------------------------------------------------------------ the first-time demo */
+
+/* the TV acts the game out with your own character; here a phone acts out the same step, and says it in one line.
+   main.ts sets data-step on the panel: s1…s4 (the serve), r1…r4 (the return) */
+.panel.demo {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.panel.demo .sstage {
+  gap: 10px;
+}
+
+.dstage {
+  position: relative;
+  width: min(100%, 320px);
+  flex: 1 1 auto;
+  min-height: 150px;
+  max-height: 430px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 6%;
+  container-type: size;
+}
+
+/* the forearm: pivots at the hand (the foot of the phone) */
+.darm {
+  position: relative;
+  width: 1px;
+  height: 1px;
+  transform-origin: 50% 100%;
+}
+
+.dphone {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(32cqw, 29cqh);
+  aspect-ratio: 1 / 2.05;
+  transform: translateX(-50%);
+  border-radius: 18%/9%;
+  background: #fff;
+  border: 4px solid var(--ink);
+  box-shadow:
+    0 10px 0 rgba(29, 28, 51, 0.12),
+    0 0 0 6px color-mix(in oklab, var(--pc) 35%, transparent);
+  overflow: hidden;
+}
+
+.dscreen {
+  position: absolute;
+  inset: 5% 7% 7%;
+  border-radius: 14%/7%;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--pc) 70%, white), var(--pc));
+}
+
+.dnotch {
+  position: absolute;
+  left: 50%;
+  top: 2.4%;
+  width: 26%;
+  height: 2.4%;
+  border-radius: 99px;
+  background: var(--ink);
+  transform: translateX(-50%);
+  opacity: 0.8;
+}
+
+/* the ring that closes on the ball (the return) */
+.dring {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  width: 52cqmin;
+  height: 52cqmin;
+  margin: -26cqmin 0 0 -26cqmin;
+  border-radius: 50%;
+  border: 5px solid #ffd23c;
+  box-shadow: 0 0 18px rgba(255, 190, 40, 0.8);
+  opacity: 0;
+}
+
+/* a streak behind a swing */
+.dwhoosh {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  width: 70cqmin;
+  height: 70cqmin;
+  margin-left: -35cqmin;
+  border-radius: 50%;
+  border: 8px solid transparent;
+  border-top-color: color-mix(in oklab, var(--pc) 55%, white);
+  opacity: 0;
+  transform: rotate(-60deg);
+}
+
+.dcap {
+  max-width: 100%;
+  padding: 0 4px;
+  font-size: min(27px, 7.6cqw);
+  font-weight: 700;
+  line-height: 1.12;
+  text-align: center;
+  color: var(--ink);
+  text-wrap: balance;
+  min-height: 2.3em;
+}
+
+.dcap.pop {
+  animation: pop 0.4s var(--spring);
+}
+
+.dcap.pop2 {
+  animation: pop2 0.4s var(--spring);
+}
+
+.panel.demo .dskip {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 62%;
+  height: 60px;
+  min-height: 0;
+  flex-direction: row;
+  gap: 10px;
+  padding: 0 28px;
+  border-radius: 99px;
+  animation: none;
+  background: #fff;
+  color: var(--ink);
+  box-shadow:
+    inset 0 -4px 0 rgba(0, 0, 0, 0.08),
+    0 0 0 3px color-mix(in oklab, var(--pc) 70%, white);
+}
+
+.panel.demo .dskip b {
+  font-size: 28px;
+  text-shadow: none;
+}
+
+.panel.demo .dskip span {
+  font-size: 20px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+/* the steps, acted out */
+[data-step='s1'] .darm,
+[data-step='r1'] .darm {
+  animation: d-idle 1.6s ease-in-out infinite;
+}
+
+[data-step='s2'] .darm {
+  animation: d-lift 1.5s var(--ease-out) infinite;
+}
+
+[data-step='s3'] .darm {
+  animation: d-swing 1.25s ease-in-out infinite;
+}
+
+[data-step='s3'] .dwhoosh,
+[data-step='s4'] .dwhoosh,
+[data-step='r2'] .dwhoosh {
+  animation: d-whoosh 1.25s ease-out infinite;
+}
+
+[data-step='s4'] .darm {
+  animation: d-lift-swing 2.4s ease-in-out infinite;
+}
+
+[data-step='s4'] .dwhoosh {
+  animation-duration: 2.4s;
+  animation-name: d-whoosh-late;
+}
+
+[data-step='r2'] .dring,
+[data-step='r3'] .dring {
+  animation: d-ring 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+[data-step='r2'] .darm {
+  animation: d-beat-swing 1.5s ease-in-out infinite;
+}
+
+[data-step='r3'] .darm {
+  animation: d-any-swing 2.6s ease-in-out infinite;
+}
+
+[data-step='r3'] .dring {
+  animation-duration: 1.3s;
+}
+
+[data-step='r4'] .darm {
+  animation: d-ready 0.7s var(--ease-out) infinite alternate;
+}
+
+@keyframes d-idle {
+  50% {
+    transform: translateY(-5px) rotate(1.5deg);
+  }
+}
+
+@keyframes d-lift {
+  0%,
+  20% {
+    transform: translateY(0) rotate(0);
+  }
+  55%,
+  100% {
+    transform: translateY(-14cqh) rotate(-6deg);
+  }
+}
+
+@keyframes d-swing {
+  0%,
+  22% {
+    transform: rotate(-46deg);
+  }
+  48% {
+    transform: rotate(50deg);
+  }
+  70%,
+  100% {
+    transform: rotate(0);
+  }
+}
+
+@keyframes d-whoosh {
+  0%,
+  26% {
+    opacity: 0;
+    transform: rotate(-55deg);
+  }
+  40% {
+    opacity: 0.9;
+  }
+  55%,
+  100% {
+    opacity: 0;
+    transform: rotate(55deg);
+  }
+}
+
+@keyframes d-whoosh-late {
+  0%,
+  52% {
+    opacity: 0;
+    transform: rotate(-55deg);
+  }
+  60% {
+    opacity: 0.9;
+  }
+  72%,
+  100% {
+    opacity: 0;
+    transform: rotate(55deg);
+  }
+}
+
+@keyframes d-lift-swing {
+  0% {
+    transform: translateY(0) rotate(0);
+  }
+  22%,
+  40% {
+    transform: translateY(-14cqh) rotate(-8deg);
+  }
+  52% {
+    transform: translateY(-10cqh) rotate(-46deg);
+  }
+  62% {
+    transform: translateY(-6cqh) rotate(50deg);
+  }
+  80%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+}
+
+@keyframes d-ring {
+  0% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+  15% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 1;
+    transform: scale(0.42);
+    border-color: #ff3d2e;
+  }
+  82%,
+  100% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+@keyframes d-beat-swing {
+  0%,
+  60% {
+    transform: rotate(-42deg);
+  }
+  72% {
+    transform: rotate(50deg);
+  }
+  90%,
+  100% {
+    transform: rotate(0);
+  }
+}
+
+@keyframes d-any-swing {
+  0%,
+  10% {
+    transform: rotate(-42deg);
+  }
+  20% {
+    transform: rotate(50deg);
+  }
+  34%,
+  60% {
+    transform: rotate(0);
+  }
+  72% {
+    transform: rotate(-42deg);
+  }
+  82% {
+    transform: rotate(50deg);
+  }
+  96%,
+  100% {
+    transform: rotate(0);
+  }
+}
+
+@keyframes d-ready {
+  to {
+    transform: translateY(-8px) scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel.demo .darm,
+  .panel.demo .dring,
+  .panel.demo .dwhoosh {
+    animation: none !important;
+  }
+}

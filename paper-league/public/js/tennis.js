@@ -6,11 +6,14 @@
  * with a small pinhole camera computed once per resize, so everything drawn in
  * metres lands in the right place at any window size.
  */
-import { TennisMatch, COURT, SHOTS, POWERUPS } from '/shared/tennis.js';
+import { TennisMatch, COURT, SHOTS, SHOT_ORDER, POWERUPS } from '/shared/tennis.js';
 import { MotionReader, strokeFromSwing, shotFromGesture } from '/shared/motion.js';
-import { drawAvatar, idlePose, swingPose, paletteOf } from './avatar.js';
-import { glow, paperGrain } from './paper.js';
+import { drawAvatar, idlePose, swingPose, actionPose, paletteOf } from './avatar.js';
+import { glow } from './paper.js';
 import { Camera, Clock, Debris, Floaters, Sfx, clamp, easeOutBack, rand } from './juice.js';
+import { FoldFx } from './fold/fx.js';
+import { PaperGrade } from './fold/forge.js';
+import { createFlock, updateFlock, drawFlock } from './fold/birds.js';
 
 // Solved numerically for a 16:9 view: the near baseline sits just off the
 // bottom edge, the far baseline high on the screen, and the whole court fits
@@ -20,6 +23,15 @@ const CAM = { h: 8, z: -24, pitch: 0.34, focal: 2.05 };
 const INK = '#232733';
 const PAPER = '#f8f2e2';
 const ACCENT = '#e4572e';
+const GOLD = '#ffc94d';
+
+/** A score bug has one line, not a phone book; keep the surname initial. */
+function compactName(name) {
+  const parts = String(name || '').replace(/["“”]/g, '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length === 1) return parts[0].toUpperCase();
+  return `${parts[0].toUpperCase()} ${parts[parts.length - 1][0].toUpperCase()}.`;
+}
 
 /** Every prop in the scene is a flat polygon: one material, folded. */
 function folded(ctx, pts, fill, stroke = 'rgba(35,39,51,0.4)', width = 0.02) {
@@ -60,7 +72,14 @@ export class TennisGame {
     // Tennis is doubles now: four seats, two a side. The old solo fields stay
     // as aliases so the HUD and the physics keep working.
     this.players = Array.isArray(players) ? players.slice(0, 4) : [];
-    this.match = new TennisMatch({ aiSkill: 0.58, doubles: true, players: this.players });
+    // The constructor serves immediately; collect those opening events and
+    // replay them once the camera and effects exist, so the first speed gun
+    // reading is not silently lost.
+    const opening = [];
+    this.match = new TennisMatch({
+      aiSkill: 0.58, doubles: true, players: this.players,
+      onEvent: (e) => opening.push(e),
+    });
     this.readers = new Map();
     this.reader = this.readerFor(0);
     this.lastPacketBySlot = new Map();
@@ -83,7 +102,7 @@ export class TennisGame {
     this.lastFrame = 0;
     this.audio = null;
     this.chip = false;
-    this.shotArmed = null;      // a shot picked on the phone or with 1–6
+    this.shotArmed = null;      // a shot picked on the phone or with 1–8
     this.shotArmedBySlot = new Map();
     this.shotIndex = 0;
     this.lastAim = { x: 0, y: 0 };
@@ -97,6 +116,21 @@ export class TennisGame {
     this.debris = new Debris();
     this.floaters = new Floaters();
     this.sfx = new Sfx();
+    // The Foldverse layer: data-driven paper effects, a print-shop grade and
+    // a small flock of pigeons that use the nav grid instead of a sine wave.
+    this.fold = new FoldFx({ seed: 11, limit: 560 });
+    this.gradeFx = new PaperGrade({ seed: 23, grain: 0.14, vignette: 0.18 });
+    this.pigeons = createFlock({
+      count: 5,
+      minX: -12.5,
+      maxX: 12.5,
+      minZ: -17,
+      maxZ: 17,
+      cell: 1.35,
+      seed: 17,
+      speed: 2.2,
+      blocked: (x, z) => Math.abs(x) < 6.4 && Math.abs(z) < 13.8,
+    });
     this.paused = false;
     this.intro = 1.8;
     this.pointFlash = 0;
@@ -104,8 +138,21 @@ export class TennisGame {
     this.crowdHype = 0;
     this.pointSide = null;
     this.ballSquash = 0;
+    // The extra show-court motion: paper shockwaves at contact, speed lines on
+    // the heavy shots, a trembling net and a readable pace line.
+    this.impactRings = [];
+    this.speedLines = 0;
+    this.netRipple = 0;
+    this.serveFlash = 0;
+    this.serveAnim = 0;
+    this.serveAt = -9;
+    this.serveBy = null;
+    this.lastPace = null;
 
     this.match.onEvent = (e) => this.handleEvent(e);
+    // Keep the opening serve until the intro card has cleared, otherwise the
+    // first speed-gun reading is painted behind it and never read.
+    this.openingEvents = opening;
     // Read-only QA handle, like the race mode's.
     window.__tennis = this;
 
@@ -140,7 +187,7 @@ export class TennisGame {
       else if (k === 't') this.toggleHand();
       else if (k === 'e') this.usePowerup();
       else if (k === 'c') this.reader.recentre();
-      else if (/^[1-6]$/.test(k)) this.armShot(SHOTS[['flat', 'topspin', 'slice', 'lob', 'drop', 'smash'][Number(k) - 1]].id);
+      else if (/^[1-8]$/.test(k)) this.armShot(SHOTS[SHOT_ORDER[Number(k) - 1]].id);
     };
     this.onKeyUp = (e) => {
       const k = e.key.toLowerCase();
@@ -244,7 +291,7 @@ export class TennisGame {
     this.flash(next === 'right' ? 'RIGHT HAND' : 'LEFT HAND');
   }
 
-  /** Arm a specific shot: on the phone, with 1–6, or with the chip key. */
+  /** Arm a specific shot: on the phone, with 1–8, or with the chip key. */
   armShot(shot, slot = 0) {
     if (!shot || !SHOTS[shot]) return;
     this.shotArmedBySlot.set(slot, shot);
@@ -315,8 +362,10 @@ export class TennisGame {
       const grade = perfect ? 'PERFECT' : 'GOOD';
       const stroke = e.stroke === 'backhand' ? 'BACKHAND' : 'FOREHAND';
       const shot = SHOTS[e.kind]?.label.toUpperCase() || 'DRIVE';
-      const who = e.name && e.seat !== 0 ? `${e.name.toUpperCase()} · ` : '';
-      this.grade = { text: `${who}${stroke} · ${shot}`, sub: `${grade} · ${e.speedKmh || 0} km/h${e.assist ? ' · ASSIST' : ''}`, at: this.time, side: e.early ? 'early' : '', perfect };
+      const who = e.name && e.seat !== 0 ? `${compactName(e.name)} · ` : '';
+      const mph = e.speedMph ?? Math.round((e.speedKmh || 0) / 1.609);
+      this.lastPace = { mph, kmh: e.speedKmh || Math.round(mph * 1.609), kind: e.kind, at: this.time };
+      this.grade = { text: `${who}${stroke} · ${shot}`, sub: `${grade} · ${mph} MPH · ${e.speedKmh || 0} KM/H${e.assist ? ' · ASSIST' : ''}`, at: this.time, side: e.early ? 'early' : '', perfect };
       const heat = e.streak || 0;
       if (heat >= 3) {
         const tag = heat >= 5 ? 'BLAZING' : 'ON FIRE';
@@ -337,19 +386,64 @@ export class TennisGame {
 
       // Impact: a shove to the camera, four frames of frozen time and a spray
       // of the same paper the ball is made of.
-      this.cam.bump(perfect ? 0.42 : 0.26);
-      this.clock.hitstop(perfect ? 0.055 : 0.032);
+      const pace = clamp(((e.speed || 30) - 22) / 24, 0.15, 1);
+      this.cam.bump((perfect ? 0.46 : 0.26) + pace * 0.22);
+      this.clock.hitstop(perfect ? 0.065 : 0.032 + pace * 0.018);
+      if (perfect || pace > 0.65) this.clock.slowmo(0.35, 0.1 + pace * 0.12);
+      this.speedLines = Math.max(this.speedLines, pace);
+      this.netRipple = 1;
       if (at) {
+        // A perfect strike folds the air: a crease boom with ink and stars.
+        // A normal hit just kicks up paper dust, so perfect still reads as
+        // the louder moment.
+        if (perfect) {
+          this.fold.burst('creaseBoom', at.x, at.y, { scale: 1.15, amount: 1.15 });
+          this.fold.burst('tornEdge', at.x, at.y, { scale: 0.9, amount: 0.7 });
+          this.gradeFx.punch({ flash: 0.14, streaks: 0.8, ink: 0.22, registration: 0.55 });
+        } else {
+          this.fold.burst('dust', at.x, at.y, { scale: 0.9 + pace * 0.5, amount: 0.8 });
+          this.gradeFx.punch({ flash: 0.05, streaks: pace * 0.45, ink: 0.08 });
+        }
+        this.impactRings.push({ x: at.x, y: at.y, life: 0.52, max: 0.52, color: perfect ? GOLD : ACCENT, pace });
         this.debris.burst(at.x, at.y, {
-          count: perfect ? 16 : 9,
-          speed: perfect ? 300 : 190,
-          colors: ['#fdfcf6', '#f8f2e2', ACCENT],
+          count: perfect ? 20 : 9 + Math.round(pace * 10),
+          speed: (perfect ? 300 : 190) + pace * 120,
+          colors: ['#fdfcf6', '#f8f2e2', ACCENT, GOLD],
           size: [2, 5.5],
           gravity: 260,
         });
         this.debris.burst(at.x, at.y, { count: 1, speed: 0, colors: ['rgba(228,87,46,0.65)'], size: [10, 10], gravity: 0, life: [0.28, 0.28], shape: 'ring' });
         this.ballSquash = 1;
         if (perfect) this.floaters.add(at.x, at.y - 26, 'PERFECT', { color: ACCENT, size: Math.max(16, this.w * 0.018) });
+      }
+    } else if (e.type === 'serve') {
+      // A serve has no wind-up state in the rules (the ball launches from the
+      // point reset), so the figure plays the toss/follow-through beat here,
+      // after the launch. The timing still matches the ball leaving the hand.
+      this.serveAnim = 0.9;
+      this.serveAt = this.time;
+      this.serveBy = e.by;
+      // The speed gun appears with the serve, not just after a rally hit.
+      const mph = e.speedMph ?? Math.round((e.speedKmh || 0) / 1.609);
+      this.lastPace = { mph, kmh: e.speedKmh || Math.round(mph * 1.609), kind: 'serve', at: this.time };
+      this.grade = {
+        text: e.by === 0 ? 'YOUR SERVE' : 'RIVAL SERVE',
+        sub: `${mph} MPH · ${e.speedKmh || 0} KM/H`,
+        at: this.time,
+        side: e.by === 0 ? 'info' : 'lose',
+        perfect: false,
+      };
+      this.serveFlash = 1;
+      this.netRipple = 0.55;
+      this.sound('hit', true);
+      this.cam.bump(0.22);
+      if (b) {
+        const p = this.project(b.x, b.y, b.z);
+        if (p) {
+          this.impactRings.push({ x: p.x, y: p.y, life: 0.4, max: 0.4, color: GOLD, pace: 0.7 });
+          this.fold.burst('starPop', p.x, p.y, { amount: 1.2, scale: 1.1 });
+          this.gradeFx.punch({ flash: 0.14, streaks: 0.5 });
+        }
       }
     } else if (e.type === 'token') {
       this.tokenPulse = 1;
@@ -359,6 +453,7 @@ export class TennisGame {
       this.cam.bump(0.3);
       this.clock.hitstop(0.04);
       if (at) {
+        this.fold.burst('paperFirework', at.x, at.y, { amount: 0.7, scale: 0.85 });
         this.debris.burst(at.x, at.y, {
           count: 20, speed: 260, colors: [power.color, '#fdfcf6', '#ffd45e'], size: [2.4, 6], gravity: 120,
         });
@@ -389,12 +484,27 @@ export class TennisGame {
       if (won) {
         this.clock.slowmo(0.35, 0.55);
         this.debris.confetti(this.w, this.h, 80);
+        this.fold.burst('confetti', this.w / 2, this.h * 0.14, { amount: 1.7, scale: 1.2 });
+        this.fold.burst('paperFirework', this.w * 0.5, this.h * 0.34, { amount: 1.1 });
+        this.gradeFx.punch({ flash: 0.28, color: '#fff3cf', streaks: 1, ink: 0.34, registration: 0.7 });
+      } else {
+        this.gradeFx.punch({ flash: 0.08, color: '#e8c6c0', ink: 0.45 });
       }
-      this.grade = { text: won ? 'YOUR POINT' : 'RIVAL POINT', at: this.time, side: won ? 'win' : 'lose' };
+      const pace = this.lastPace;
+      this.grade = {
+        text: won ? 'YOUR POINT' : 'RIVAL POINT',
+        sub: pace ? `LAST BALL ${pace.mph} MPH · ${pace.kmh} KM/H` : undefined,
+        at: this.time,
+        side: won ? 'win' : 'lose',
+      };
     } else if (e.type === 'over') {
       this.ended = true;
       this.overTimer = 1.6;
       this.debris.confetti(this.w, this.h, 140);
+      this.fold.burst('confetti', this.w / 2, this.h * 0.1, { amount: 3, scale: 1.4 });
+      this.fold.burst('paperFirework', this.w * 0.3, this.h * 0.28, { amount: 1.4 });
+      this.fold.burst('paperFirework', this.w * 0.72, this.h * 0.22, { amount: 1.4 });
+      this.gradeFx.punch({ flash: 0.4, color: '#fff6dc', streaks: 1, ink: 0.5, registration: 0.8 });
       this.clock.slowmo(0.4, 0.8);
       this.crowdHype = 1;
     }
@@ -459,16 +569,39 @@ export class TennisGame {
     this.crowdHype = Math.max(0, this.crowdHype - raw * 0.8);
     this.ballSquash = Math.max(0, this.ballSquash - raw * 5);
     this.tokenPulse = Math.max(0, this.tokenPulse - raw * 3);
+    this.speedLines = Math.max(0, this.speedLines - raw * 2.8);
+    this.netRipple = Math.max(0, this.netRipple - raw * 2.4);
+    this.serveFlash = Math.max(0, this.serveFlash - raw * 2);
+    this.serveAnim = Math.max(0, this.serveAnim - raw);
+    for (const ring of this.impactRings) ring.life -= raw;
+    this.impactRings = this.impactRings.filter((ring) => ring.life > 0);
     this.zoom += (1 + this.pointFlash * 0.04 - this.zoom) * Math.min(1, raw * 7);
     this.debris.update(dt || raw * 0.3);
     this.floaters.update(raw);
+    this.fold.update(raw, { floor: this.h * 0.92, width: this.w, height: this.h });
+    this.gradeFx.update(raw);
+    const avoid = this.match.seats?.length
+      ? this.match.seats.map((s) => ({ x: s.x, z: -COURT.length + 2.9, r: 2.4 }))
+      : [{ x: this.match.player.x, z: -COURT.length + 2.9, r: 2.4 }];
+    updateFlock(this.pigeons, raw, { avoid });
 
     if (!this.ended) {
-      this.match.setTilt(this.currentTilt());
-      this.match.step(dt);
-      this.runPhase += dt * (2 + Math.abs(this.match.player.tilt) * 5);
-      this.swingAnim = Math.max(0, this.swingAnim - raw);
-      for (const seat of this.match.seats || []) seat.swingAnim = Math.max(0, (seat.swingAnim || 0) - raw);
+      // The opening card is a real pause: the first serve is still on the
+      // strings when it clears, so its speed reading is current, not a replay
+      // from underneath a rally that already started.
+      if (this.intro <= 0) {
+        if (this.openingEvents) {
+          const opening = this.openingEvents;
+          this.openingEvents = null;
+          const serve = opening.find((e) => e.type === 'serve');
+          if (serve) this.handleEvent(serve);
+        }
+        this.match.setTilt(this.currentTilt());
+        this.match.step(dt);
+        this.runPhase += dt * (2 + Math.abs(this.match.player.tilt) * 5);
+        this.swingAnim = Math.max(0, this.swingAnim - raw);
+        for (const seat of this.match.seats || []) seat.swingAnim = Math.max(0, (seat.swingAnim || 0) - raw);
+      }
     } else if (this.overTimer > 0) {
       this.overTimer -= raw;
       if (this.overTimer <= 0 && this.onEnd) {
@@ -561,24 +694,27 @@ export class TennisGame {
     this.drawLines();
     this.drawTokens();
     this.drawForeground();
+    drawFlock(ctx, this.pigeons, this.project, this.time);
 
     const seats = this.match.seats?.length ? this.match.seats : null;
     if (seats) {
       // Far team first, then the net and the ball, then the near team: the
       // same painter's order as before, with two figures a side.
       for (const seat of seats.filter((x) => x.slot >= 2)) {
-        this.drawPlayer(seat.x, 9.2, seat.avatar || this.rival, true, (seat.swingAnim || 0) > 0, seat);
+        this.drawPlayer(seat.x, COURT.length - 2.7, seat.avatar || this.rival, true, (seat.swingAnim || 0) > 0, seat);
       }
       this.drawNet();
       this.drawBall();
+      this.drawImpactFx();
       for (const seat of seats.filter((x) => x.slot < 2)) {
-        this.drawPlayer(seat.x, -8.7, seat.avatar || this.avatar, false, (seat.swingAnim || 0) > 0, seat);
+        this.drawPlayer(seat.x, -COURT.length + 2.9, seat.avatar || this.avatar, false, (seat.swingAnim || 0) > 0, seat);
       }
     } else {
-      this.drawPlayer(this.match.ai.x, 9.4, this.rival, true, false, null);
+      this.drawPlayer(this.match.ai.x, COURT.length - 2.7, this.rival, true, false, null);
       this.drawNet();
       this.drawBall();
-      this.drawPlayer(this.match.player.x, -9.4, this.avatar, false, this.swingAnim > 0, null);
+      this.drawImpactFx();
+      this.drawPlayer(this.match.player.x, -COURT.length + 2.9, this.avatar, false, this.swingAnim > 0, null);
     }
     this.debris.draw(ctx, (p) => p.shape !== 'card');
     this.floaters.draw(ctx);
@@ -588,14 +724,13 @@ export class TennisGame {
     // camera settles underneath it.
     this.debris.draw(ctx, (p) => p.shape === 'card');
 
-    // Light and tooth: a soft corner vignette plus the same paper grain the
-    // flight renderer uses, so both games look like the same material.
-    const vig = ctx.createRadialGradient(w / 2, h * 0.5, Math.min(w, h) * 0.36, w / 2, h * 0.5, Math.max(w, h) * 0.78);
-    vig.addColorStop(0, 'rgba(30,26,22,0)');
-    vig.addColorStop(1, 'rgba(30,26,22,0.22)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, w, h);
-    paperGrain(ctx, 0, 0, w, h, 0.22);
+    // The Foldverse effects sit over the world but under the HUD: shards and
+    // ink the same way, then the print-shop grade over the whole frame.
+    this.fold.draw(ctx);
+
+    // The Forge grade owns the vignette and the paper tooth now; putting a
+    // second grain pass underneath made the court darker than the other games.
+    this.gradeFx.draw(ctx, w, h, { source: this.canvas });
 
     this.drawHud();
     this.drawGrade();
@@ -622,7 +757,7 @@ export class TennisGame {
     ctx.fillText('FIRST FOLD', w / 2, h * 0.3 + rise);
     ctx.font = `600 ${Math.round(w * 0.014)}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
     ctx.fillStyle = 'rgba(253,246,231,0.85)';
-    ctx.fillText('first to seven games · swing the phone', w / 2, h * 0.3 + rise + Math.max(20, w * 0.03));
+    ctx.fillText('first to four games · swing the phone', w / 2, h * 0.3 + rise + Math.max(20, w * 0.03));
     ctx.restore();
   }
 
@@ -1044,10 +1179,12 @@ export class TennisGame {
       ctx.lineTo(tr.x + (br.x - tr.x) * t, tr.y + (br.y - tr.y) * t);
       ctx.stroke();
     }
-    // Tape + posts.
+    // Tape + posts. The tape bows when a shot clips it, then settles.
+    const rip = this.netRipple;
+    const bow = Math.sin(this.time * 28) * rip * Math.max(4, 10 * ((tl.s || 40) * 0.003));
     ctx.beginPath();
     ctx.moveTo(tl.x, tl.y);
-    ctx.lineTo(tr.x, tr.y);
+    ctx.quadraticCurveTo((tl.x + tr.x) / 2, (tl.y + tr.y) / 2 - bow, tr.x, tr.y);
     ctx.strokeStyle = PAPER;
     ctx.lineWidth = Math.max(3, 0.07 * ((tl.s || 40)));
     ctx.stroke();
@@ -1088,28 +1225,74 @@ export class TennisGame {
     ctx.fill();
     ctx.restore();
 
+    const moving = seat ? Math.abs(seat.vx || 0) > 0.25 : Math.abs(this.match.player.tilt || 0) > 0.08;
     let pose = idlePose(this.time, {
-      lean: (far ? -1 : 1) * 0.12 + Math.sin(this.time * 1.6 + (far ? 2 : 0)) * 0.05,
-      legs: far ? this.time * 1.4 : this.runPhase,
+      lean: (far ? -1 : 1) * 0.12 + Math.sin(this.time * 1.6 + (far ? 2 : 0)) * 0.05 + (seat?.lean || 0),
+      legPhase: moving ? (far ? this.time * 8.4 : this.runPhase * 2.4) : 0,
       racket: true,
+      ready: !swinging,
     });
     if (far) {
       // The rival leans toward the ball, always ready.
-      const lean = Math.max(-1, Math.min(1, (this.match.ball.x - x) * 0.3));
+      const lean = Math.max(-1, Math.min(1, (this.match.ball.x - x) * 0.3 + (seat?.lean || 0)));
       pose = { ...pose, lean, armR: -0.35 + Math.sin(this.time * 2.2) * 0.12, armL: 0.4 };
     }
     // Both teams swing: the far pair used to stand still through every return,
     // which made a doubles point look like the ball hitting a cardboard cutout.
+    if (!swinging) {
+      // A racket-ready stance, not the menu idle. Both elbows fold in front of
+      // the chest and the racket head stays visible at the wrist; the split
+      // step's arm track alone left the pair looking T-posed from the TV camera.
+      pose.armR = 0.38;
+      pose.elbowR = 1.62;
+      pose.wristR = -0.18;
+      pose.wristR = -0.35;
+      pose.armL = -0.52;
+      pose.elbowL = 1.5;
+      pose.wristL = 0.1;
+      pose.crouch = Math.max(pose.crouch || 0, 0.22);
+      pose.stance = Math.max(pose.stance || 0, 0.2);
+    }
     if (swinging) {
       const swingT = seat?.swingAnim ? 1 - (seat.swingAnim / 0.42) : 1 - this.swingAnim / 0.42;
-      pose = { ...pose, ...swingPose(clamp(swingT, 0, 1), seat?.swingSide || this.swingSide) };
+      const side = seat?.swingSide === 'backhand' ? -1 : seat?.swingSide === 'forehand' ? 1 : this.swingSide;
+      const kind = seat?.swingKind || (this.chip ? 'slice' : 'flat');
+      pose = { ...pose, ...swingPose(clamp(swingT, 0, 1), side) };
+      if (kind === 'power' || kind === 'smash') {
+        pose = { ...pose, squash: (pose.squash || 0) * 1.45, lean: pose.lean * 1.28 };
+      } else if (kind === 'chip') {
+        pose = { ...pose, armR: pose.armR * 0.75, lean: pose.lean * 0.55 };
+      }
+    } else if (!far && this.match.ball.live && this.match.ball.vz < 0) {
+      // A live return starts with a split-step lean toward the incoming ball,
+      // not a mannequin waiting for the ball to arrive. A genuinely wide ball
+      // gets the authored lunge: low hips, a reach step, racket still out.
+      const read = clamp((this.match.ball.x - x) * 0.45, -0.24, 0.24);
+      pose = { ...pose, lean: pose.lean + read, armR: pose.armR - Math.abs(read) * 0.4 };
+      if (Math.abs(this.match.ball.x - x) > 1.6) {
+        const lunge = actionPose('lunge', 0.32, { yaw: far ? -2.42 : 2.42, racket: true });
+        pose = { ...pose, crouch: Math.max(pose.crouch, lunge.crouch), stance: lunge.stance, stepL: lunge.stepL, lean: pose.lean + lunge.lean * 0.55, armR: lunge.armR, elbowR: lunge.elbowR };
+      }
+    }
+    const serving = this.serveAnim > 0 && (far ? this.serveBy === 1 : this.serveBy === 0);
+    if (!swinging && serving) {
+      const serve = actionPose('serve', Math.min(0.9, this.time - this.serveAt), {
+        yaw: far ? -2.42 : 2.42,
+        racket: true,
+      });
+      pose = { ...pose, ...serve };
     }
 
+    // Seat-aware identity so a doubles pair with the same display name gets
+    // its own spring/crease history.
+    pose.rigKey = `${seat?.slot ?? (far ? 'far' : 'near')}:${seat?.name || avatar?.handle || avatar?.name || 'player'}`;
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(scale, -scale);
     drawAvatar(ctx, avatar, pose, scale, far);
     ctx.restore();
+
+    if (swinging) this.drawSwingArc(p, scale, seat);
 
     // Racket on fire: a heat glow, folded tongues and a label.
     if (seat && seat.streak >= 3) this.drawRacketFire(seat, p, scale);
@@ -1132,6 +1315,23 @@ export class TennisGame {
       ctx.fillText(label, p.x, boxY);
       ctx.restore();
     }
+  }
+
+  /** A paper arc left by the racket, wider and brighter on the heavy shots. */
+  drawSwingArc(p, scale, seat) {
+    const { ctx } = this;
+    const kind = seat?.swingKind || this.shotArmed || 'flat';
+    const side = seat?.swingSide === 'backhand' ? -1 : 1;
+    const age = 1 - ((seat?.swingAnim || this.swingAnim) / 0.42);
+    const power = kind === 'power' || kind === 'smash' ? 1.35 : kind === 'chip' ? 0.65 : 1;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - age) * 0.55;
+    ctx.strokeStyle = kind === 'power' ? GOLD : PAPER;
+    ctx.lineWidth = Math.max(2, scale * (0.035 + power * 0.018));
+    ctx.beginPath();
+    ctx.ellipse(p.x + side * scale * 0.26, p.y - scale * 1.26, scale * (0.32 * power), scale * (0.52 + power * 0.08), side * 0.4, -1.4, 1.2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Flames off the racket once a player has returned three in a row. */
@@ -1297,6 +1497,51 @@ export class TennisGame {
         ctx.fillText(power.short, 0, s * 0.42);
         ctx.restore();
       }
+    }
+  }
+
+  /** Contact shockwaves and pace streaks: the court reacting to the hit. */
+  drawImpactFx() {
+    const { ctx, w, h } = this;
+    if (!this.impactRings.length && this.speedLines <= 0.01) return;
+    const latest = this.impactRings[this.impactRings.length - 1];
+    ctx.save();
+    for (const ring of this.impactRings) {
+      const p = 1 - ring.life / ring.max;
+      const r = 9 + p * (38 + ring.pace * 54);
+      ctx.globalAlpha = Math.max(0, 1 - p) * 0.8;
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = Math.max(1.5, 4 * (1 - p));
+      ctx.beginPath();
+      ctx.ellipse(ring.x, ring.y, r, r * 0.42, Math.sin(this.time * 2) * 0.12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(ring.x, ring.y, r * 0.55, r * 0.22, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (latest && this.speedLines > 0.01) {
+      const cx = latest.x;
+      const cy = latest.y;
+      ctx.globalAlpha = this.speedLines * 0.5;
+      ctx.strokeStyle = PAPER;
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2 + this.time * 3;
+        const inner = 16 + this.speedLines * 18;
+        const outer = inner + 50 + this.speedLines * 90;
+        ctx.lineWidth = i % 3 ? 1.2 : 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner * 0.55);
+        ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer * 0.55);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    if (this.serveFlash > 0) {
+      const g = ctx.createRadialGradient(w / 2, h * 0.5, 0, w / 2, h * 0.5, Math.max(w, h) * 0.6);
+      g.addColorStop(0, `rgba(255,201,77,${this.serveFlash * 0.14})`);
+      g.addColorStop(1, 'rgba(255,201,77,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
     }
   }
 
@@ -1552,7 +1797,7 @@ export class TennisGame {
       ctx.globalAlpha = hint * 0.92;
       ctx.font = `700 12px "Baloo 2", ui-rounded, system-ui, sans-serif`;
       ctx.textAlign = 'left';
-      const hintText = '← → tilt    SPACE swing    1–6 shot    E powerup    T hand';
+      const hintText = '← → tilt    SPACE swing    1–8 shot    E powerup    T hand';
       const hw = ctx.measureText(hintText).width + 22;
       ctx.beginPath();
       ctx.roundRect(pad, h - pad - 30, hw, 26, 10);
@@ -1567,27 +1812,55 @@ export class TennisGame {
   drawGrade() {
     if (!this.grade) return;
     const age = this.time - this.grade.at;
-    if (age > 1.1) return;
+    // A speed-gun line needs long enough to actually be read, not just seen.
+    if (age > 1.7) return;
     const { ctx, w, h } = this;
     const pop = easeOutBack(clamp(age / 0.16, 0, 1));
-    const alpha = Math.max(0, 1 - Math.max(0, age - 0.55) / 0.55);
-    const y = h * 0.66 - age * 18;
+    const alpha = Math.max(0, 1 - Math.max(0, age - 0.85) / 0.85);
+    const y = h * 0.54 - age * 18;
     const perfect = this.grade.perfect;
+    const maxW = w * 0.84;
+    let titleSize = Math.round(w * 0.027);
+    const titleFont = (size) => `800 ${size}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(w / 2, y);
     ctx.scale(pop, pop);
     ctx.textAlign = 'center';
-    ctx.font = `800 ${Math.round(w * 0.028)}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    ctx.font = titleFont(titleSize);
+    while (titleSize > 11 && ctx.measureText(this.grade.text).width > maxW) {
+      titleSize -= 1;
+      ctx.font = titleFont(titleSize);
+    }
+    let subSize = Math.round(w * 0.021);
+    const subFont = (size) => `700 ${size}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+    if (this.grade.sub) {
+      ctx.font = subFont(subSize);
+      while (subSize > 9 && ctx.measureText(this.grade.sub).width > maxW) {
+        subSize -= 1;
+        ctx.font = subFont(subSize);
+      }
+    }
+    ctx.font = titleFont(titleSize);
+    const titleW = ctx.measureText(this.grade.text).width;
+    ctx.font = subFont(subSize);
+    const subW = this.grade.sub ? ctx.measureText(this.grade.sub).width : 0;
+    const plateW = Math.min(maxW + 22, Math.max(titleW, subW) + 22);
+    const plateH = titleSize * 1.05 + (this.grade.sub ? subSize * 1.6 : 0) + 16;
+    ctx.fillStyle = 'rgba(20,12,32,0.42)';
+    ctx.beginPath();
+    ctx.roundRect(-plateW / 2, -titleSize * 0.95 - 5, plateW, plateH, 10);
+    ctx.fill();
+    ctx.font = titleFont(titleSize);
     ctx.strokeStyle = 'rgba(20,12,32,0.4)';
     ctx.lineWidth = 5;
     ctx.strokeText(this.grade.text, 0, 0);
     ctx.fillStyle = perfect ? ACCENT : '#fdf6e7';
     ctx.fillText(this.grade.text, 0, 0);
     if (this.grade.sub) {
-      ctx.font = `700 ${Math.round(w * 0.013)}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-      ctx.fillStyle = 'rgba(253,246,231,0.78)';
-      ctx.fillText(this.grade.sub, 0, Math.round(w * 0.026));
+      ctx.font = subFont(subSize);
+      ctx.fillStyle = 'rgba(253,246,231,0.82)';
+      ctx.fillText(this.grade.sub, 0, Math.round(titleSize * 0.95 + subSize * 0.3));
     }
 
     if (perfect) {

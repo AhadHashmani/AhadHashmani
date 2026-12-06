@@ -6,13 +6,22 @@
  * refresh keeps you signed in.
  */
 import { PALETTES, SPECIES, drawAvatar, idlePose } from './avatar.js';
+import { isPlaceholderName } from '../shared/athlete-looks.js';
+import { resetPaperMotion } from './paper-motion.js';
 import { FoldLoader, playFoldTransition } from './fold.js';
 import { startArt } from './hero.js';
 import { pun, nextPun, rotatePun } from './puns.js';
 import { TennisGame } from './tennis.js';
 import { FlightGame } from './flight.js';
 import { RaceGame } from './race.js';
-import { RIVAL_NAMES } from '/shared/race.js';
+import { IslesGame } from './isles.js';
+import { HoopsGame } from './hoops.js';
+import { DeskGolfGame } from './desk-golf.js';
+import { DeskHockeyGame } from './desk-hockey.js';
+import { initKaleydo, openKaleydo, closeKaleydo, stopKaleydo } from './kaleydo.js';
+import { RIVAL_NAMES } from '/shared/rivals.js';
+import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
+import { achievementCountLabel, achievementPercent, achievementProgressText } from './achievements.js';
 
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'paper-league-token';
@@ -27,6 +36,10 @@ const state = {
   game: null,
   flight: null,
   race: null,
+  isles: null,
+  hoops: null,
+  golf: null,
+  hockey: null,
   mode: 'tennis',
   draft: null,
   rival: null,
@@ -47,19 +60,31 @@ async function api(path, { method = 'GET', body, auth = false } = {}) {
 /* ── views ──────────────────────────────────────────────────────────────── */
 
 function show(view) {
-  for (const name of ['lobby', 'locker', 'court', 'sky', 'race']) {
+  for (const name of ['lobby', 'locker', 'court', 'sky', 'race', 'isles', 'hoops', 'golf', 'hockey', 'kaleydo']) {
     const el = $(`view-${name}`);
     if (el) el.hidden = name !== view;
   }
-  const playing = view === 'court' || view === 'sky' || view === 'race';
+  const playing = view === 'court' || view === 'sky' || view === 'race' || view === 'isles' || view === 'hoops'
+    || view === 'golf' || view === 'hockey';
   document.body.classList.toggle('playing', playing);
+  document.body.classList.toggle('kaleido-open', view === 'kaleydo');
+  // The copied Kaleydo app stops when its frame leaves the screen: its audio and
+  // clocks must not run behind the lobby. Its own view keeps the frame alive.
+  if (view !== 'kaleydo') stopKaleydo();
   if (!playing) {
     stopAll();
     setPaused(false);
+    // Leaving a game must hand the phone back too. Otherwise a controller keeps
+    // the last game's pad (and a newcomer is told the old mode on arrival).
+    if (state.mode !== 'lobby') {
+      state.mode = 'lobby';
+      state.socket?.emit('command', { type: 'mode', mode: 'lobby' });
+    }
   }
   for (const [btn, name] of [[$('nav-lobby'), 'lobby'], [$('nav-locker'), 'locker']]) {
     if (btn) btn.classList.toggle('sel', view === name);
   }
+  if (view === 'locker') state.lockerAt = performance.now();
   window.scrollTo(0, 0);
 }
 
@@ -73,14 +98,14 @@ function show(view) {
 function setPaused(on) {
   const overlay = $('pause');
   if (!overlay) return;
-  const game = state.game || state.flight || state.race;
+  const game = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
   if (on && !game) return;
   state.paused = Boolean(on && game);
   overlay.hidden = !state.paused;
-  const target = state.game || state.flight || state.race;
+  const target = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
   target?.setPaused?.(state.paused);
   if (state.paused) {
-    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : 'match';
+    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : state.mode === 'isles' ? 'Paper Isles run' : state.mode === 'hoops' ? 'three-point contest' : state.mode === 'golf' ? 'office putt' : state.mode === 'hockey' ? 'air hockey match' : 'match';
     $('pause-sub').textContent = `Your ${label} is holding its place.`;
   }
 }
@@ -91,6 +116,10 @@ function stopAll() {
   stopGame();
   stopFlight();
   stopRace();
+  stopIsles();
+  stopHoops();
+  stopGolf();
+  stopHockey();
 }
 
 /** The court is fixed below the top bar, whose height is not a constant. */
@@ -101,7 +130,7 @@ function measureChrome() {
 
 /* ── avatar rendering ───────────────────────────────────────────────────── */
 
-function paintAvatar(canvas, avatar, time, scale = null) {
+function paintAvatar(canvas, avatar, time, scale = null, extra = {}) {
   const ctx = canvas.getContext('2d');
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
@@ -151,7 +180,33 @@ function paintAvatar(canvas, avatar, time, scale = null) {
   ctx.save();
   ctx.translate(w / 2, floor);
   ctx.scale(px, -px);
-  drawAvatar(ctx, avatar, idlePose(time), px, false);
+  drawAvatar(ctx, avatar, idlePose(time, extra), px, false);
+  ctx.restore();
+}
+
+/** A small settled/celebrating portrait for the result card. The same rig,
+ * colour and number as the locker, so a win is still your player's win. */
+function paintResultAthlete(avatar, celebrate = false) {
+  const canvas = $('result-avatar');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(44, rect.width || 74);
+  const h = Math.max(58, rect.height || 92);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const s = Math.min(w / 1.55, h / 2.05);
+  ctx.save();
+  ctx.translate(w / 2, h * 0.94);
+  ctx.scale(s, -s);
+  // Results reuse the same settled locker pose. A celebration here made the
+  // card a second action clip and changed the silhouette from the player the
+  // locker had just shown.
+  const pose = idlePose(celebrate ? 1.4 : 1.1, { yaw: 0.2 });
+  drawAvatar(ctx, avatar || playerAvatar(), pose, s, false);
   ctx.restore();
 }
 
@@ -186,16 +241,71 @@ function setPresence(phones) {
   // A phone that joins mid-run still needs to know which game it is holding.
   if (arriving) announceMode(state.mode);
   const el = $('presence');
-  if (!el) return;
-  if (!state.phones.length) {
-    el.textContent = 'No phones connected — the keyboard works too.';
-    el.classList.remove('live');
+  if (el) {
+    if (!state.phones.length) {
+      el.textContent = state.mode === 'hoops'
+        ? 'No phones connected — connect a phone to shoot.'
+        : 'No phones connected — the keyboard works too.';
+      el.classList.remove('live');
+    } else {
+      el.classList.add('live');
+      el.textContent = state.phones
+        .map((p) => `P${(p.slot ?? 0) + 1}${p.handle ? ` ${p.handle}` : ''}`)
+        .join(' · ');
+    }
+  }
+
+  // A shootout is a two-phone mode. Phones often join after the court is on
+  // screen (scan the QR, then look up), so rebuild a not-yet-started shootout
+  // with the current seats rather than locking in a lonely one-player roster.
+  if (state.mode === 'hoops' && state.hoops) {
+    state.hoops.setPhoneAvailable(state.phones.some((p) => Number.isInteger(p.slot)));
+  }
+  // Air hockey seats its second human at kick-off. A second phone that joins
+  // while the table is already open gets a fresh face-off, not a spectator seat.
+  if (state.mode === 'hockey' && state.hockey && arriving
+    && state.phones.filter((p) => Number.isInteger(p.slot)).length >= 2
+    && state.hockey.players.length < 2) {
+    startHockey();
+    toast('Player 2 seated · face-off');
+  }
+  const hoops = state.mode === 'hoops' ? state.hoops : null;
+  // Before the first practice release there is no round to protect; a phone
+  // that joins now can still be seated. After that, a late seat waits for the
+  // next match rather than replacing a player mid-gesture.
+  const freshPractice = hoops?.session?.state === 'practice'
+    && hoops.session.practiceLeft === hoops.session.practiceShots
+    && !hoops.session.heldBall
+    && !hoops.session.pending.length;
+  if (hoops && !hoops.hasPhone && freshPractice) {
+    // The only controller left before the first practice release. Return to
+    // the start card (which will wait for a phone) instead of leaving an
+    // unplayable practice clock on screen.
+    const keepMoney = hoops.moneyRack;
+    startHoops();
+    if (state.hoops && Number.isInteger(keepMoney)) {
+      state.hoops.moneyRack = keepMoney;
+      state.hoops.session.setMoneyRack(keepMoney);
+      state.hoops.buildMoneyRacks();
+    }
     return;
   }
-  el.classList.add('live');
-  el.textContent = state.phones
-    .map((p) => `P${(p.slot ?? 0) + 1}${p.handle ? ` ${p.handle}` : ''}`)
-    .join(' · ');
+  if (hoops && (hoops.session.state === 'ready' || freshPractice)) {
+    const want = hoopsRoster();
+    const have = hoops.players || [];
+    if (want.length !== have.length || want.some((p, i) => p.slot !== have[i]?.slot)) {
+      const keepMoney = hoops.moneyRack;
+      startHoops();
+      // A phone joining while the court is open must not silently reset the
+      // player's chosen Money Rack.
+      if (state.hoops && Number.isInteger(keepMoney)) {
+        state.hoops.moneyRack = keepMoney;
+        state.hoops.session.setMoneyRack(keepMoney);
+        state.hoops.buildMoneyRacks();
+      }
+      if (freshPractice && state.phones.length) toast('Phone joined — start practice again');
+    }
+  }
 }
 
 /* ── socket ─────────────────────────────────────────────────────────────── */
@@ -218,7 +328,10 @@ function connectSocket() {
     state.profile = { ...state.profile, ...profile };
     renderProfile();
     loadTable();
-    toast(nextPun('toast'));
+    const fresh = profile.newAchievements || [];
+    toast(fresh.length
+      ? `Achievement stamped: ${fresh.map((a) => a.name).join(', ')}`
+      : nextPun('toast'));
   });
 }
 
@@ -237,8 +350,8 @@ async function loadProfile() {
   }
 }
 
-function defaultAvatar() {
-  return { species: 'crane', palette: 0, number: 7, hand: 'right', name: 'Rookie' };
+function defaultAvatar(handle = 'Rookie') {
+  return { species: 'crane', palette: 0, number: 7, hand: 'right', name: handle || 'Rookie' };
 }
 
 function renderAuth() {
@@ -246,23 +359,38 @@ function renderAuth() {
   $('auth-panel').hidden = signedIn;
   $('profile-panel').hidden = !signedIn;
   $('guest-note').hidden = signedIn;
+  const accountLink = $('nav-account');
+  if (accountLink) accountLink.textContent = signedIn ? 'Account' : 'Sign in';
   if (signedIn) renderProfile();
 }
 
 function renderProfile() {
   const profile = state.profile;
   if (!profile) return;
-  state.draft = { ...profile.avatar };
+  // The account handle is the printed shirt name; the avatar's stored name may
+  // be an old species label or 'Rookie'. Keep a genuinely custom shirt name.
+  const storedName = String(profile.avatar?.name || '').trim();
+  const placeholder = isPlaceholderName(storedName);
+  state.draft = {
+    ...profile.avatar,
+    handle: profile.handle,
+    name: placeholder || !storedName ? profile.handle : storedName,
+  };
   $('handle-label').textContent = profile.handle;
-  $('level-label').textContent = `LEVEL ${profile.level} · ${profile.xp} XP`;
+  $('level-label').textContent = `LEVEL ${profile.level} / ${profile.maxLevel || 30} · ${profile.xp} XP`;
   renderEditor();
   renderStats();
+  renderAchievements();
 }
 
 function renderStats() {
   const tennis = state.profile?.stats?.tennis?.stats;
   const flight = state.profile?.stats?.flight?.stats;
   const race = state.profile?.stats?.race?.stats;
+  const isles = state.profile?.stats?.isles?.stats;
+  const hoops = state.profile?.stats?.hoops?.stats;
+  const golf = state.profile?.stats?.golf?.stats;
+  const hockey = state.profile?.stats?.hockey?.stats;
   const group = (title, rows) => [
     `<p class="stat-head">${title}</p>`,
     ...rows.map(([label, value]) => `<div class="stat"><span>${label}</span><strong>${value}</strong></div>`),
@@ -284,16 +412,69 @@ function renderStats() {
       ['Podiums', race ? race.podiums : 0],
       ['Best finish', race && race.bestPlace ? `${race.bestPlace}` : '—'],
       ['Races', race ? race.played : 0],
-      ['Planes put down', race ? race.knockouts : 0],
+      ['Eliminations', race ? race.eliminations || 0 : 0],
+    ]),
+    group('Paper Isles', [
+      ['Best run', isles ? isles.bestIslesScore || 0 : 0],
+      ['Hoops flown', isles ? isles.islesRings || 0 : 0],
+      ['Landings', isles ? isles.landings || 0 : 0],
+      ['Best landing', isles && isles.bestLanding ? `${isles.bestLanding}%` : '—'],
+    ]),
+    group('Paper Hoops', [
+      ['Best 3-point contest', hoops ? hoops.bestHoopsScore || 0 : 0],
+      ['Makes', hoops ? hoops.hoopsMakes || 0 : 0],
+      ['Swishes', hoops ? hoops.hoopsSwishes || 0 : 0],
+      ['Best streak', hoops ? `×${hoops.bestHoopsStreak || 0}` : '×0'],
+    ]),
+    group('Desk Mini Golf', [
+      ['Best round', golf && golf.bestGolfStrokes ? `${golf.bestGolfStrokes} strokes` : '—'],
+      ['Best to par', golf && golf.golfRounds ? `${golf.bestGolfRelative > 0 ? '+' : ''}${golf.bestGolfRelative || 0}` : '—'],
+      ['Birdies', golf ? golf.golfBirdies || 0 : 0],
+      ['Rounds', golf ? golf.golfRounds || 0 : 0],
+    ]),
+    group('Desk Air Hockey', [
+      ['Record', hockey ? `${hockey.wins}W – ${hockey.losses}L` : '0W – 0L'],
+      ['Goals for', hockey ? hockey.hockeyGoalsFor || 0 : 0],
+      ['Best match', hockey ? hockey.bestHockeyScore || 0 : 0],
+      ['Shutouts', hockey ? hockey.hockeyShutouts || 0 : 0],
+    ]),
+    group('The shelf', [
+      ['Coins', state.profile?.coins || 0],
+      ['Achievements', achievementCountLabel(state.profile)],
+      ['Tutorials', state.profile?.career?.tutorials || 0],
+      ['Play time', `${Math.floor((state.profile?.career?.seconds || 0) / 3600)}h`],
     ]),
   ].join('');
+}
+
+function renderAchievements() {
+  const el = $('achievement-shelf');
+  if (!el) return;
+  const profile = state.profile;
+  if (!profile) {
+    el.innerHTML = '<p class="fine">Sign in to start stamping the sheet.</p>';
+    return;
+  }
+  const rows = profile.achievements || [];
+  el.innerHTML = `
+    <div class="ach-summary"><b>${achievementCountLabel(profile)}</b> stamped <span>◉ ${profile.coins || 0} coins</span></div>
+    <div class="ach-grid">${rows.map((a) => `
+      <article class="ach ${a.unlocked ? 'on' : ''}" title="${a.desc}">
+        <span class="ach-icon">${a.icon}</span>
+        <div class="ach-copy">
+          <b>${a.name}</b>
+          <small>${a.desc}</small>
+          <div class="ach-bar"><i style="width:${achievementPercent(a)}%"></i></div>
+          <em>${a.unlocked ? 'Stamped' : achievementProgressText(a)}</em>
+        </div>
+      </article>`).join('')}</div>`;
 }
 
 let tableSport = 'tennis';
 
 /** The lobby's leaderboard. Decoration, so a failed fetch is swallowed. */
 async function loadTable(sport = tableSport) {
-  tableSport = sport === 'flight' ? 'flight' : 'tennis';
+  tableSport = ['flight', 'race', 'isles', 'hoops'].includes(sport) ? sport : 'tennis';
   for (const btn of document.querySelectorAll('[data-table]')) {
     btn.classList.toggle('sel', btn.dataset.table === tableSport);
   }
@@ -306,13 +487,17 @@ async function loadTable(sport = tableSport) {
         ? 'No flights logged yet — fold a plane.'
         : tableSport === 'race'
           ? 'No grand prix yet — take a seat.'
-          : 'No matches yet — be the first fold.'}</li>`;
+          : tableSport === 'isles'
+            ? 'No isles runs yet — throw a plane.'
+            : tableSport === 'hoops'
+              ? 'No three-point contests yet — tip off.'
+              : 'No matches yet — be the first fold.'}</li>`;
       return;
     }
     el.innerHTML = rows.map((r, i) => `<li>
         <b>${i + 1}</b>
         <span class="pt-name">${r.handle}</span>
-        <span class="pt-val">${tableSport === 'flight' ? `${r.bestScore} pts` : tableSport === 'race' ? `${r.wins}W · ${r.podiums}P` : `${r.wins}W`}</span>
+        <span class="pt-val">${tableSport === 'flight' || tableSport === 'isles' || tableSport === 'hoops' ? `${r.bestScore} pts` : tableSport === 'race' ? `${r.wins}W · ${r.podiums}P` : `${r.wins}W`}</span>
       </li>`).join('');
   } catch {
     /* the table is decoration: a failed fetch must never break the lobby */
@@ -334,8 +519,12 @@ function renderEditor() {
   }
 
   $('palette-row').innerHTML = PALETTES
-    .map((p, i) => `<button class="swatch ${draft.palette === i ? 'sel' : ''}" data-palette="${i}"
-        style="--sw:${p.paper};--sa:${p.accent}" aria-label="${p.id}"></button>`)
+    .map((p, i) => {
+      const locked = i === 5 && (state.profile?.level || 1) < 5;
+      return `<button class="swatch ${draft.palette === i ? 'sel' : ''} ${locked ? 'locked' : ''}" data-palette="${i}"
+        style="--sw:${p.paper};--sa:${p.accent}" aria-label="${p.id}${i === 5 ? ' — legendary, level 5' : ''}"
+        title="${i === 5 ? 'Legendary Slate · unlocks at level 5' : p.id}">${locked ? '🔒' : ''}</button>`;
+    })
     .join('');
 
   $('name-input').value = draft.name;
@@ -362,7 +551,10 @@ async function saveAvatar() {
     });
     state.profile = profile;
     renderProfile();
-    toast(`Avatar saved. ${nextPun('idle')}`);
+    const fresh = profile.newAchievements || [];
+    toast(fresh.length
+      ? `Achievement stamped: ${fresh.map((a) => a.name).join(', ')}`
+      : `Avatar saved. ${nextPun('idle')}`);
   } catch (err) {
     toast(err.message);
   }
@@ -375,7 +567,11 @@ async function submitAuth(kind) {
   try {
     const { token, profile } = await api(url, {
       method: 'POST',
-      body: { handle, pin, avatar: defaultAvatar() },
+      body: {
+        handle,
+        pin,
+        ...(kind === 'register' ? { avatar: defaultAvatar(handle) } : {}),
+      },
     });
     state.token = token;
     state.profile = profile;
@@ -424,24 +620,27 @@ function rivalAvatar() {
 }
 
 async function playTennis() {
+  // The front door is the shared-athlete court: the look selected in the
+  // locker is the player on the court, in the result card and on the phone.
+  // Kaleydo's own Rush build stays one click away as the arcade variant.
+  resetPaperMotion();
   await ensureRoom();
-  const canvas = $('fold-canvas');
-  $('fold').hidden = false;
-  $('fold-label').textContent = nextPun('fold');
-  await playFoldTransition(canvas, { duration: 1200, target: 'crane' });
-  $('fold').hidden = true;
-
   show('court');
   $('result').hidden = true;
   announceMode('tennis');
   startGame();
 }
 
+function playKaleydoTennis() {
+  resetPaperMotion();
+  openKaleydo('tennis');
+}
+
 async function playRace() {
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
-  $('fold-label').textContent = 'Folding the grid…';
+  $('fold-label').textContent = nextLoadingMessage();
   await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
   $('fold').hidden = true;
 
@@ -455,7 +654,7 @@ async function playFlight() {
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
-  $('fold-label').textContent = nextPun('flight');
+  $('fold-label').textContent = nextLoadingMessage();
   await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
   $('fold').hidden = true;
 
@@ -465,10 +664,91 @@ async function playFlight() {
   startFlight();
 }
 
+async function playIsles() {
+  resetPaperMotion();
+  await ensureRoom();
+  const canvas = $('fold-canvas');
+  $('fold').hidden = false;
+  $('fold-label').textContent = nextLoadingMessage();
+  await playFoldTransition(canvas, { duration: 1200, target: 'plane' });
+  $('fold').hidden = true;
+
+  show('isles');
+  $('result').hidden = true;
+  announceMode('isles');
+  startIsles();
+}
+
+async function playGolf() {
+  resetPaperMotion();
+  await ensureRoom();
+  show('golf');
+  $('result').hidden = true;
+  announceMode('golf');
+  startGolf();
+}
+
+async function playHockey() {
+  resetPaperMotion();
+  await ensureRoom();
+  show('hockey');
+  $('result').hidden = true;
+  announceMode('hockey');
+  startHockey();
+}
+
+async function playHoops() {
+  resetPaperMotion();
+  await ensureRoom();
+  const canvas = $('fold-canvas');
+  $('fold').hidden = false;
+  $('fold-label').textContent = nextLoadingMessage();
+  await playFoldTransition(canvas, { duration: 1200, target: 'crane' });
+  $('fold').hidden = true;
+
+  show('hoops');
+  $('result').hidden = true;
+  announceMode('hoops');
+  if (!state.phones.length && $('presence')) {
+    $('presence').textContent = 'No phones connected — connect a phone to shoot.';
+  }
+  startHoops();
+}
+
 function announceMode(mode) {
-  state.mode = mode === 'flight' ? 'flight' : mode === 'race' ? 'race' : 'tennis';
+  state.mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(mode) ? mode : 'tennis';
   state.socket?.emit('command', { type: 'mode', mode: state.mode });
   if (state.mode === 'flight') state.socket?.emit('command', { type: 'form', form: 'dart', target: 0 });
+  if (state.mode === 'isles') state.socket?.emit('command', { type: 'form', form: 'isles', target: 0 });
+}
+
+/**
+ * Turn connected phones into seats. A guest phone still gets a paper avatar;
+ * otherwise a friend who has not signed in would vanish from the roster.
+ */
+function phoneSeats(limit = 4) {
+  const me = playerAvatar();
+  const roster = state.phones
+    .filter((p) => Number.isInteger(p.slot))
+    .slice(0, limit)
+    .map((p) => {
+      const species = SPECIES[(p.slot + 1) % SPECIES.length];
+      return {
+        slot: p.slot,
+        name: p.handle || p.avatar?.name || (p.slot === 0 ? (me.handle || 'You') : `Player ${p.slot + 1}`),
+        avatar: p.avatar ? { ...p.avatar, handle: p.handle || p.avatar.handle } : (p.slot === 0 ? me : {
+          species: species.id,
+          palette: (p.slot + 1) % PALETTES.length,
+          number: 5 + p.slot,
+          hand: 'right',
+          name: `Player ${p.slot + 1}`,
+        }),
+        human: true,
+      };
+    });
+  if (!roster.length) roster.push({ slot: 0, name: me.handle || 'You', avatar: me, human: true });
+  roster.sort((a, b) => a.slot - b.slot);
+  return roster;
 }
 
 /**
@@ -477,17 +757,7 @@ function announceMode(mode) {
  * other team.
  */
 function tennisRoster() {
-  const me = playerAvatar();
-  const roster = state.phones
-    .filter((p) => p.avatar || p.handle)
-    .slice(0, 4)
-    .map((p, i) => ({
-      slot: Number.isInteger(p.slot) ? p.slot : i,
-      name: p.handle || p.avatar?.name || `Player ${i + 1}`,
-      avatar: p.avatar,
-      human: true,
-    }));
-  if (!roster.length) roster.push({ slot: 0, name: me.handle || 'You', avatar: me, human: true });
+  const roster = phoneSeats(4);
 
   let bot = 0;
   for (const slot of [0, 1, 2, 3]) {
@@ -551,18 +821,7 @@ function stopFlight() {
  * their own viewport and their own controls.
  */
 function raceRoster() {
-  const me = playerAvatar();
-  const roster = state.phones
-    .filter((p) => p.avatar || p.handle)
-    .slice(0, 4)
-    .map((p, i) => ({
-      slot: Number.isInteger(p.slot) ? p.slot : i,
-      name: p.handle || p.avatar?.name || `Player ${i + 1}`,
-      avatar: p.avatar,
-      human: true,
-    }));
-
-  if (!roster.length) roster.push({ slot: 0, name: me.handle || 'You', avatar: me, human: true });
+  const roster = phoneSeats(4);
 
   let bot = 0;
   for (const slot of [0, 1, 2, 3]) {
@@ -598,7 +857,7 @@ function stopRace() {
 }
 
 function finishRace(summary) {
-  state.socket?.emit('match:end', { sport: 'race', result: summary });
+  state.socket?.emit('match:end', { sport: 'race', result: summary, seats: summary.seats || [] });
   const saved = state.profile || state.phones.some((p) => p.handle)
     ? 'Result saved to the logged-in locker.'
     : 'Racing as a guest — sign in to save results.';
@@ -608,6 +867,7 @@ function finishRace(summary) {
   overlay.hidden = false;
   overlay.innerHTML = `
     <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
       <p class="eyebrow">${summary.place === 1 ? 'Grand prix won' : `Finished ${summary.place} of ${summary.of}`}</p>
       <h2>${pun(summary.place === 1 ? 'race' : 'raceLoss', Math.floor(Math.random() * 6))}</h2>
       <p class="scoreline">${summary.place}${['st', 'nd', 'rd', 'th'][Math.min(3, summary.place - 1)]} place</p>
@@ -618,7 +878,8 @@ function finishRace(summary) {
         <div><span>Track</span><strong>${summary.trackName}</strong></div>
         <div><span>Powerups</span><strong>${summary.items}</strong></div>
         <div><span>Wrecked</span><strong>${summary.knockouts}</strong></div>
-        <div><span>Set alight</span><strong>${summary.burned}</strong></div>
+        <div><span>Eliminated</span><strong>${summary.eliminations || 0}</strong></div>
+        <div><span>Sheets left</span><strong>${summary.hp ?? 3}/3</strong></div>
       </div>
       <div class="result-actions">
         <button id="race-again" class="btn primary">Race again</button>
@@ -626,9 +887,374 @@ function finishRace(summary) {
       </div>
       <p class="fine">${saved}</p>
     </div>`;
+  paintResultAthlete(playerAvatar(), summary.place === 1);
   $('race-again').onclick = () => { overlay.hidden = true; playRace(); };
   $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
   setTimeout(() => { loadTable('race'); renderStats(); }, 900);
+}
+
+function startIsles() {
+  stopIsles();
+  try {
+    state.isles = new IslesGame({
+      canvas: $('isles'),
+      socket: state.socket,
+      avatar: playerAvatar(),
+      onEnd: (summary) => finishIsles(summary),
+    });
+  } catch (err) {
+    stopIsles();
+    show('lobby');
+    toast(`Paper Isles could not start: ${err.message}`);
+  }
+}
+
+function stopIsles() {
+  if (state.isles) {
+    state.isles.destroy();
+    state.isles = null;
+  }
+}
+
+/**
+ * Two phones share a shootout, so the roster is the phones themselves: no
+ * paper opponent is invented for a mode where the second seat is a person.
+ */
+function hoopsRoster() {
+  return phoneSeats(2);
+}
+
+function startHoops() {
+  stopHoops();
+  const roster = hoopsRoster();
+  try {
+    state.hoops = new HoopsGame({
+      canvas: $('hoops-canvas'),
+      socket: state.socket,
+      players: roster,
+      avatar: roster[0]?.avatar || playerAvatar(),
+      hasPhone: state.phones.some((p) => Number.isInteger(p.slot)),
+      onEnd: (summary) => finishHoops(summary),
+    });
+  } catch (err) {
+    stopHoops();
+    show('lobby');
+    toast(`Paper Hoops could not start: ${err.message}`);
+  }
+}
+
+function stopHoops() {
+  if (state.hoops) {
+    state.hoops.destroy();
+    state.hoops = null;
+  }
+}
+
+function startGolf() {
+  stopGolf();
+  try {
+    state.golf = new DeskGolfGame({
+      canvas: $('golf-canvas'),
+      socket: state.socket,
+      avatar: playerAvatar(),
+      onEnd: (summary) => finishGolf(summary),
+    });
+  } catch (err) {
+    stopGolf();
+    show('lobby');
+    toast(`Desk Mini Golf could not start: ${err.message}`);
+  }
+}
+
+function stopGolf() {
+  if (state.golf) {
+    state.golf.destroy();
+    state.golf = null;
+  }
+}
+
+function finishGolf(summary) {
+  // The server credits the logged-in phone in this room, else the screen's
+  // account. The round is one long hole, so par or better is the win.
+  const controller = state.phones.find((p) => p.handle) || state.phones[0] || null;
+  const slot = Number.isInteger(controller?.slot) ? controller.slot : 0;
+  const result = {
+    result: summary.relative <= 0 ? 'win' : 'loss',
+    strokes: summary.strokes,
+    par: summary.par,
+    relative: summary.relative,
+    duration: summary.duration,
+    club: summary.club,
+    distance: 63,
+  };
+  state.socket?.emit('match:end', { sport: 'golf', result, seats: [{ slot, result }] });
+
+  const overlay = $('result');
+  overlay.hidden = false;
+  overlay.innerHTML = `
+    <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
+      <p class="eyebrow">The long fold · ${summary.strokes} strokes</p>
+      <h2>${summary.scoreName === 'PAR' ? 'A par on the paper' : summary.scoreName === 'HOLE IN ONE' ? 'One sheet, one stroke' : summary.relative < 0 ? 'Under par, over achiever' : 'The cup is in the boardroom'}</h2>
+      <p class="scoreline">${summary.strokes} strokes · par ${summary.par}</p>
+      <div class="result-stats">
+        <div><span>Route</span><strong>${summary.distance}</strong></div>
+        <div><span>Score</span><strong>${summary.scoreName}</strong></div>
+        <div><span>Last club</span><strong>${summary.club}</strong></div>
+        <div><span>Time</span><strong>${Math.floor(summary.duration / 60)}:${String(summary.duration % 60).padStart(2, '0')}</strong></div>
+      </div>
+      <div class="result-actions">
+        <button id="golf-again" class="btn primary">Tee off again</button>
+        <button id="to-locker" class="btn">Locker</button>
+      </div>
+      <p class="fine">${state.profile || state.phones.some((p) => p.handle)
+        ? 'Round saved to the logged-in locker.'
+        : 'Playing as a guest — the office remembers, the locker does not.'}</p>
+    </div>`;
+  paintResultAthlete(state.golf?.avatar || playerAvatar(), summary.relative <= 0);
+  $('golf-again').onclick = () => {
+    overlay.hidden = true;
+    if (state.golf) state.golf.restart();
+    else playGolf();
+  };
+  $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
+}
+
+function startHockey() {
+  stopHockey();
+  try {
+    state.hockey = new DeskHockeyGame({
+      canvas: $('hockey-canvas'),
+      socket: state.socket,
+      players: phoneSeats(2),
+      onEnd: (summary) => finishHockey(summary),
+    });
+  } catch (err) {
+    stopHockey();
+    show('lobby');
+    toast(`Desk Air Hockey could not start: ${err.message}`);
+  }
+}
+
+function finishHockey(summary) {
+  const [left, right] = summary.score || [0, 0];
+  const resultFor = (mine, theirs) => ({
+    result: mine > theirs ? 'win' : mine < theirs ? 'loss' : 'draw',
+    score: mine,
+    goalsFor: mine,
+    goalsAgainst: theirs,
+    duration: summary.duration,
+  });
+  const roster = state.hockey?.players || [{ slot: 0 }];
+  const seats = roster.slice(0, 2).map((player, index) => ({
+    slot: player.slot,
+    result: resultFor(index === 0 ? left : right, index === 0 ? right : left),
+  }));
+  state.socket?.emit('match:end', {
+    sport: 'hockey',
+    result: seats[0]?.result,
+    seats,
+  });
+  // The profile:update socket event can arrive after this frame; repaint the
+  // shelf once the server has recorded both seats.
+  setTimeout(() => renderStats(), 900);
+}
+
+function stopHockey() {
+  if (state.hockey) {
+    state.hockey.destroy();
+    state.hockey = null;
+  }
+}
+
+function finishHoops(summary) {
+  const players = summary.players || [];
+  const two = players.length > 1;
+  const winner = players[summary.winner] || players[0];
+  const seats = players.map((player, index) => {
+    const draw = Boolean(summary.tie);
+    const won = !draw && (two ? index === summary.winner : summary.score > 0);
+    return {
+      slot: player.slot,
+      result: {
+        result: draw ? 'draw' : won ? 'win' : 'loss',
+        score: player.score,
+        makes: player.makes,
+        attempts: player.attempts,
+        swishes: player.swishes,
+        bestStreak: player.bestStreak,
+        pointsWon: player.score,
+        duration: summary.duration,
+      },
+    };
+  });
+  const base = seats[0]?.result || {
+    result: summary.tie ? 'draw' : summary.score > 0 ? 'win' : 'loss',
+    score: summary.score,
+    makes: summary.makes,
+    attempts: summary.attempts,
+    swishes: summary.swishes,
+    bestStreak: summary.bestStreak,
+    duration: summary.duration,
+  };
+  state.socket?.emit('match:end', { sport: 'hoops', result: base, seats });
+
+  const saved = state.profile || state.phones.some((p) => p.handle)
+    ? 'Contest saved to the logged-in locker.'
+    : 'Shooting as a guest — sign in to save the three-point contest.';
+  const eyebrow = two
+    ? summary.tie ? 'Contest tied' : `${winner?.name || 'P1'} takes the three-point contest`
+    : 'Three-point contest over';
+  const headline = two
+    ? (summary.tie ? 'A draw on the paper' : 'The net found a winner')
+    : summary.score >= 40
+      ? 'One sheet. Forty points.'
+      : summary.score >= 24 ? 'A hot sheet from deep'
+        : summary.score > 0 ? 'Some shots found paper' : 'The iron stayed cold';
+  const expired = summary.endReason === 'time'
+    || (summary.endReason == null && Number(summary.timeLeft) <= 0);
+  const clockLeft = Number(summary.timeLeft ?? 0);
+  const maxAttempts = summary.maxShots * (two ? players.length : 1);
+  // A two-phone contest is a head-to-head: the headline tallies belong to the
+  // winner's own 27-ball card, not a misleading /54 team total. The scorecards
+  // below still show both players.
+  const focus = two ? (winner || players[0]) : null;
+  const focusLabel = two ? (summary.tie ? 'Leader ' : 'Winner ') : '';
+  const tallyPoints = two ? (focus?.score ?? 0) : summary.score;
+  const tallyAttempts = two ? (focus?.attempts ?? 0) : summary.attempts;
+  const tallyMakes = two ? (focus?.makes ?? 0) : summary.makes;
+  const tallyMax = two ? summary.maxShots : maxAttempts;
+  const tallyUnused = Math.max(0, tallyMax - tallyAttempts);
+  const scoreline = two
+    ? players.map((p) => `${p.name} ${p.score}`).join('  ·  ')
+    : `${summary.score} pts earned`;
+  const rows = two
+    ? players.map((p) => `<div><span>${p.name}</span><strong>${p.score} pts</strong></div>`).join('')
+    : '';
+  const accuracy = tallyAttempts ? Math.round((tallyMakes / tallyAttempts) * 100) : 0;
+  const scorecards = players.map((player) => {
+    const stationRows = (player.stations || []).map((station) => {
+      const reached = station.reached ?? station.attempts > 0;
+      return `
+      <div class="hoops-score-row${station.kind === 'splash' ? ' splash' : ''}${reached ? '' : ' not-reached'}">
+        <span>${station.label}${station.kind === 'splash' ? ' · 3PT' : ''}</span>
+        ${reached
+          ? `<b>${station.makes}/${station.attempts}</b><strong>${station.points}</strong>`
+          : '<b>Not reached</b><strong>—</strong>'}
+      </div>`;
+    }).join('');
+    return `<div class="hoops-scorecard">
+      <div class="hoops-scorecard-head"><span>${player.name || 'YOU'}</span><strong>${player.score} PTS</strong></div>
+      <div class="hoops-scorecard-meta">${player.makes}/${player.attempts} makes · ${player.attempts}/${summary.maxShots} attempts</div>
+      <div class="hoops-scorecard-labels"><span>STATION</span><b>MAKES/ATT</b><strong>PTS</strong></div>
+      ${stationRows}
+    </div>`;
+  }).join('');
+
+  const overlay = $('result');
+  overlay.hidden = false;
+  overlay.innerHTML = `
+    <div class="result-card hoops-result">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
+      <p class="eyebrow">${eyebrow}</p>
+      <h2>${headline}</h2>
+      <p class="scoreline">${scoreline}</p>
+      ${expired
+        ? `<p class="hoops-end-reason"><b>Time expired</b><span>${clockLeft.toFixed(1)}s on the clock</span></p>`
+        : summary.endReason === 'shots'
+          ? `<p class="hoops-end-reason shots"><b>${summary.maxShots} attempts used</b><span>${clockLeft.toFixed(1)}s left</span></p>`
+          : ''}
+      <div class="hoops-tallies">
+        <div class="hoops-tally"><span>${focusLabel}Points earned</span><strong>${tallyPoints}</strong></div>
+        <div class="hoops-tally"><span>${focusLabel}Attempts used</span><strong>${tallyAttempts}<em> / ${tallyMax}</em></strong></div>
+        <div class="hoops-tally"><span>${focusLabel}Makes</span><strong>${tallyMakes}<em> / ${tallyAttempts}</em></strong></div>
+      </div>
+      <div class="result-stats">
+        ${rows}
+        <div><span>Accuracy</span><strong>${accuracy}%</strong></div>
+        <div><span>${expired ? 'Horn' : 'Clock'}</span><strong>${expired ? 'Time expired' : `${clockLeft.toFixed(1)}s left`}</strong></div>
+      </div>
+      <div class="result-actions hoops-result-actions">
+        <button id="hoops-again" class="btn primary">Instant rematch</button>
+        <button id="to-locker" class="btn">Locker</button>
+      </div>
+      <div class="result-scorecards">${scorecards}</div>
+      <p class="fine hoops-scorecard-note">Money Rack: ${summary.moneyRack != null ? ['LEFT CORNER', 'LEFT WING', 'TOP OF KEY', 'RIGHT WING', 'RIGHT CORNER'][summary.moneyRack] : '—'} · max ${summary.maxPoints} points · ${tallyAttempts}/${tallyMax} used${tallyUnused ? ` · ${tallyUnused} unused` : ''}${two ? ' · winner card' : ''}</p>
+      <p class="fine">${saved}</p>
+    </div>`;
+  paintResultAthlete(
+    state.hoops?.avatars?.get(focus?.slot) || state.hoops?.avatar || playerAvatar(),
+    !summary.tie && (two || summary.score > 0),
+  );
+  $('hoops-again').onclick = () => {
+    overlay.hidden = true;
+    // Reuse the game object: the session resets every rack and the same
+    // calibrated grip carries into the next practice. No reload, no new lobby.
+    if (state.hoops?.rematch) {
+      state.hoops.rematch();
+      state.hoops.start({ preserveGrip: true });
+    } else {
+      playHoops();
+    }
+  };
+  $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
+  setTimeout(() => { loadTable('hoops'); renderStats(); }, 900);
+}
+
+function finishIsles(summary) {
+  const result = {
+    result: summary.landed ? 'win' : 'loss',
+    mode: summary.mode,
+    score: summary.score,
+    rings: summary.rings,
+    landings: summary.landed ? 1 : 0,
+    bestLanding: summary.landing || 0,
+    distance: summary.distance,
+    duration: summary.time,
+    topSpeed: summary.topSpeed,
+    bestCombo: summary.bestCombo,
+  };
+  // The phone seat owns the run if one is signed in; otherwise the relay
+  // falls back to the signed-in screen's account.
+  // The run belongs to the first signed-in phone, wherever its seat is. A
+  // guest in slot 0 must not swallow a slot-1 account's result.
+  const controller = state.phones.find((p) => p.handle) || state.phones[0] || null;
+  const slot = Number.isInteger(controller?.slot) ? controller.slot : 0;
+  state.socket?.emit('match:end', {
+    sport: 'isles',
+    result,
+    seats: [{ slot, result }],
+  });
+
+  const saved = state.profile || state.phones.some((p) => p.handle)
+    ? 'Run saved to the logged-in locker.'
+    : 'Flying as a guest — sign in to save runs.';
+  const overlay = $('result');
+  overlay.hidden = false;
+  overlay.innerHTML = `
+    <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
+      <p class="eyebrow">${summary.modeLabel} · ${summary.landed ? 'touchdown' : 'run over'}</p>
+      <h2>${pun(summary.landed ? 'win' : 'loss', Math.floor(Math.random() * 6))}</h2>
+      <p class="scoreline">${summary.score} pts</p>
+      <div class="result-stats">
+        <div><span>Hoops</span><strong>${summary.rings}/${summary.ringTotal || '—'}</strong></div>
+        <div><span>Landing</span><strong>${summary.landed ? `${summary.landing}%` : '—'}</strong></div>
+        <div><span>Best combo</span><strong>×${summary.bestCombo}</strong></div>
+        <div><span>Distance</span><strong>${summary.distance} m</strong></div>
+        <div><span>Top speed</span><strong>${summary.topSpeed} km/h</strong></div>
+        <div><span>Time</span><strong>${summary.time}s</strong></div>
+      </div>
+      <div class="result-actions">
+        <button id="isle-again" class="btn primary">Fly again</button>
+        <button id="to-locker" class="btn">Locker</button>
+      </div>
+      <p class="fine">${saved}</p>
+    </div>`;
+  paintResultAthlete(state.isles?.avatar || playerAvatar(), summary.landed);
+  $('isle-again').onclick = () => { overlay.hidden = true; playIsles(); };
+  $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
+  setTimeout(() => { loadTable('isles'); renderStats(); }, 900);
 }
 
 function finishFlight(summary) {
@@ -643,6 +1269,7 @@ function finishFlight(summary) {
   overlay.hidden = false;
   overlay.innerHTML = `
     <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
       <p class="eyebrow">${isBest ? 'New best run' : 'Run logged'}</p>
       <h2>${pun('flight', Math.floor(Math.random() * 9))}</h2>
       <p class="scoreline">${summary.score} pts</p>
@@ -653,6 +1280,7 @@ function finishFlight(summary) {
         <div><span>Item boxes</span><strong>${summary.boxes ?? 0}</strong></div>
         <div><span>Distance</span><strong>${summary.distance} m</strong></div>
         <div><span>Top speed</span><strong>${summary.topSpeed} km/h</strong></div>
+        <div><span>Splashes</span><strong>${summary.waterFalls || 0}</strong></div>
       </div>
       <div class="result-actions">
         <button id="fly-again" class="btn primary">Fly again</button>
@@ -660,6 +1288,7 @@ function finishFlight(summary) {
       </div>
       <p class="fine">${saved}</p>
     </div>`;
+  paintResultAthlete(state.flight?.avatar || playerAvatar(), isBest);
   $('fly-again').onclick = () => { overlay.hidden = true; playFlight(); };
   $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
   setTimeout(() => loadTable(), 900);
@@ -667,25 +1296,36 @@ function finishFlight(summary) {
 
 function finishMatch(summary) {
   const won = summary.winner === 0;
-  state.socket?.emit('match:end', {
-    sport: 'tennis',
-    result: {
-      result: won ? 'win' : 'loss',
-      pointsWon: summary.pointsWon,
-      pointsLost: summary.pointsLost,
-      aces: summary.aces,
-      winners: summary.winners,
-      errors: summary.errors,
-      perfect: summary.perfect,
-      longestRally: summary.longestRally,
-      rival: state.rival?.name || null,
-    },
-  });
+  const result = {
+    result: won ? 'win' : 'loss',
+    pointsWon: summary.pointsWon,
+    pointsLost: summary.pointsLost,
+    aces: summary.aces,
+    winners: summary.winners,
+    errors: summary.errors,
+    perfect: summary.perfect,
+    longestRally: summary.longestRally,
+    revives: summary.revives,
+    duration: summary.duration,
+    rival: state.rival?.name || null,
+  };
+  // Doubles has two humans per side. Both need the win/loss, but only seat 0
+  // receives the single shared stat sheet so aces are not counted twice.
+  const seats = (state.tennisRoster || [])
+    .filter((p) => p.human)
+    .map((p) => ({
+      slot: p.slot,
+      result: p.slot === 0
+        ? result
+        : { result: ((p.slot < 2) === won) ? 'win' : 'loss', duration: summary.duration },
+    }));
+  state.socket?.emit('match:end', { sport: 'tennis', result, seats });
 
   const overlay = $('result');
   overlay.hidden = false;
   overlay.innerHTML = `
     <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
       <p class="eyebrow">${won ? 'Match won' : 'Match lost'}</p>
       <h2>${pun(won ? 'win' : 'loss', Math.floor(Math.random() * 6))}</h2>
       <p class="scoreline">${summary.games[0]} – ${summary.games[1]} games</p>
@@ -703,6 +1343,7 @@ function finishMatch(summary) {
         ? 'Result saved to the logged-in locker.'
         : 'Playing as a guest — sign in to save results.'}</p>
     </div>`;
+  paintResultAthlete(state.game?.avatar || playerAvatar(), won);
   $('rematch').onclick = () => { overlay.hidden = true; playTennis(); };
   $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
   // The result is recorded by the relay, so give it a beat before re-reading.
@@ -726,7 +1367,7 @@ function boot() {
   startArt();
   const loader = new FoldLoader($('boot-fold'), { cycle: 1800 }).start();
   $('boot').hidden = false;
-  const stopBootPuns = rotatePun($('boot-note'), 'boot', 1500);
+  const stopBootPuns = rotateLoading($('boot-note'), 1600);
   rotatePun($('lobby-pun'), 'lobby', 9000);
 
   document.addEventListener('click', (e) => {
@@ -747,14 +1388,25 @@ function boot() {
     if (play) {
       if (play.dataset.play === 'flight') playFlight();
       else if (play.dataset.play === 'race') playRace();
+      else if (play.dataset.play === 'isles') playIsles();
+      else if (play.dataset.play === 'hoops') playHoops();
+      else if (play.dataset.play === 'golf') playGolf();
+      else if (play.dataset.play === 'hockey') playHockey();
+      else if (play.dataset.play === 'tennis-kaleydo') playKaleydoTennis();
       else playTennis();
       return;
     }
     const target = e.target.closest('[data-species],[data-palette],[data-hand]');
     if (!target) return;
     if (target.dataset.species) editDraft({ species: target.dataset.species });
-    else if (target.dataset.palette) editDraft({ palette: Number(target.dataset.palette) });
-    else if (target.dataset.hand) editDraft({ hand: target.dataset.hand });
+    else if (target.dataset.palette) {
+      const index = Number(target.dataset.palette);
+      if (index === 5 && (state.profile?.level || 1) < 5) {
+        toast('Legendary Slate unlocks at level 5. Keep folding.');
+        return;
+      }
+      editDraft({ palette: index });
+    } else if (target.dataset.hand) editDraft({ hand: target.dataset.hand });
   });
 
   $('tab-register').onclick = () => setAuthTab('register');
@@ -768,15 +1420,27 @@ function boot() {
   $('play-tennis').onclick = playTennis;
   $('play-flight').onclick = playFlight;
   $('play-race').onclick = playRace;
+  $('play-isles').onclick = playIsles;
+  $('play-hoops')?.addEventListener('click', playHoops);
+  $('play-golf')?.addEventListener('click', playGolf);
+  $('play-hockey')?.addEventListener('click', playHockey);
   $('open-locker').onclick = () => show('locker');
+  // The Kaleydo tiles and sport tabs live in kaleydo.js; it needs the shell's
+  // view switcher so "← Directory" can hand the screen back.
+  initKaleydo({ show });
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');
   $('back-lobby').onclick = () => { stopAll(); show('lobby'); };
   $('resume').onclick = () => setPaused(false);
   $('pause-quit').onclick = () => { setPaused(false); stopAll(); show('lobby'); };
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('view-kaleydo').hidden) {
+      e.preventDefault();
+      closeKaleydo();
+      return;
+    }
     if (e.key !== 'Escape' && e.key.toLowerCase() !== 'p') return;
-    const game = state.game || state.flight || state.race;
+    const game = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
     if (!game) return;
     e.preventDefault();
     setPaused(!state.paused);
@@ -787,7 +1451,7 @@ function boot() {
   // room to know whether they are winning.
   setInterval(() => {
     if (state.paused || !state.socket?.connected) return;
-    const game = state.game || state.flight || state.race;
+    const game = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
     const hud = game?.hud?.();
     if (hud) state.socket.emit('hud', { mode: state.mode, ...hud });
   }, 220);
@@ -803,7 +1467,15 @@ function boot() {
     requestAnimationFrame(function tick(now) {
       const preview = $('avatar-preview');
       if (preview && !$('view-locker').hidden) {
-        paintAvatar(preview, state.draft || state.profile?.avatar || defaultAvatar(), now / 1000);
+        const since = state.lockerAt ? (now - state.lockerAt) / 1000 : 9;
+        const unfold = Math.min(1, Math.max(0, since / 1.05));
+        paintAvatar(
+          preview,
+          state.draft || state.profile?.avatar || defaultAvatar(),
+          now / 1000,
+          null,
+          unfold < 1 ? { unfold, yaw: 0.16 } : { yaw: 0.16 },
+        );
       }
       requestAnimationFrame(tick);
     });

@@ -22,6 +22,7 @@
  *
  * Units: metres and seconds. +z is ahead of the plane.
  */
+import { RIVAL_NAMES } from './rivals.js';
 
 /**
  * The plane can be re-folded mid-run. Each shape is a trade, drawn on the
@@ -66,6 +67,8 @@ export const SECTORS = [
   { name: 'The Last Fold', sky: 'night', terrain: 'land' },
 ];
 export const GATES_PER_SECTOR = 10;
+/** The frame inside the morph where the hull touches down and control swaps. */
+export const MORPH_HANDOFF = 0.58;
 
 export const PICKUPS = {
   boost: { id: 'boost', label: 'Tailwind', blurb: 'Instant speed', instant: true },
@@ -82,6 +85,11 @@ export const FLIGHT = {
   maxSpeed: 42,
   spacing: 30,        // metres between gates
   ringRadius: 1.55,   // a gate's mouth
+  // Water buoys sit outside the hull so there is a visible channel. These
+  // values are shared with the renderer: the pass line is the buoy line minus
+  // one hull half-width, so a boat that visibly fits is never scored a miss.
+  buoyClearance: 4.4,
+  hullHalfWidth: 2.05,
   alignRange: 26,     // distance at which the plane lines up on a gate
   steer: 6.8,
   gateAhead: 3,
@@ -122,6 +130,7 @@ export class FlightRun {
     this.bestCombo = 0;
     this.ringsPassed = 0;
     this.misses = 0;
+    this.waterFalls = 0;
     this.closest = Infinity;
     this.state = countdown > 0 ? 'countdown' : 'flying';
     this.countdown = countdown;
@@ -172,6 +181,7 @@ export class FlightRun {
     for (let i = 0; i < 3; i += 1) {
       this.rivals.push({
         id: `rival${i + 1}`,
+        name: RIVAL_NAMES[i % RIVAL_NAMES.length],
         x: (this.rng() * 2 - 1) * (FLIGHT.trackHalf - 1),
         y: (this.rng() * 2 - 1) * 1.2,
         z: lo + ((hi - lo) * (i + 0.5)) / 3 + this.rng() * 8,
@@ -310,6 +320,17 @@ export class FlightRun {
     }
   }
 
+  /** The full visual half-width of a water gate, from centreline to buoy. */
+  gateHalfWidth(form = this.currentForm()) {
+    return FLIGHT.ringRadius * form.mouth + FLIGHT.buoyClearance;
+  }
+
+  /** How far the hull centre may sit off the gate line and still fit inside
+   *  the visible buoys. Air rings keep the tighter elemental mouth. */
+  gateMouth(form = this.currentForm()) {
+    return Math.max(1.2, this.gateHalfWidth(form) - FLIGHT.hullHalfWidth);
+  }
+
   /** The gate the HUD points at and the plane lines up on. */
   nextRing() {
     return this.rings.find((r) => !r.passed && r.z > 0) || null;
@@ -369,7 +390,17 @@ export class FlightRun {
       FLIGHT.maxSpeed,
       FLIGHT.cruiseSpeed + this.ringsPassed * 1.1 + this.combo * 0.4,
     );
-    this.speed = base * this.currentForm().speed * this.currentMode().speed * (this.boosting ? 1.35 : 1);
+    // The element's speed trim eases in across the fold. At the instant the
+    // hull touches down the run keeps the exact carry speed it had in the air;
+    // only the finished boat earns the water bonus. Heading is untouched too.
+    const mode = this.currentMode();
+    // Hold the air trim until the hull actually touches down at 0.58, then
+    // ease the water trim in. At the touchdown frame modeSpeed is exactly 1,
+    // so the boat carries the plane's speed across the handoff instead of
+    // losing a slice of it mid-fold.
+    const handoff = clamp((this.morph - MORPH_HANDOFF) / (1 - MORPH_HANDOFF), 0, 1);
+    const modeSpeed = 1 + (mode.speed - 1) * (handoff * handoff * (3 - 2 * handoff));
+    this.speed = base * this.currentForm().speed * modeSpeed * (this.boosting ? 1.35 : 1);
   }
 
   step(dt) {
@@ -397,8 +428,11 @@ export class FlightRun {
 
     const form = this.currentForm();
     const mode = this.currentMode();
+    // Steering authority also blends through the fold, so the paper does not
+    // snap from wings to rudder on the same frame the fold begins.
+    const modeSteer = 1 + (mode.steer - 1) * clamp(this.morph, 0, 1);
     this.plane.x = clamp(
-      this.plane.x + this.plane.tilt * FLIGHT.steer * form.steer * mode.steer * step,
+      this.plane.x + this.plane.tilt * FLIGHT.steer * form.steer * modeSteer * step,
       -FLIGHT.trackHalf,
       FLIGHT.trackHalf,
     );
@@ -425,7 +459,7 @@ export class FlightRun {
       ring.passed = true;
       const offset = Math.abs(this.plane.x - ring.x);
       this.closest = Math.min(this.closest, offset);
-      const mouth = FLIGHT.ringRadius * form.mouth;
+      const mouth = this.mode === 'water' ? this.gateMouth(form) : FLIGHT.ringRadius * form.mouth;
 
       if (offset <= mouth) {
         ring.hit = true;
@@ -456,6 +490,9 @@ export class FlightRun {
         this.misses += 1;
         this.combo = 0;
         this.lives -= 1;
+        // Missing over the harbour puts the boat on its side: this is the
+        // only way the sky gives the Water You Doing? counter a splash.
+        if (this.mode === 'water') this.waterFalls += 1;
         this.onEvent({ type: 'miss', ring, lives: this.lives, offset });
         if (this.lives <= 0) {
           this.state = 'over';
@@ -612,6 +649,7 @@ export class FlightRun {
       misses: this.misses,
       bestCombo: this.bestCombo,
       lives: this.lives,
+      waterFalls: this.waterFalls,
       distance: Math.round(this.travelled),
       duration: Math.round(this.t * 10) / 10,
       topSpeed: Math.round(this.speed * 3.6),

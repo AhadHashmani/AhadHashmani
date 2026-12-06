@@ -22,6 +22,16 @@ test('the track curves both ways, so the road is steered not just held', () => {
   assert.ok(Math.min(...samples) < -0.4);
 });
 
+test('each seat keeps its own steering value on the simulation', () => {
+  const players = roster(4).map((p) => ({ ...p, human: true }));
+  const run = new RaceRun({ rng: seeded(4), players, laps: 1 });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const steer = [0.9, -0.7, 0.4, -0.2];
+  steer.forEach((value, slot) => run.setSteer(slot, value));
+  run.step(1 / 60);
+  assert.deepEqual(run.racers.map((r) => r.steer), steer);
+});
+
 test('the race starts from a countdown and only then moves', () => {
   const run = new RaceRun({ rng: seeded(), players: roster(2) });
   assert.equal(run.state, 'countdown');
@@ -274,9 +284,11 @@ test('a ramp folds the kart into the air and lands it again', () => {
 
 
 test('drift charge has three tiers, and the release pays by tier', () => {
-  assert.equal(driftTierOf(0.4), 0);
+  assert.equal(driftTierOf(0.3), 0);
+  assert.equal(driftTierOf(0.4), 1);
   assert.equal(driftTierOf(0.5), 1);
-  assert.equal(driftTierOf(0.8), 2);
+  assert.equal(driftTierOf(0.7), 2);
+  assert.equal(driftTierOf(0.8), 3);
   assert.equal(driftTierOf(0.95), 3);
 
   const events = [];
@@ -343,4 +355,149 @@ test('a kart sitting in a rival wake gets a slipstream tow, then loses it', () =
     run.step(1 / 60);
   }
   assert.ok(tow.draft < 0.1, `the wake should fade, saw ${tow.draft.toFixed(2)}`);
+});
+
+
+test('a hard hold reaches the second drift tier before the verge', () => {
+  const run = new RaceRun({ rng: seeded(47), players: roster(1), laps: 1 });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = 260;
+  r.x = 0;
+  r.v = 30;
+  run.setSteer(0, 1);
+  for (let i = 0; i < 32; i += 1) run.step(1 / 60);
+  assert.ok(r.driftTier >= 2, `a normal hold should reach tier 2, got ${r.driftTier} at ${r.drift.toFixed(2)}`);
+  assert.ok(Math.abs(r.x) < RACE.halfWidth + 2.2, 'and it should still be on the tarmac');
+});
+
+test('a long hard hold reaches the top drift tier before the verge', () => {
+  const run = new RaceRun({ rng: seeded(48), players: roster(1), laps: 1 });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  r.s = 260;
+  r.x = 0;
+  r.v = 30;
+  run.setSteer(0, 1);
+  for (let i = 0; i < 36; i += 1) run.step(1 / 60);
+  assert.equal(r.driftTier, 3, `a 0.6s hold should reach tier 3, got ${r.driftTier} at ${r.drift.toFixed(2)}`);
+  assert.ok(Math.abs(r.x) < RACE.halfWidth + 0.5, `still on the tarmac, x ${r.x.toFixed(2)}`);
+});
+
+test('a swing in the first half second is a rocket start', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(49), players: roster(1), laps: 1, onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const r = run.racers[0];
+  run.boost(0);
+  assert.ok(events.some((e) => e.type === 'rocket'), 'the launch is a rocket, not a normal swing');
+  assert.ok(r.v >= 9, `the rocket should shove hard, saw ${r.v}`);
+});
+
+test('slipstream never slows a boost or cancels a burn', () => {
+  const runFor = (draft) => {
+    const run = new RaceRun({ rng: seeded(53), players: roster(1), laps: 1 });
+    while (run.state === 'countdown') run.step(1 / 60);
+    const r = run.racers[0];
+    r.s = 300;
+    r.v = 30;
+    r.boostAt = run.t;
+    r.burnUntil = run.t + 3;
+    for (let i = 0; i < 30; i += 1) {
+      r.draft = draft;
+      run.step(1 / 60);
+    }
+    return r.v;
+  };
+  const plain = runFor(0);
+  const towed = runFor(1);
+  assert.ok(Math.abs(towed - plain) < 0.05, `drafting ${towed.toFixed(2)} should equal boosted ${plain.toFixed(2)}`);
+  assert.ok(towed > 25, 'the burn still caps the speed even with a tow');
+});
+
+test('three sheets make a death, a quip and a respawn', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(31), players: roster(2), onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const [me, bot] = run.racers;
+  bot.hp = 1;
+  bot.invulnUntil = -99;
+  run.damage(bot, me, 'smack');
+  assert.equal(bot.deadAt, run.t);
+  assert.equal(bot.hp, 0);
+  assert.equal(me.kills, 1);
+  const death = events.find((e) => e.type === 'death');
+  assert.ok(death, 'the renderer gets a death event');
+  assert.equal(typeof death.quip, 'string');
+  assert.ok(death.quip.length > 0);
+  assert.equal(death.victim, bot.slot);
+  assert.equal(death.slot, me.slot);
+
+  run.t = bot.respawnAt + 0.01;
+  run.step(1 / 60);
+  assert.equal(bot.deadAt, null);
+  assert.equal(bot.hp, RACE.maxHp);
+  assert.ok(events.some((e) => e.type === 'respawn' && e.slot === bot.slot));
+});
+
+test('a configured track stages the Big Fold, freezes the field and resumes', () => {
+  const events = [];
+  const run = new RaceRun({
+    rng: seeded(61), players: roster(1), laps: 1, bigFold: true,
+    onEvent: (e) => events.push(e),
+  });
+  while (run.state === 'countdown') run.step(1 / 60);
+  assert.ok(run.bigFold, 'Harbour has a Big Fold');
+  const racer = run.racers[0];
+  racer.s = run.bigFold.triggerS + 0.1;
+  run.step(1 / 60);
+  assert.ok(events.some((e) => e.type === 'bigfold' && e.phase === 'countdown'), 'countdown starts at the crease');
+  for (let i = 0; i < 230; i += 1) run.step(1 / 60);
+  const foldEvent = events.find((e) => e.type === 'bigfold' && e.phase === 'fold');
+  assert.ok(foldEvent, 'the fold phase is announced');
+  const frozenAt = racer.s;
+  const frozenT = run.t;
+  for (let i = 0; i < 60; i += 1) run.step(1 / 60);
+  assert.equal(racer.s, frozenAt, 'the race does not creep during the fold');
+  assert.ok(run.t > frozenT, 'the cinematic clock still moves');
+  // Hold still through fold, flight and resume; the done tick is allowed to
+  // hand movement back to the racers.
+  let guard = 0;
+  while (run.bigFold.phase !== 'done' && guard < 900) {
+    guard += 1;
+    const before = racer.s;
+    run.step(1 / 60);
+    if (run.bigFold.phase !== 'done') assert.equal(racer.s, before, 'the frozen field cannot creep');
+  }
+  assert.ok(events.some((e) => e.type === 'bigfold' && e.phase === 'flight'), 'the crane flight is announced');
+  assert.ok(events.some((e) => e.type === 'bigfold' && e.phase === 'resume'), 'the resume is announced');
+  assert.ok(events.some((e) => e.type === 'bigfold' && e.phase === 'done'), 'the race comes back');
+  assert.equal(run.bigFold.phase, 'done');
+  const resumedAt = racer.s;
+  for (let i = 0; i < 60; i += 1) run.step(1 / 60);
+  assert.ok(racer.s > resumedAt, 'the race moves again after the fold');
+});
+
+test('a track without a Big Fold config ignores the cinematic flag', () => {
+  const run = new RaceRun({ rng: seeded(62), players: roster(1), track: 'rainbow', bigFold: true, laps: 1 });
+  assert.equal(run.bigFold, null);
+  const volcano = new RaceRun({ rng: seeded(63), players: roster(1), track: 'volcano', bigFold: true, laps: 1 });
+  assert.ok(volcano.bigFold, 'Volcano stages a Big Fold too');
+});
+
+test('kills inside five seconds build the Sheet Disturber multi', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(37), players: roster(4), onEvent: (e) => events.push(e) });
+  while (run.state === 'countdown') run.step(1 / 60);
+  const [me, ...victims] = run.racers;
+  for (const victim of victims) {
+    victim.hp = 1;
+    victim.invulnUntil = -99;
+    run.damage(victim, me, 'shred');
+  }
+  assert.equal(me.kills, 3);
+  assert.equal(me.bestMulti, 3);
+  assert.equal(events.filter((e) => e.type === 'death').length, 3);
+  assert.equal(run.summary(0).eliminations, 3);
+  assert.equal(run.summary(0).bestMulti, 3);
 });

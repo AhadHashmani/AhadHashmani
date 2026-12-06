@@ -22,6 +22,9 @@ import { RaceRun, RACE, ITEMS, TRACKS, LEGS, legAt, legProgress, driftTierOf } f
 import { CIRCUIT } from '/shared/circuit.js';
 import { MotionReader } from '/shared/motion.js';
 import { PALETTES } from './avatar.js';
+import { Hinge } from './paper-motion.js';
+import { FoldFx } from './fold/fx.js';
+import { PaperGrade } from './fold/forge.js';
 
 const INK = '#252a36';
 const PAPER = '#f8f2e2';
@@ -80,6 +83,25 @@ function label(ctx, str, x, y, size, color, align = 'left', weight = 800) {
   ctx.fillText(str, x, y);
 }
 
+/** Greedy word wrap for the death card; Canvas has no text layout of its own. */
+function wrapText(ctx, text, maxWidth, maxLines = 3) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width <= maxWidth || !line) {
+      line = next;
+    } else {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines) break;
+    }
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines;
+}
+
 export class RaceGame {
   constructor({ canvas, socket, players = [], track = 'harbour', onEnd }) {
     this.canvas = canvas;
@@ -91,12 +113,16 @@ export class RaceGame {
     this.run = new RaceRun({
       players,
       track: this.trackId,
+      bigFold: true,
       onEvent: (e) => this.handleEvent(e),
     });
     this.track = this.run.track;
 
     this.readers = new Map();
     this.tilts = new Map();
+    // One damped paper hinge per seat: the body rolls after the steering input
+    // instead of snapping to it, which is what makes the karts feel like card.
+    this.bodyHinges = new Map();
     this.lastPacket = new Map();
     this.keys = { left: false, right: false, drift: false };
     this.mouseTilt = 0;
@@ -105,6 +131,10 @@ export class RaceGame {
     this.particles = [];
     this.sparks = [];
     this.floaters = [];
+    // Foldverse effects and the print grade. The grade's speed lines follow the
+    // fastest seat, so a four-way split still feels like one race.
+    this.fold = new FoldFx({ seed: 37, limit: 620 });
+    this.gradeFx = new PaperGrade({ seed: 41, grain: 0.13, vignette: 0.17, leak: 0.05 });
     this.flash = 0;
     this.shake = 0;
     this.time = 0;
@@ -114,6 +144,10 @@ export class RaceGame {
     this.overShown = false;
     this.audio = null;
     this.overlay = { count: null, value: 0, lap: 0, lapUntil: 0 };
+    this.death = null;
+    this.bigFold = null;
+    this.bigFoldSnapshot = null;
+    this.bigFoldSnapshotting = false;
     this.legBanner = { text: '', sub: '', until: 0, color: ACCENT };
     this.folds = new Map();
     this.legsSeen = new Map(this.run.racers.map((r) => [r.slot, r.leg]));
@@ -279,6 +313,24 @@ export class RaceGame {
     this.run.useItem(slot);
   }
 
+  /** The phone is the second screen: sheets left, place and lap. */
+  hud() {
+    const me = this.run.racer(0);
+    if (!me) return null;
+    const table = this.run.standings();
+    const place = table.find((r) => r.slot === 0)?.place || table.length;
+    const lap = Math.min(this.run.laps, me.lap);
+    const fold = this.run.bigFold?.phase;
+    const folding = fold && fold !== 'idle' && fold !== 'done';
+    return {
+      game: 'race · gp',
+      big: folding ? 'CRANE' : `${Math.max(0, me.hp)}/${me.maxHp}`,
+      small: folding ? 'THE BIG FOLD' : `${place}${['st', 'nd', 'rd', 'th'][Math.min(3, place - 1)]} · ${me.kills || 0} KO`,
+      detail: folding ? 'hold the crease' : `lap ${lap}/${this.run.laps}`,
+      progress: Math.max(0, Math.min(1, (me.s - me.gridS) / (RACE.length * this.run.laps))),
+    };
+  }
+
   /* ── events ────────────────────────────────────────────────────────────── */
 
   handleEvent(e) {
@@ -312,6 +364,35 @@ export class RaceGame {
       this.sound('shred');
       this.float(e.racer, 'SHREDDED', '#5c6b7a');
       this.ashBurst(e.racer, 30);
+      this.fold.burst('tornEdge', this.w / 2, this.h * 0.5, { scale: 1.1, amount: 0.7 });
+      this.gradeFx.punch({ flash: 0.12, streaks: 0.8, ink: 0.2, registration: 0.35 });
+    } else if (e.type === 'damage') {
+      this.float(e.racer, `${e.hp}/${RACE.maxHp} SHEETS`, e.hp === 1 ? ACCENT : '#5c6b7a');
+      if (e.hp === 1) this.shake = Math.max(this.shake, 4);
+    } else if (e.type === 'death') {
+      const killer = e.slot === null ? null : this.run.racer(e.slot)?.name;
+      this.sound('shred');
+      this.sound('smack');
+      this.flash = Math.max(this.flash, 0.35);
+      this.shake = Math.max(this.shake, 14);
+      this.ashBurst(e.racer, 48);
+      this.fold.burst('creaseBoom', this.w / 2, this.h * 0.54, { scale: 1.2, amount: 1.15 });
+      this.fold.burst('inkSplat', this.w / 2, this.h * 0.54, { scale: 1.1, amount: 0.9 });
+      this.fold.burst('paperFirework', this.w * 0.42, this.h * 0.36, { amount: 0.8 });
+      this.gradeFx.punch({ flash: 0.22, color: '#ffd8c4', streaks: 1, ink: 0.55, registration: 0.7 });
+      this.death = {
+        quip: e.quip,
+        victim: e.racer?.name || 'A racer',
+        killer,
+        multi: e.multi || 0,
+        until: this.time + 4.2,
+      };
+      this.socket?.emit('feedback', {
+        type: 'death', quip: e.quip, victim: this.death.victim, killer, multi: this.death.multi,
+        target: Number.isInteger(e.victim) ? e.victim : null,
+      });
+    } else if (e.type === 'respawn') {
+      if (e.slot === 0) this.float(e.racer, 'UNFOLDED', GOLD);
     } else if (e.type === 'lap') {
       if (e.slot === 0) this.sound('lap');
       this.overlay.lap = Math.min(this.run.laps, e.lap);
@@ -322,12 +403,31 @@ export class RaceGame {
         const suffix = e.place === 1 ? 'st' : e.place === 2 ? 'nd' : e.place === 3 ? 'rd' : 'th';
         this.overlay.finish = `FINISH · ${e.place}${suffix}`;
         this.overlay.finishUntil = this.time + 3.2;
+        this.fold.burst('confetti', this.w / 2, this.h * 0.14, { amount: 2.2, scale: 1.2 });
+        this.gradeFx.punch({ flash: e.place === 1 ? 0.3 : 0.14, streaks: 1, registration: 0.5 });
       }
     } else if (e.type === 'over') {
       this.ended = true;
       this.overShown = true;
+      this.fold.burst('confetti', this.w / 2, this.h * 0.12, { amount: 3, scale: 1.35 });
+      this.fold.burst('paperFirework', this.w * 0.3, this.h * 0.3, { amount: 1.2 });
+      this.fold.burst('paperFirework', this.w * 0.72, this.h * 0.24, { amount: 1.2 });
+      this.gradeFx.punch({ flash: 0.34, streaks: 1, ink: 0.25, registration: 0.6 });
     } else if (e.type === 'boost') {
       if (e.slot === 0) this.sound('boost');
+      if (e.slot === 0) {
+        this.fold.burst('starPop', this.w / 2, this.h * 0.9, { amount: 0.8, tint: '#ffc94d' });
+        this.gradeFx.punch({ flash: 0.08, streaks: 0.7 });
+      }
+    } else if (e.type === 'rocket') {
+      if (e.slot === 0) {
+        this.sound('boost');
+        this.sound('drift');
+        this.shake = Math.max(this.shake, 6);
+        this.float(e.racer, 'ROCKET START', GOLD);
+      }
+      this.driftBurst(e.racer, GOLD, 18);
+      this.fold.burst('starPop', this.w / 2, this.h * 0.88, { amount: 1, tint: '#ffc94d' });
     } else if (e.type === 'pad') {
       if (e.slot === 0) {
         this.sound('pad');
@@ -355,6 +455,8 @@ export class RaceGame {
       this.dustBurst(e.racer, e.air > 0.5 ? 24 : 12);
       this.float(e.racer, e.air > 0.5 ? 'BIG AIR' : 'NICE AIR', PAPER);
       if (e.slot === 0) this.shake = Math.max(this.shake, 3);
+    } else if (e.type === 'bigfold') {
+      this.handleBigFold(e);
     } else if (e.type === 'leg') {
       const leg = LEGS.find((l) => l.id === e.leg) || LEGS[0];
               this.folds.set(e.slot, { from: this.lastLegOf(e.slot), to: e.leg, t: 0.85, max: 0.85 });
@@ -370,6 +472,333 @@ export class RaceGame {
         };
       }
     }
+  }
+
+  /**
+   * The Big Fold is a short cinematic between the countdown and the next leg.
+   * The simulation holds still; this method owns the paper theatre: a snapshot
+   * of the old view folds away in strips, a new map sheet irons itself out,
+   * then the four seats cross it as cranes.
+   */
+  handleBigFold(e) {
+    if (e.phase === 'countdown') {
+      // Snapshot before the countdown plate is painted, and paint a world-only
+      // frame so the strips do not carry a duplicate HUD or minimap.
+      if (!this.bigFoldSnapshot) this.captureBigFoldSnapshot();
+      this.bigFold = { phase: 'countdown', value: e.value ?? 3, total: e.total ?? 3, at: this.time };
+      this.sound('count', e.value || 1);
+      return;
+    }
+    if (e.phase === 'fold') {
+      this.bigFold = { phase: 'fold', at: this.time, duration: e.duration || 1.4 };
+      this.shake = Math.max(this.shake, 10);
+      this.sound('leg');
+      this.sound('jump');
+      return;
+    }
+    if (e.phase === 'flight') {
+      this.bigFold = { phase: 'flight', at: this.time, duration: e.duration || 4.2 };
+      this.sound('go');
+      return;
+    }
+    if (e.phase === 'resume') {
+      this.bigFold = { phase: 'resume', at: this.time, duration: e.duration || 0.9 };
+      this.sound('leg');
+      return;
+    }
+    if (e.phase === 'done') {
+      this.bigFold = null;
+      this.bigFoldSnapshot = null;
+    }
+  }
+
+  captureBigFoldSnapshot() {
+    const previous = this.bigFold;
+    this.bigFold = null;
+    this.bigFoldSnapshotting = true;
+    try {
+      this.draw();
+      const snap = document.createElement('canvas');
+      snap.width = this.canvas.width;
+      snap.height = this.canvas.height;
+      snap.getContext('2d').drawImage(this.canvas, 0, 0);
+      this.bigFoldSnapshot = snap;
+    } finally {
+      this.bigFoldSnapshotting = false;
+      this.bigFold = previous;
+    }
+  }
+
+  drawBigFold() {
+    const bf = this.bigFold;
+    if (!bf) return;
+    const { ctx, w, h } = this;
+    const age = this.time - bf.at;
+
+    if (bf.phase === 'countdown') {
+      const pulse = 0.92 + Math.sin(this.time * 6) * 0.08;
+      ctx.save();
+      ctx.fillStyle = 'rgba(14,16,24,0.28)';
+      ctx.fillRect(0, 0, w, h);
+      // Crease rails converge on the fold line, so the warning already looks
+      // like the sheet is being scored.
+      ctx.strokeStyle = 'rgba(255,201,77,0.42)';
+      ctx.lineWidth = 2;
+      for (let i = -3; i <= 3; i += 1) {
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5, h * 0.5);
+        ctx.lineTo(w * (0.5 + i * 0.28), i % 2 ? h * 1.1 : -h * 0.1);
+        ctx.stroke();
+      }
+      panel(ctx, w * 0.18, h * 0.25, w * 0.64, h * 0.3, { fill: 'rgba(24,26,34,0.9)', radius: 16, stroke: GOLD, shadow: 0 });
+      label(ctx, 'THE BIG FOLD', w / 2, h * 0.34, Math.min(32, w * 0.07), GOLD, 'center');
+      label(ctx, 'EVERY SHEET BECOMES A CRANE', w / 2, h * 0.4, Math.min(12, w * 0.025), 'rgba(248,242,226,0.7)', 'center', 700);
+      ctx.save();
+      ctx.translate(w / 2, h * 0.5);
+      ctx.scale(pulse, pulse);
+      label(ctx, String(bf.value), 0, 0, Math.min(120, h * 0.18), PAPER, 'center');
+      ctx.restore();
+      label(ctx, `THE MAP FOLDS IN ${bf.value}`, w / 2, h * 0.59, Math.min(14, w * 0.03), PAPER, 'center', 700);
+      ctx.restore();
+      return;
+    }
+
+    if (bf.phase === 'fold') {
+      const p = clamp(age / (bf.duration || 1.4), 0, 1);
+      // The cinematic takes over the screen: the old world survives only as
+      // the snapshot strips that are being folded away.
+      ctx.fillStyle = '#1c1f28';
+      ctx.fillRect(0, 0, w, h);
+      // New sheet underneath: the old strips shrink and reveal the freshly
+      // ironed course, including the next leg's colours.
+      this.drawMapSheet(w * 0.06, h * 0.16, w * 0.88, h * 0.56, clamp((p - 0.12) / 0.45, 0, 1), p);
+      const snap = this.bigFoldSnapshot;
+      if (snap) {
+        const strips = 12;
+        const sw = w / strips;
+        for (let i = 0; i < strips; i += 1) {
+          const side = i < strips / 2 ? -1 : 1;
+          const local = (i % (strips / 2)) / (strips / 2);
+          const angle = p * Math.PI * (0.38 + local * 0.52);
+          const sx = Math.cos(angle);
+          const toward = -side * p * w * 0.26;
+          const lift = side * Math.sin(angle) * h * 0.2 * (1 - local * 0.35);
+          ctx.save();
+          ctx.translate(i * sw + sw / 2 + toward, h / 2 + lift);
+          ctx.rotate(side * p * 0.13);
+          ctx.scale(Math.max(0.02, Math.abs(sx)), 1);
+          ctx.globalAlpha = Math.max(0, 1 - p * 2.05);
+          ctx.drawImage(snap, (i * snap.width) / strips, 0, snap.width / strips, snap.height, -sw / 2, -h / 2, sw, h);
+          ctx.restore();
+          // A scored edge on each fold, brightest before the sheet closes.
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p * 1.8) * 0.65;
+          ctx.strokeStyle = GOLD;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(i * sw, 0);
+          ctx.lineTo(i * sw + Math.sin(this.time * 5 + i) * sw * 0.2, h);
+          ctx.stroke();
+          ctx.restore();
+        }
+        // The spine of the book: one hard crease down the middle.
+        ctx.save();
+        ctx.globalAlpha = (1 - p) * 0.8;
+        ctx.strokeStyle = GOLD;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(w / 2, 0);
+        ctx.lineTo(w / 2, h);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (p > 0.52) {
+        ctx.save();
+        ctx.globalAlpha = Math.sin(clamp((p - 0.52) / 0.48, 0, 1) * Math.PI) * 0.5;
+        ctx.fillStyle = '#fffdf4';
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+      panel(ctx, w * 0.24, h * 0.7, w * 0.52, h * 0.11, { fill: 'rgba(24,26,34,0.84)', radius: 12, stroke: GOLD, shadow: 0 });
+      label(ctx, 'THE MAP IS FOLDING', w / 2, h * 0.75, Math.min(22, w * 0.048), PAPER, 'center');
+      label(ctx, 'NEW CREASE · NEW LINE', w / 2, h * 0.783, Math.min(10, w * 0.021), 'rgba(248,242,226,0.65)', 'center', 700);
+      return;
+    }
+
+    if (bf.phase === 'flight') {
+      const p = clamp(age / (bf.duration || 4.2), 0, 1);
+      // A clean paper sky: the race is not underneath the new sheet.
+      const paperSky = ctx.createLinearGradient(0, 0, 0, h);
+      paperSky.addColorStop(0, '#7fb9d6');
+      paperSky.addColorStop(0.52, '#cfe6dc');
+      paperSky.addColorStop(1, '#f8f2e2');
+      ctx.fillStyle = paperSky;
+      ctx.fillRect(0, 0, w, h);
+      // A low sun and soft cloud bands keep the new map feeling like paper.
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = GOLD;
+      ctx.beginPath();
+      ctx.arc(w * 0.72, h * 0.16, Math.max(22, w * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,253,244,0.7)';
+      for (let i = 0; i < 3; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(w * (0.2 + i * 0.3), h * (0.22 + i * 0.035), w * 0.14, h * 0.014, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      this.drawMapSheet(w * 0.08, h * 0.44, w * 0.84, h * 0.3, 0.95, p);
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, 'rgba(37,42,54,0.12)');
+      sky.addColorStop(0.58, 'rgba(24,26,34,0.03)');
+      sky.addColorStop(1, 'rgba(24,26,34,0.45)');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+      // Wind lines.
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,253,244,0.2)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 14; i += 1) {
+        const yy = h * (0.14 + i * 0.032) + Math.sin(this.time * 2 + i) * 8;
+        const xx = (this.time * 80 + i * 137) % (w + 160) - 80;
+        ctx.beginPath();
+        ctx.moveTo(xx, yy);
+        ctx.lineTo(xx + 54 + (i % 3) * 20, yy);
+        ctx.stroke();
+      }
+      ctx.restore();
+      const colors = [ACCENT, '#3d5a9b', '#6f8f5f', '#ffc94d'];
+      const cranes = Math.min(6, Math.max(1, this.run.racers.length));
+      const craneTags = [];
+      for (let i = 0; i < cranes; i += 1) {
+        const x = w * (0.5 + (i - (cranes - 1) / 2) * 0.18) + Math.sin(this.time * 0.8 + i * 1.7) * w * 0.035;
+        const y = h * (0.22 + (i % 2) * 0.13 + Math.sin(p * Math.PI) * 0.04) + Math.cos(this.time * 2.2 + i) * 8;
+        const size = Math.min(104, w * 0.17);
+        this.drawCrane(x, y, size, colors[i % colors.length], i, true);
+        const raw = String(this.run.racers[i]?.name || `SEAT ${i + 1}`).replace(/["“”]/g, '').trim().split(/\s+/).filter(Boolean);
+        const tag = raw.length > 1 ? `${raw[0]} ${raw[raw.length - 1][0]}.` : raw[0];
+        craneTags.push({ text: tag.toUpperCase().slice(0, 16), x, y: y + size * 0.76 });
+      }
+      for (const tag of craneTags) {
+        const fs = Math.max(8, w * 0.018);
+        ctx.save();
+        ctx.font = `800 ${fs}px ui-sans-serif, system-ui, sans-serif`;
+        const tw = ctx.measureText(tag.text).width;
+        panel(ctx, tag.x - tw / 2 - 7, tag.y, tw + 14, fs + 9, { fill: 'rgba(24,26,34,0.68)', radius: 5, stroke: 'rgba(255,201,77,0.55)', shadow: 0 });
+        ctx.fillStyle = PAPER;
+        ctx.textAlign = 'center';
+        ctx.fillText(tag.text, tag.x, tag.y + fs + 1);
+        ctx.restore();
+      }
+      panel(ctx, w * 0.25, h * 0.75, w * 0.5, h * 0.1, { fill: 'rgba(24,26,34,0.86)', radius: 12, stroke: GOLD, shadow: 0 });
+      label(ctx, 'CRANE FLIGHT', w / 2, h * 0.795, Math.min(20, w * 0.043), GOLD, 'center');
+      const flightLeft = Math.min(Math.max(1, Math.floor(bf.duration || 4.2)), Math.max(1, Math.ceil((1 - p) * (bf.duration || 4.2))));
+      label(ctx, `FLIGHT ${flightLeft} · HOLD THE CREASE`, w / 2, h * 0.825, Math.min(10, w * 0.021), PAPER, 'center', 700);
+      return;
+    }
+
+    if (bf.phase === 'resume') {
+      const k = clamp(age / (bf.duration || 0.9), 0, 1);
+      ctx.save();
+      ctx.globalAlpha = (1 - k) * 0.78;
+      ctx.fillStyle = '#fffdf4';
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = (1 - k);
+      label(ctx, 'UNFOLD!', w / 2, h * 0.48, Math.min(54, w * 0.12), ACCENT, 'center');
+      label(ctx, 'BACK ON THE LINE', w / 2, h * 0.54, Math.min(12, w * 0.025), '#252a36', 'center', 700);
+      ctx.restore();
+    }
+  }
+
+  /** The new course sheet: a folded-paper map that irons flat under the fold. */
+  drawMapSheet(x, y, w, h, alpha, progress) {
+    if (alpha <= 0.01) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate((1 - progress) * -0.08);
+    ctx.scale(0.86 + progress * 0.14, 0.86 + progress * 0.14);
+    ctx.translate(-w / 2, -h / 2);
+    panel(ctx, 0, 0, w, h, { fill: 'rgba(248,242,226,0.96)', radius: 14, stroke: 'rgba(24,26,34,0.7)', shadow: 0 });
+    // Faint score lines, like the back of a folded poster.
+    ctx.strokeStyle = 'rgba(24,26,34,0.09)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo((w * i) / 4, 0);
+      ctx.lineTo((w * i) / 4, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, (h * i) / 4);
+      ctx.lineTo(w, (h * i) / 4);
+      ctx.stroke();
+    }
+    const pad = 12;
+    // The new sheet is a new crease, not a screenshot of the old route: a
+    // folded, track-specific figure is pressed into the paper. Harbour folds a
+    // broad two-lobed sheet; Volcano folds a tighter three-lobed one.
+    const seed = this.track?.id === 'volcano' ? 1.7 : this.track?.id === 'harbour' ? 0.6 : 1.1;
+    const lobes = this.track?.id === 'volcano' ? 3 : 2;
+    const routeLength = this.map[this.map.length - 1]?.s || RACE.length;
+    const crease = Array.from({ length: 56 }, (_, i) => {
+      const t = (i / 56) * Math.PI * 2;
+      const x = 0.5 + Math.cos(t) * 0.36 + Math.sin(t * 2 + seed) * 0.035;
+      const y = 0.5 + Math.sin(t * lobes) * 0.23 + Math.cos(t + seed) * 0.04;
+      return { s: (i / 56) * routeLength, x: clamp(x, 0.04, 0.96), y: clamp(y, 0.04, 0.96) };
+    });
+    for (const leg of LEGS) {
+      ctx.beginPath();
+      let started = false;
+      for (const p of crease) {
+        if (p.s < leg.from || p.s >= leg.to) continue;
+        const px = pad + p.x * (w - pad * 2);
+        const py = pad + p.y * (h - pad * 2);
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = leg.color;
+      ctx.lineWidth = Math.max(2, w * 0.009);
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(228,87,46,0.8)';
+    ctx.lineWidth = Math.max(1.5, w * 0.005);
+    ctx.beginPath();
+    ctx.moveTo(pad, h - pad);
+    ctx.lineTo(w - pad, pad);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(24,26,34,0.55)';
+    ctx.font = `800 ${Math.max(8, w * 0.025)}px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('PAPER LEAGUE · NEW CREASE', pad, h - 10);
+    ctx.restore();
+  }
+
+  /** A crane folded out of four facets, with the centre forming the flock. */
+  drawCrane(x, y, size, color, index, leader) {
+    const { ctx } = this;
+    const flap = Math.sin(this.time * 8 + index * 1.4) * 0.5 + 0.75;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.sin(this.time * 0.9 + index) * 0.1);
+    ctx.scale(leader ? 1 : 0.78, leader ? 1 : 0.78);
+    // Wings.
+    folded(ctx, [[0, -size * 0.08], [size * 0.82, -size * 0.42 * flap], [size * 0.3, size * 0.08], [size * 0.12, size * 0.16]], shade(color, 1.12));
+    folded(ctx, [[0, -size * 0.08], [-size * 0.82, -size * 0.42 * flap], [-size * 0.3, size * 0.08], [-size * 0.12, size * 0.16]], shade(color, 0.82));
+    // Body and tail.
+    folded(ctx, [[0, -size * 0.2], [size * 0.17, 0], [0, size * 0.13], [-size * 0.17, 0]], '#fffdf4');
+    folded(ctx, [[0, size * 0.08], [size * 0.38, size * 0.38], [0, size * 0.28], [-size * 0.38, size * 0.38]], shade(color, 0.9));
+    // Long trailing legs, the silhouette that makes the fold read as a crane.
+    folded(ctx, [[-size * 0.08, size * 0.17], [-size * 0.24, size * 0.7], [-size * 0.16, size * 0.72], [-size * 0.02, size * 0.2]], '#fffdf4', 'rgba(35,39,51,0.45)', 0.012);
+    folded(ctx, [[size * 0.08, size * 0.17], [size * 0.28, size * 0.66], [size * 0.2, size * 0.69], [size * 0.02, size * 0.2]], '#fffdf4', 'rgba(35,39,51,0.45)', 0.012);
+    // Neck and head.
+    folded(ctx, [[size * 0.08, -size * 0.12], [size * 0.3, -size * 0.62], [size * 0.38, -size * 0.55], [size * 0.2, -size * 0.04]], '#fffdf4');
+    folded(ctx, [[size * 0.3, -size * 0.62], [size * 0.48, -size * 0.67], [size * 0.38, -size * 0.53]], GOLD);
+    ctx.restore();
   }
 
   lastLegOf(slot) {
@@ -514,6 +943,7 @@ export class RaceGame {
       if (racer.human) this.run.setSteer(racer.slot, this.steerOf(racer));
     }
     if (!this.ended) this.run.step(dt);
+    this.updateBodyHinges(dt);
     // Belt and braces: if a state change ever lands without its event, the
     // finish card and the result hand-off must still happen.
     if (this.run.state === 'over' && !this.ended) {
@@ -547,6 +977,10 @@ export class RaceGame {
     this.sparks = this.sparks.filter((s) => s.life > 0).slice(-160);
     for (const f of this.floaters) f.life -= dt;
     this.floaters = this.floaters.filter((f) => f.life > 0);
+    this.fold.update(dt, { floor: this.h * 0.94, width: this.w, height: this.h });
+    this.gradeFx.update(dt);
+    const fastest = Math.max(0, ...this.run.racers.map((r) => (r?.v || 0)));
+    this.gradeFx.streaks = Math.max(this.gradeFx.streaks, clamp((fastest - 22) / 90, 0, 0.3));
 
     // The model only emits a count when the ceiled second changes, which
     // skips the opening 3. Painting the live countdown fixes that and keeps
@@ -563,6 +997,11 @@ export class RaceGame {
     if (this.ended && this.overShown && this.onEnd) {
       this.overShown = false;
       const summary = this.run.summary(0);
+      // RaceGame is the only mode with four independently controlled seats.
+      // Send each seat its own result so a signed-in seat 1–3 gets a career too.
+      summary.seats = this.run.racers
+        .filter((r) => r.human)
+        .map((r) => ({ slot: r.slot, result: this.run.summary(r.slot) }));
       setTimeout(() => {
         if (this.onEnd) this.onEnd(summary);
         this.onEnd = null;
@@ -600,6 +1039,23 @@ export class RaceGame {
 
   /* ── drawing ───────────────────────────────────────────────────────────── */
 
+  bodyHingeFor(key) {
+    let hinge = this.bodyHinges.get(key);
+    if (!hinge) {
+      hinge = new Hinge({ rest: 0, stiffness: 170, length: 0.3, damping: 0.7, limit: 1.2 });
+      this.bodyHinges.set(key, hinge);
+    }
+    return hinge;
+  }
+
+  /** Advance every seat's paper body roll on the simulation clock. */
+  updateBodyHinges(dt) {
+    for (const racer of this.run.racers) {
+      const key = racer?.slot ?? racer?.name ?? 'seat';
+      this.bodyHingeFor(key).step(racer.steer ?? 0, dt);
+    }
+  }
+
   draw() {
     const { ctx, w, h } = this;
     ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
@@ -619,42 +1075,60 @@ export class RaceGame {
     });
 
     // A seat with no racer holds the running order instead of empty paper.
-    if (views.length === 3) {
+    if (views.length === 3 && !this.bigFoldSnapshotting && !this.bigFold) {
       this.drawStandingsCard({ x: w / 2, y: h / 2, w: w / 2, h: h / 2 });
     }
     ctx.restore();
 
-    this.drawOverlay();
+    if (!this.bigFoldSnapshotting && !this.bigFold) {
+      this.drawOverlay();
+      this.drawFloaters();
+    }
     this.drawParticles();
-    this.drawFloaters();
-    if (this.flash > 0) {
+    this.fold.draw(ctx);
+    this.drawBigFold();
+    if (this.flash > 0 && !this.bigFoldSnapshotting) {
       ctx.save();
       ctx.globalAlpha = this.flash;
       ctx.fillStyle = '#ffd9a0';
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
     }
-    this.drawDebug();
+    if (!this.bigFoldSnapshotting) {
+      this.gradeFx.draw(ctx, w, h, { source: this.canvas });
+      this.drawDebug();
+    }
   }
 
   /** F3: the numbers a frame is actually made of. */
   drawDebug() {
     if (!this.debug) return;
     const { ctx, w, h } = this;
-    const line = `FPS ${this.fps.toFixed(0)} · DRAW ${this.frameMs.toFixed(1)}ms · T ${this.run.t.toFixed(1)}s · RACERS ${this.run.racers.length} · VIEWS ${this.views().length} · PARTICLES ${this.particles.length} · SPARKS ${this.sparks.length} · ${this.track.id}`;
+    // Two short lines in the bottom gutter: the speedo and minimap own the
+    // corners, so the readout gets the space between them.
+    const lines = [
+      `FPS ${this.fps.toFixed(0)}  DRAW ${this.frameMs.toFixed(1)}ms  SIM ${this.run.t.toFixed(1)}s`,
+      `RACERS ${this.run.racers.length}  VIEWS ${this.views().length}  P ${this.particles.length}  S ${this.sparks.length}  ${this.track.id.toUpperCase()}`,
+    ];
+    const fs = Math.max(8, Math.round(w * 0.021));
+    const bw = Math.min(w * 0.62, Math.max(200, w * 0.3));
+    const bh = lines.length * (fs + 3) + 8;
+    const bx = (w - bw) / 2;
+    const by = h - bh - 2;
     ctx.save();
-    ctx.font = `600 ${Math.max(9, Math.round(w * 0.011))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    const tw = ctx.measureText(line).width;
-    const bh = Math.max(18, Math.round(w * 0.022));
+    ctx.font = `600 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = 'rgba(12,14,20,0.82)';
-    ctx.fillRect(0, h - bh, Math.min(w, tw + 18), bh);
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 4);
+    ctx.fill();
     ctx.fillStyle = '#a8e6b8';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(line, 9, h - bh / 2 + 0.5);
+    ctx.textBaseline = 'top';
+    lines.forEach((line, i) => ctx.fillText(line, bx + 8, by + 5 + i * (fs + 3)));
     ctx.restore();
   }
 
   drawView(racer, rect, index) {
+    const hideHud = this.bigFoldSnapshotting || Boolean(this.bigFold && this.bigFold.phase !== 'done');
     const { ctx } = this;
     ctx.save();
     ctx.beginPath();
@@ -684,7 +1158,7 @@ export class RaceGame {
     this.drawOwnVehicle(frame, racer);
     ctx.restore();
     ctx.drawImage(this.vignette(rect.w, rect.h), 0, 0, rect.w, rect.h);
-    this.drawViewHud(racer, rect.w, rect.h, index);
+    if (!hideHud) this.drawViewHud(racer, rect.w, rect.h, index);
 
     if (this.legFlash > 0) {
       ctx.save();
@@ -2456,7 +2930,7 @@ export class RaceGame {
   drawRivals(frame, racer) {
     const mine = racer.s;
     const others = this.run.racers
-      .filter((r) => r !== racer)
+      .filter((r) => r !== racer && r.deadAt === null)
       .map((r) => ({ r, d: this.ahead(mine, r.s) }))
       .filter((o) => o.d > 2.6 && o.d < 190)
       .sort((a, b) => b.d - a.d);
@@ -2473,14 +2947,20 @@ export class RaceGame {
       const fold = this.folds.get(r.slot);
       this.ctx.save();
       this.ctx.globalAlpha = clamp((d - 2.6) / 1.2, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
-      if ((r.y || 0) > 0.02 && leg.id === 'road' && !fold) this.drawAirFold(size, r, 0, x, y);
-      else this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false });
+      if ((r.y || 0) > 0.02 && leg.id === 'road' && !fold) this.drawAirFold(size, r, r.steer ?? 0, x, y);
+      else this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false, steer: r.steer ?? 0, drift: r.drift ?? 0 });
       // Name tags are screen furniture, not part of the world: they keep a
       // readable size even when a rival fills half the view.
-      const tag = r.name.slice(0, 9).toUpperCase();
-      const tagSize = clamp(size * 0.26, 8, 14);
+      const tag = r.name.toUpperCase();
+      let tagSize = clamp(size * 0.26, 7, 12);
       this.ctx.font = `700 ${tagSize}px ${FONT}`;
-      const tw = this.ctx.measureText(tag).width;
+      let tw = this.ctx.measureText(tag).width;
+      const maxTagW = Math.max(90, frame.w * 0.82);
+      if (tw > maxTagW) {
+        tagSize = Math.max(7, tagSize * (maxTagW / tw));
+        this.ctx.font = `700 ${tagSize}px ${FONT}`;
+        tw = this.ctx.measureText(tag).width;
+      }
       const tagY = y - size * 1.28 - (r.slot % 2) * (tagSize + 8);
       panel(this.ctx, x - tw / 2 - 4, tagY, tw + 8, tagSize + 6, {
         fill: 'rgba(248,242,226,0.92)', radius: 4, shadow: 0,
@@ -2531,6 +3011,7 @@ export class RaceGame {
   /* ── vehicles ──────────────────────────────────────────────────────────── */
 
   drawOwnVehicle(frame, racer) {
+    if (racer.deadAt !== null) return;
     const { ctx, w, h } = frame;
     const leg = legAt(racer.s);
     const size = Math.min(w, h) * (leg.id === 'air' ? 0.24 : leg.id === 'water' ? 0.26 : 0.235);
@@ -2699,9 +3180,11 @@ export class RaceGame {
       ctx.restore();
       return;
     }
-    if (leg === 'road') ctx.rotate(steer * 0.045 + drift * 0.06);
-    else if (leg === 'air') ctx.rotate(steer * 0.08);
-    else ctx.rotate(steer * 0.06 + Math.sin(this.time * 2.4 + racer.bobPhase) * 0.02);
+    const hingeKey = racer?.slot ?? racer?.name ?? 'seat';
+    const bodySteer = this.bodyHingeFor(hingeKey).angle;
+    if (leg === 'road') ctx.rotate(bodySteer * 0.045 + drift * 0.06);
+    else if (leg === 'air') ctx.rotate(bodySteer * 0.08);
+    else ctx.rotate(bodySteer * 0.06 + Math.sin(this.time * 2.4 + racer.bobPhase) * 0.02);
 
     // Squash and stretch: the sheet compresses on a landing and pulls long
     // under a boost. Presentation only; the physics never sees it.
@@ -3210,6 +3693,13 @@ export class RaceGame {
       }
     }
 
+    // Three sheets of health, drawn as little folded hearts.
+    const hp = Math.max(0, Math.min(RACE.maxHp, Number(racer.hp ?? mine?.hp ?? RACE.maxHp)));
+    const heartSize = Math.max(7, size * 0.72);
+    for (let i = 0; i < RACE.maxHp; i += 1) {
+      label(ctx, '♥', lapX + i * heartSize * 1.2, stripY + size * 2.05, heartSize, i < hp ? '#ffd27a' : 'rgba(248,242,226,0.28)', 'left');
+    }
+
     // Item slot: a drawn icon, a spin while the slot rolls, and a pop on reveal.
     const iw = size * 4.2;
     const ih = size * 2.4;
@@ -3401,6 +3891,42 @@ export class RaceGame {
 
   drawOverlay() {
     const { ctx, w, h } = this;
+    if (this.death && this.time < this.death.until) {
+      const left = this.death.until - this.time;
+      const k = clamp(left / 0.35, 0, 1);
+      const boxW = Math.min(w * 0.86, 540);
+      const innerW = boxW - 28;
+      let quipSize = Math.min(28, h * 0.046);
+      let quipLines = [];
+      // Fit the quip before sizing the card. A one-line 30px sentence runs
+      // straight off a 432px phone-view race, which is exactly where the card
+      // is most useful.
+      for (; quipSize >= 15; quipSize -= 2) {
+        ctx.font = `800 ${quipSize}px ${FONT}`;
+        quipLines = wrapText(ctx, this.death.quip, innerW, 3);
+        if (quipLines.length <= 3) break;
+      }
+      const boxH = Math.max(114, Math.min(h * 0.3, 72 + quipLines.length * quipSize * 1.08));
+      const bx = (w - boxW) / 2;
+      const by = h * 0.1;
+      ctx.save();
+      ctx.globalAlpha = k;
+      panel(ctx, bx, by, boxW, boxH, { fill: 'rgba(24,26,34,0.94)', radius: 14, stroke: ACCENT, shadow: 0 });
+      ctx.fillStyle = ACCENT;
+      ctx.fillRect(bx, by, boxW, 5);
+      label(ctx, 'SENT TO RECYCLING', w / 2, by + 24, Math.min(12, h * 0.022), 'rgba(248,242,226,0.62)', 'center', 800);
+      quipLines.forEach((line, i) => {
+        label(ctx, line, w / 2, by + 48 + i * quipSize * 1.08, quipSize, PAPER, 'center');
+      });
+      let byline = this.death.multi >= 3
+        ? `${this.death.victim} ×${this.death.multi} — SHEET DISTURBER`
+        : this.death.killer
+          ? `${this.death.killer} folded ${this.death.victim}`
+          : `${this.death.victim} ran out of sheet`;
+      if (byline.length > 52) byline = `${byline.slice(0, 49)}…`;
+      label(ctx, byline.toUpperCase(), w / 2, by + boxH - 14, Math.min(10, h * 0.018), 'rgba(248,242,226,0.58)', 'center', 700);
+      ctx.restore();
+    }
     if (this.overlay.value > 0 && this.overlay.count) {
       const k = clamp(this.overlay.value, 0, 1);
       ctx.save();

@@ -248,11 +248,232 @@ function sceneRace(ctx, w, h, t) {
   miniPlane(ctx, w / 2, h * 0.78, Math.min(w, h) * 0.3, t, { tilt: Math.sin(t * 1.6) * 0.12, banner: false });
 }
 
+function sceneIsles(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#b8d6e8', '#f1dfc2', '#f7edd8']);
+  sun(ctx, w * 0.79, h * 0.2, Math.min(w, h) * 0.1, t);
+  clouds(ctx, w, h, h * 0.12, t * 8, 3);
+
+  // The giant desk, then the pop-up book opening on it.
+  facet(ctx, [[0, h * 0.58], [w, h * 0.54], [w, h], [0, h]], {
+    fill: '#c9a877', ink: null, lit: '#ddc093', dim: '#b19060',
+  });
+  const bx = w * 0.5;
+  const by = h * 0.6;
+  const bw = w * 0.46;
+  const bh = h * 0.19;
+  facet(ctx, [[bx - bw / 2, by], [bx, by - bh * 0.32], [bx, by + bh], [bx - bw / 2, by + bh * 0.64]], {
+    fill: '#fffdf6', ink: INK, width: 2.4, lit: '#ffffff', dim: '#e8dcc6',
+  });
+  facet(ctx, [[bx + bw / 2, by], [bx, by - bh * 0.32], [bx, by + bh], [bx + bw / 2, by + bh * 0.64]], {
+    fill: '#fffaf0', ink: INK, width: 2.4, lit: '#ffffff', dim: '#dccfb5',
+  });
+  ctx.strokeStyle = 'rgba(42,43,61,0.14)';
+  ctx.lineWidth = 1.4;
+  for (let i = 1; i <= 4; i += 1) {
+    const y = by + (bh * 0.64 * i) / 5;
+    ctx.beginPath();
+    ctx.moveTo(bx - bw / 2 + 7, y);
+    ctx.lineTo(bx - 8, y - (bh * 0.32 * i) / 5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx + bw / 2 - 7, y);
+    ctx.lineTo(bx + 8, y - (bh * 0.32 * i) / 5);
+    ctx.stroke();
+  }
+
+  // The folded island standing out of the spread.
+  facet(ctx, [[bx - w * 0.15, by + 3], [bx, by - bh * 0.44], [bx + w * 0.15, by + 3], [bx, by + bh * 0.18]], {
+    fill: '#a6d488', ink: INK, width: 2.2, lit: '#bfe3a1', dim: '#7fb265',
+  });
+  facet(ctx, [[bx - w * 0.1, by - bh * 0.1], [bx - w * 0.03, by - bh * 0.42], [bx + w * 0.04, by - bh * 0.08], [bx, by + 2]], {
+    fill: '#e9f3d8', ink: INK, width: 1.6, lit: '#ffffff', dim: '#c8ddb4',
+  });
+  for (const [dx, s] of [[-0.1, 0.8], [0.11, 1], [0.03, 0.6]]) {
+    const x = bx + w * dx;
+    const y = by - bh * 0.1;
+    const size = Math.min(w, h) * 0.05 * s;
+    facet(ctx, [[x, y], [x + size * 0.36, y - size], [x + size * 0.72, y]], {
+      fill: '#6fb267', ink: INK, width: 1.4, lit: '#8fce85', dim: '#4d8b48',
+    });
+    ctx.fillStyle = '#8a6b48';
+    ctx.fillRect(x + size * 0.32, y, size * 0.08, size * 0.28);
+  }
+  facet(ctx, [[bx + w * 0.16, by - bh * 0.02], [bx + w * 0.19, by - bh * 0.26], [bx + w * 0.22, by - bh * 0.02]], {
+    fill: '#fffdf6', ink: INK, width: 1.6, lit: '#ffffff', dim: '#e4d7bd',
+  });
+
+  // The hoops the plane threads, larger as they get closer.
+  for (let i = 0; i < 3; i += 1) {
+    const rx = w * (0.68 + i * 0.1);
+    const ry = h * (0.28 + i * 0.055) + Math.sin(t * 1.2 + i) * 2;
+    const r = Math.min(w, h) * (0.066 + i * 0.024);
+    ctx.save();
+    ctx.strokeStyle = i === 0 ? 'rgba(241,101,47,0.45)' : '#f1652f';
+    ctx.lineWidth = Math.max(2.2, r * 0.17);
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, r * 0.55, r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // A dashed flight line into the first hoop.
+  ctx.save();
+  ctx.setLineDash([4, 5]);
+  ctx.strokeStyle = 'rgba(42,43,61,0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.44, h * 0.44);
+  ctx.quadraticCurveTo(w * 0.56, h * 0.28, w * 0.67, h * 0.29);
+  ctx.stroke();
+  ctx.restore();
+
+  miniPlane(ctx, w * 0.43, h * 0.43 + Math.sin(t * 2) * 3, Math.min(w, h) * 0.32, t, {
+    tilt: Math.sin(t * 1.7) * 0.1,
+    banner: false,
+  });
+}
+
+function sceneHoops(ctx, w, h, t) {
+  // A gym folded from the same warm sheet, with a paper crowd and one orange
+  // iron. The arc is the whole story: a ball leaving a cutout athlete.
+  const wall = ctx.createLinearGradient(0, 0, 0, h);
+  wall.addColorStop(0, '#24283f');
+  wall.addColorStop(0.16, '#e9d8b9');
+  wall.addColorStop(1, '#d4ba93');
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, w, h * 0.15);
+  ctx.fillStyle = '#343a55';
+  ctx.fillRect(0, h * 0.12, w, h * 0.03);
+
+  // Windows full of pale sky, with a folded cloud in each.
+  for (let i = 0; i < 4; i += 1) {
+    const x = w * (0.1 + i * 0.205);
+    const y = h * 0.19;
+    const ww = w * 0.17;
+    const wh = h * 0.1;
+    ctx.fillStyle = i % 2 ? '#b7dce5' : '#cae8ea';
+    ctx.fillRect(x, y, ww, wh);
+    ctx.strokeStyle = 'rgba(42,43,61,0.3)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x, y, ww, wh);
+    facet(ctx, [[x + ww * 0.16, y + wh * 0.62], [x + ww * 0.4, y + wh * 0.38], [x + ww * 0.5, y + wh * 0.62], [x + ww * 0.68, y + wh * 0.48], [x + ww * 0.78, y + wh * 0.64]], {
+      fill: 'rgba(255,253,247,0.7)', ink: null,
+    });
+  }
+
+  ctx.textAlign = 'center';
+  ctx.font = `900 ${Math.round(Math.min(w * 0.052, h * 0.12))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(42,43,61,0.15)';
+  ctx.fillText('PAPER HOOPS', w / 2 + 2, h * 0.35 + 2);
+  ctx.fillStyle = 'rgba(255,253,247,0.55)';
+  ctx.fillText('PAPER HOOPS', w / 2, h * 0.35);
+
+  // Bleachers and a crowd of folded heads.
+  ctx.fillStyle = '#2b3049';
+  ctx.fillRect(0, h * 0.4, w, h * 0.3);
+  for (let row = 0; row < 3; row += 1) {
+    ctx.fillStyle = row % 2 ? '#252a42' : '#303651';
+    ctx.fillRect(0, h * (0.42 + row * 0.07), w, h * 0.05);
+  }
+  const crowdColors = ['#f1652f', '#ffc94d', '#fffdf6', '#8db7c7'];
+  for (let row = 0; row < 3; row += 1) {
+    for (let i = 0; i < 18; i += 1) {
+      const x = (i + 0.5) * w / 18;
+      const y = h * (0.42 + row * 0.07) + Math.sin(t * 1.4 + i * 1.7 + row) * 1.2;
+      if (Math.abs(x - w * 0.5) < w * 0.13 && row > 0) continue;
+      ctx.fillStyle = crowdColors[(i + row) % crowdColors.length];
+      ctx.beginPath();
+      ctx.arc(x, y, Math.min(w, h) * (0.009 + (row % 2) * 0.003), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Court floor, key and free-throw ring in perspective.
+  facet(ctx, [[0, h * 0.58], [w, h * 0.56], [w, h], [0, h]], {
+    fill: '#e6cfa8', ink: null, lit: '#f3e1c2', dim: '#d5ba90',
+  });
+  facet(ctx, [[w * 0.4, h * 0.64], [w * 0.6, h * 0.64], [w * 0.67, h], [w * 0.33, h]], {
+    fill: 'rgba(241,101,47,0.22)', ink: 'rgba(217,75,37,0.6)', width: 1.4,
+  });
+
+  // The backboard, pole and iron.
+  ctx.strokeStyle = '#4e5366';
+  ctx.lineWidth = Math.max(2, h * 0.02);
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, h * 0.61);
+  ctx.lineTo(w * 0.5, h * 0.22);
+  ctx.stroke();
+  facet(ctx, [[w * 0.455, h * 0.24], [w * 0.545, h * 0.24], [w * 0.545, h * 0.37], [w * 0.455, h * 0.37]], {
+    fill: '#fffdf7', ink: INK, width: 2, lit: '#ffffff', dim: '#eadfc9',
+  });
+  facet(ctx, [[w * 0.475, h * 0.27], [w * 0.525, h * 0.27], [w * 0.525, h * 0.34], [w * 0.475, h * 0.34]], {
+    fill: 'transparent', ink: '#f1652f', width: 1.8,
+  });
+  ctx.strokeStyle = '#f1652f';
+  ctx.lineWidth = Math.max(3, h * 0.015);
+  ctx.beginPath();
+  ctx.ellipse(w * 0.5, h * 0.375, w * 0.042, h * 0.012, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,253,247,0.8)';
+  ctx.lineWidth = Math.max(0.8, h * 0.004);
+  for (let i = 0; i < 8; i += 1) {
+    const x = w * 0.48 + i * w * 0.0057;
+    ctx.beginPath();
+    ctx.moveTo(x, h * 0.38);
+    ctx.lineTo(w * 0.5 + (x - w * 0.5) * 0.7, h * 0.43);
+    ctx.stroke();
+  }
+
+  // Arc and ball.
+  ctx.save();
+  ctx.setLineDash([3, 4]);
+  ctx.strokeStyle = 'rgba(42,43,61,0.35)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.31, h * 0.76);
+  ctx.quadraticCurveTo(w * 0.34, h * 0.2, w * 0.5, h * 0.38);
+  ctx.stroke();
+  ctx.restore();
+  const ballT = (t * 0.6) % 1;
+  const bx = w * (0.31 + 0.19 * ballT);
+  const by = h * (0.76 - 2.1 * ballT + 1.35 * ballT * ballT);
+  ctx.fillStyle = '#fffdf7';
+  ctx.beginPath();
+  ctx.arc(bx + 2, by + 2, Math.min(w, h) * 0.042, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f1652f';
+  ctx.beginPath();
+  ctx.arc(bx, by, Math.min(w, h) * 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(42,43,61,0.6)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(bx, by, Math.min(w, h) * 0.04, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // The cutout athlete, feet on the free-throw line.
+  const s = Math.min(w, h) * 0.15;
+  ctx.save();
+  ctx.translate(w * 0.38, h * 0.78);
+  ctx.fillStyle = 'rgba(42,43,61,0.2)';
+  ctx.beginPath();
+  ctx.ellipse(0, 1, s * 0.4, s * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.scale(s, -s);
+  drawAvatar(ctx, { species: 'crane', palette: 1, number: 8 }, idlePose(t, { armR: -1.1, armL: -1.3 }), s, false);
+  ctx.restore();
+}
+
 const SCENES = {
   world: sceneWorld,
   tennis: sceneTennis,
   flight: sceneFlight,
   race: sceneRace,
+  isles: sceneIsles,
+  hoops: sceneHoops,
 };
 
 /**

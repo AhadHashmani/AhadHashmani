@@ -12,8 +12,11 @@
   },
   "dependencies": {
     "express": "^4.21.2",
+    "jolt-physics": "^1.1.2",
     "qrcode": "^1.5.4",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.1",
+    "three": "^0.180.0",
+    "ws": "^8.23.1"
   },
   "engines": {
     "node": ">=22"

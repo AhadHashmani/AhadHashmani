@@ -17,6 +17,11 @@ test('registering creates a solo-profile with an empty record', async () => {
   assert.ok(token.length >= 32);
 });
 
+test('a handle-only registration seeds the printed shirt name', async () => {
+  const { profile } = await accounts.register({ handle: 'phone_fold', pin: '1234' });
+  assert.equal(profile.avatar.name, 'phone_fold');
+});
+
 test('handles are unique and case-insensitive', async () => {
   await assert.rejects(
     accounts.register({ handle: 'PaperFox', pin: '1234' }),
@@ -160,9 +165,242 @@ test('a bad race is a loss and never improves the best finish', async () => {
   assert.equal(profile.rivals.nemesis.losses, 2);
 });
 
+test('paper isles runs live under their own sport and rank on the best run', async () => {
+  const { token } = await accounts.login({ handle: 'paperfox', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  const tennisBefore = account.stats.tennis.stats.played;
+
+  const first = await accounts.recordMatch(account, 'isles', {
+    result: 'win', landed: true, landing: 88, score: 1400, rings: 18,
+    landings: 1, distance: 320, duration: 61,
+  });
+  const i1 = first.stats.isles.stats;
+  assert.equal(i1.played, 1);
+  assert.equal(i1.wins, 1);
+  assert.equal(i1.landings, 1);
+  assert.equal(i1.bestLanding, 88);
+  assert.equal(i1.bestIslesScore, 1400);
+  assert.equal(i1.islesRings, 18);
+
+  const second = await accounts.recordMatch(account, 'isles', {
+    result: 'loss', score: 300, rings: 4, distance: 90, duration: 22,
+  });
+  const i2 = second.stats.isles.stats;
+  assert.equal(i2.played, 2);
+  assert.equal(i2.losses, 1);
+  assert.equal(i2.bestIslesScore, 1400, 'a worse run never lowers the best');
+  assert.equal(i2.islesRings, 22, 'hoops accumulate across runs');
+  assert.equal(i2.landings, 1);
+  assert.equal(second.stats.tennis.stats.played, tennisBefore, 'tennis is untouched');
+
+  const fastBefore = i2.fastLosses || 0;
+  const casual = await accounts.recordMatch(account, 'isles', {
+    mode: 'free', result: 'loss', score: 120, rings: 2, distance: 40, duration: 4,
+  });
+  const i3 = casual.stats.isles.stats;
+  assert.equal(i3.played, 3, 'free flying is still a played run');
+  assert.equal(i3.wins, 1, 'a free-flight crash is not a win');
+  assert.equal(i3.losses, 1, 'a free-flight crash does not dent the record');
+  assert.equal(i3.islesRings, 24, 'free-flight hoops still count');
+  assert.equal(i3.fastLosses, fastBefore, 'a quick casual crash does not stamp a fast loss');
+
+  const rows = await accounts.leaderboard('isles');
+  assert.equal(rows[0].handle, 'paperfox');
+  assert.equal(rows[0].bestScore, 1400);
+  assert.equal(rows[0].landings, 1);
+});
+
 test('the grand prix has its own leaderboard ranking', async () => {
   const rows = await accounts.leaderboard('race');
   assert.ok(rows.length >= 1);
   assert.equal(rows[0].handle, 'paperfox');
   assert.ok(rows[0].podiums >= 1);
+});
+
+test('achievements are stamped from race results, with a coin bounty and progress', async () => {
+  const { token, profile } = await accounts.register({ handle: 'achv', pin: '1234' });
+  assert.equal(profile.achievements.length, 15);
+  assert.equal(profile.achievementCount, 0);
+  assert.equal(profile.achievements.find((a) => a.id === 'first-fold').unlocked, false);
+
+  const account = await accounts.findByToken(token);
+  const won = await accounts.recordMatch(account, 'race', {
+    result: 'win', place: 1, of: 4, hp: 1, eliminations: 2, bestMulti: 3,
+    length: 1200, laps: 2, duration: 91, score: 2400, items: 3, knockouts: 2,
+  });
+  const byId = Object.fromEntries(won.achievements.map((a) => [a.id, a]));
+  assert.equal(byId['first-fold'].unlocked, true);
+  assert.equal(byId['holy-sheet'].unlocked, true, 'a one-HP race win stamps Holy Sheet');
+  assert.equal(byId['sheet-disturber'].unlocked, true, 'three kills in five seconds');
+  assert.equal(byId['fold-blooded'].current, 2);
+  assert.ok(won.coins > 0);
+  assert.ok(won.coinsEarned >= 50);
+  assert.equal(won.career.tutorials, 1);
+
+  const quickLoss = await accounts.recordMatch(account, 'race', {
+    result: 'loss', place: 4, of: 4, duration: 3.5,
+  });
+  assert.equal(quickLoss.career.fastLosses, 1);
+  assert.equal(quickLoss.achievements.find((a) => a.id === 'not-worth-the-paper').unlocked, true);
+});
+
+test('every basic avatar is collectible, and the legendary skin unlocks at level 5', async () => {
+  const { token } = await accounts.register({ handle: 'collector', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  for (const species of ['fox', 'frog', 'rabbit', 'moth', 'tortoise']) {
+    await accounts.updateAvatar(account, { species });
+  }
+  const collected = await accounts.updateAvatar(account, { species: 'crane' });
+  assert.equal(collected.achievements.find((a) => a.id === 'office-supplies').unlocked, true);
+
+  await assert.rejects(
+    accounts.updateAvatar(account, { palette: 5 }),
+    (err) => err.status === 403,
+  );
+  account.xp = 2500; // level 6
+  const legendary = await accounts.updateAvatar(account, { palette: 5 });
+  assert.equal(legendary.achievements.find((a) => a.id === 'fold-digger').unlocked, true);
+  assert.equal(legendary.career.legendarySkins, 1);
+});
+
+test('water splashes and tutorials count from flight and the three first games', async () => {
+  const { token } = await accounts.register({ handle: 'splash', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  const wet = await accounts.recordMatch(account, 'flight', {
+    result: 'loss', score: 20, waterFalls: 10, duration: 42, distance: 300,
+  });
+  assert.equal(wet.career.waterFalls, 10);
+  assert.equal(wet.achievements.find((a) => a.id === 'water-you-doing').unlocked, true);
+  await accounts.recordMatch(account, 'tennis', { result: 'loss', duration: 30 });
+  const allModes = await accounts.recordMatch(account, 'race', { result: 'loss', place: 4, of: 4, duration: 60 });
+  assert.equal(allModes.career.tutorials, 3);
+  assert.equal(allModes.achievements.find((a) => a.id === 'academic-weapon').unlocked, true);
+});
+
+test('a tied hoops shootout is a draw, not a second win', async () => {
+  const { token } = await accounts.register({ handle: 'drawsheet', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  const won = await accounts.recordMatch(account, 'hoops', {
+    result: 'win',
+    score: 12,
+    makes: 3,
+    attempts: 5,
+    swishes: 2,
+    bestStreak: 2,
+    duration: 75,
+  });
+  assert.equal(won.stats.hoops.stats.streak, 1);
+
+  const draw = await accounts.recordMatch(account, 'hoops', {
+    result: 'draw',
+    score: 9,
+    makes: 2,
+    attempts: 6,
+    swishes: 1,
+    bestStreak: 1,
+    duration: 75,
+  });
+  const s = draw.stats.hoops.stats;
+  assert.equal(s.played, 2);
+  assert.equal(s.wins, 1);
+  assert.equal(s.losses, 0);
+  assert.equal(s.streak, 1, 'a draw preserves the live win streak');
+  assert.equal(s.bestHoopsScore, 12);
+});
+
+test('a hoops shootout records makes, swishes and its own leaderboard rank', async () => {
+  const { token } = await accounts.register({ handle: 'shootout', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  const first = await accounts.recordMatch(account, 'hoops', {
+    result: 'win',
+    score: 17,
+    makes: 4,
+    attempts: 7,
+    swishes: 3,
+    bestStreak: 3,
+    duration: 75,
+  });
+  const s = first.stats.hoops.stats;
+  assert.equal(s.played, 1);
+  assert.equal(s.wins, 1);
+  assert.equal(s.bestHoopsScore, 17);
+  assert.equal(s.hoopsMakes, 4);
+  assert.equal(s.hoopsAttempts, 7);
+  assert.equal(s.hoopsSwishes, 3);
+  assert.equal(s.bestHoopsStreak, 3);
+  assert.equal(s.pointsWon, 17);
+  assert.ok(first.coins > 0);
+
+  // A quieter shootout is still logged but never lowers the board score.
+  const second = await accounts.recordMatch(account, 'hoops', {
+    result: 'loss',
+    score: 8,
+    makes: 2,
+    attempts: 9,
+    swishes: 1,
+    bestStreak: 1,
+    duration: 75,
+  });
+  const s2 = second.stats.hoops.stats;
+  assert.equal(s2.bestHoopsScore, 17);
+  assert.equal(s2.wins, 1);
+  assert.equal(s2.losses, 1);
+  assert.equal(s2.hoopsAttempts, 16);
+
+  const rows = await accounts.leaderboard('hoops');
+  assert.equal(rows[0].handle, 'shootout');
+  assert.equal(rows[0].bestScore, 17);
+  assert.equal(rows[0].rings, 4);
+});
+
+test('desk golf and air hockey write their own locker rows', async () => {
+  const { token } = await accounts.register({ handle: 'desk_rounds', pin: '1234' });
+  const account = await accounts.findByToken(token);
+
+  const firstGolf = await accounts.recordMatch(account, 'golf', {
+    result: 'loss', strokes: 21, par: 18, relative: 3, duration: 240,
+  });
+  const g1 = firstGolf.stats.golf.stats;
+  assert.equal(g1.played, 1);
+  assert.equal(g1.losses, 1);
+  assert.equal(g1.golfRounds, 1);
+  assert.equal(g1.golfStrokes, 21);
+  assert.equal(g1.bestGolfStrokes, 21);
+  assert.equal(g1.bestGolfRelative, 3);
+
+  const secondGolf = await accounts.recordMatch(account, 'golf', {
+    result: 'win', strokes: 16, par: 18, relative: -2, duration: 180,
+  });
+  const g2 = secondGolf.stats.golf.stats;
+  assert.equal(g2.played, 2);
+  assert.equal(g2.wins, 1);
+  assert.equal(g2.golfRounds, 2);
+  assert.equal(g2.golfStrokes, 37);
+  assert.equal(g2.bestGolfStrokes, 16);
+  assert.equal(g2.bestGolfRelative, -2);
+  assert.equal(g2.golfBirdies, 1);
+
+  const hockeyWin = await accounts.recordMatch(account, 'hockey', {
+    result: 'win', score: 7, goalsFor: 7, goalsAgainst: 3, duration: 160,
+  });
+  const h1 = hockeyWin.stats.hockey.stats;
+  assert.equal(h1.played, 1);
+  assert.equal(h1.wins, 1);
+  assert.equal(h1.hockeyGoalsFor, 7);
+  assert.equal(h1.hockeyGoalsAgainst, 3);
+  assert.equal(h1.bestHockeyScore, 7);
+  assert.equal(h1.hockeyShutouts, 0);
+
+  const hockeyLoss = await accounts.recordMatch(account, 'hockey', {
+    result: 'loss', score: 2, goalsFor: 2, goalsAgainst: 7, duration: 140,
+  });
+  const h2 = hockeyLoss.stats.hockey.stats;
+  assert.equal(h2.played, 2);
+  assert.equal(h2.wins, 1);
+  assert.equal(h2.losses, 1);
+  assert.equal(h2.hockeyGoalsFor, 9);
+  assert.equal(h2.hockeyGoalsAgainst, 10);
+  assert.equal(h2.bestHockeyScore, 7);
+
+  assert.equal(hockeyLoss.overall.played, 4);
 });

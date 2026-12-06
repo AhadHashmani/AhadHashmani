@@ -124,7 +124,23 @@ export function attachRelay(io) {
 
     socket.on('motion', (data) => forward(socket, 'motion', data));
     socket.on('command', (data) => forward(socket, 'command', data));
-    socket.on('feedback', (data) => forward(socket, 'feedback', data));
+    /**
+     * A hit or death belongs to one seat. A screen packet names that seat in
+     * `target` (or `slot`); route it there instead of buzzing all four phones.
+     * A packet without a target keeps the old broadcast behaviour.
+     */
+    socket.on('feedback', (data = {}) => {
+      const target = Number.isInteger(data.target) ? data.target : (Number.isInteger(data.slot) ? data.slot : null);
+      if (socket.data.role === 'screen' && target !== null) {
+        for (const peer of sockets) {
+          if (peer.data.room === socket.data.room && peer.data.role === 'phone' && peer.data.slot === target) {
+            peer.emit('feedback', { ...data, slot: target, target });
+          }
+        }
+        return;
+      }
+      forward(socket, 'feedback', data);
+    });
     /**
      * The screen owns the match, so the live HUD travels screen → phones. It is
      * a broadcast rather than a forward because one TV can have four phones
@@ -142,27 +158,49 @@ export function attachRelay(io) {
     socket.on('pong-probe', (data) => forward(socket, 'pong-probe', data));
 
     /**
-     * The screen owns the match, but the server owns whose career it lands on:
-     * the logged-in phone in slot 0 first, then the logged-in screen. A guest
-     * can't name an account, so a result can only ever credit its own device.
+     * The screen owns the match, but the server owns whose career it lands on.
+     * A race/doubles result carries a `seats` array so every signed-in phone
+     * seat is credited with its own result; older single-owner payloads keep
+     * the seat-0-then-screen fallback. A guest can never name an account.
      */
     socket.on('match:end', async (payload = {}) => {
       if (socket.data.role !== 'screen' || !socket.data.room) return;
       const room = socket.data.room;
-      const phone = phonesIn(room).find((s) => s.data.slot === 0 && s.data.account);
-      const owner = phone?.data.account || socket.data.account || null;
-      if (!owner) return;
-      try {
-        const sport = String(payload.sport || 'tennis');
-        const profile = await accounts.recordMatch(owner, sport, payload.result || {});
-        for (const s of sockets) {
-          if (s.data.room === room && s.data.account?.id === owner.id) {
-            s.emit('profile:update', profile);
+      const sport = String(payload.sport || 'tennis');
+      const seats = Array.isArray(payload.seats) ? payload.seats : null;
+      const saved = new Set();
+
+      const record = async (owner, result) => {
+        if (!owner || saved.has(owner.id)) return false;
+        saved.add(owner.id);
+        try {
+          const profile = await accounts.recordMatch(owner, sport, result || {});
+          for (const s of sockets) {
+            if (s.data.room === room && s.data.account?.id === owner.id) {
+              s.emit('profile:update', profile);
+            }
           }
+          return true;
+        } catch {
+          /* one bad seat result must not drop the others */
+          return false;
         }
-      } catch {
-        /* a bad result payload must never take the relay down */
+      };
+
+      if (seats) {
+        for (const phone of phonesIn(room)) {
+          if (!phone.data.account) continue;
+          const entry = seats.find((s) => Number(s.slot) === phone.data.slot);
+          if (entry) await record(phone.data.account, entry.result);
+        }
+        // A signed-in screen still gets the local result when no phone seat
+        // owned this match (for example, a solo race on a TV login).
+        if (!saved.size) await record(socket.data.account, payload.result || {});
+        return;
       }
+
+      const phone = phonesIn(room).find((s) => s.data.slot === 0 && s.data.account);
+      await record(phone?.data.account || socket.data.account, payload.result || {});
     });
 
     socket.on('disconnect', () => {
