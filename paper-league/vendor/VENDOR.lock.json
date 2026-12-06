@@ -1,0 +1,132 @@
+{
+  "format": 1,
+  "updated": "2026-12-04",
+  "policy": "Source-only vendor drops of the ten engines Paper League's Foldverse Forge toolkit is modelled on. Each keeps its LICENSE, README and the source folders needed to build or read it. Prebuilt tool binaries and unrelated addons are pruned; sample art that belongs to an engine's own examples is kept only as reference and is never loaded by Paper League. Engine source is unmodified. Shallow clones were used, whole-repo sizes listed are the GitHub repository size at the recorded commit.",
+  "prunedBinaries": {
+    "count": 40,
+    "globs": ["*.dll", "*.so", "*.dylib", "*.exe", "*.a", "*.lib", "*.pdb", "*.jar", "*.zip"],
+    "byEngine": { "jolt-physics": 1, "effekseer": 8, "the-forge": 31 }
+  },
+  "engines": [
+    {
+      "name": "Jolt Physics",
+      "slug": "jolt-physics",
+      "repo": "https://github.com/jrouwe/JoltPhysics",
+      "commit": "a307256",
+      "license": "MIT",
+      "licenseFile": "third_party/jolt-physics/LICENSE",
+      "githubSizeMb": 31.2,
+      "kept": ["Jolt/", "Docs/", "HelloWorld/", "UnitTests/", "Build/", "LICENSE", "README.md"],
+      "pruned": ["Assets/", "compiled binaries (1)"],
+      "webCounterpart": "public/js/fold/physics.js (impulse solver for paper scraps)"
+    },
+    {
+      "name": "Terrain3D",
+      "slug": "terrain3d",
+      "repo": "https://github.com/TokisanGames/Terrain3D",
+      "commit": "69699ff",
+      "license": "MIT",
+      "licenseFile": "third_party/terrain3d/LICENSE.txt",
+      "githubSizeMb": 148.7,
+      "kept": ["src/", "doc/", "project/", "SConstruct", "LICENSE.txt", "README.md", "AUTHORS.md"],
+      "pruned": ["project/demo/"],
+      "webCounterpart": "public/js/fold/terrain.js (layered ridges and height fields)"
+    },
+    {
+      "name": "Effekseer",
+      "slug": "effekseer",
+      "repo": "https://github.com/effekseer/Effekseer",
+      "commit": "b570008",
+      "license": "MIT (runtime); tool under its own terms",
+      "licenseFile": "third_party/effekseer/LICENSE",
+      "githubSizeMb": 216.0,
+      "kept": ["Dev/Cpp/", "Dev/src/", "Examples/", "Resource/", "docs/", "LICENSE", "LICENSE_RUNTIME_DIRECTX", "LICENSE_RUNTIME_VULKAN", "LICENSE_TOOL", "README.md"],
+      "pruned": ["Dev/Editor/", "Dev/Viewer/", "Tool/", "TestData/", "compiled binaries (7)", "packaged tutorial archive (1)"],
+      "webCounterpart": "public/js/fold/fx.js and kaleydo/src/tv/render/foldfx.ts (data-driven paper emitters)"
+    },
+    {
+      "name": "Voxel Tools",
+      "slug": "godot-voxel",
+      "repo": "https://github.com/Zylann/godot_voxel",
+      "commit": "4b29b07",
+      "license": "MIT",
+      "licenseFile": "third_party/godot-voxel/LICENSE.md",
+      "githubSizeMb": 79.6,
+      "kept": ["src/", "shaders/", "tests/", "doc/classes/", "thirdparty/", "LICENSE.md", "README.md", "SConstruct"],
+      "pruned": ["doc/source/"],
+      "webCounterpart": "public/js/fold/voxel.js (sparse volume, fracture, culled surface quads)"
+    },
+    {
+      "name": "Recast Navigation",
+      "slug": "recastnavigation",
+      "repo": "https://github.com/recastnavigation/recastnavigation",
+      "commit": "9f4ce64",
+      "license": "Zlib",
+      "licenseFile": "third_party/recastnavigation/License.txt",
+      "githubSizeMb": 28.2,
+      "kept": ["Recast/", "Detour/", "DetourCrowd/", "DetourTileCache/", "Docs/", "Tests/", "CMakeLists.txt", "License.txt", "README.md"],
+      "pruned": ["RecastDemo/"],
+      "webCounterpart": "public/js/fold/nav.js (A* corridors and wanderers)"
+    },
+    {
+      "name": "Material Maker",
+      "slug": "material-maker",
+      "repo": "https://github.com/RodZill4/material-maker",
+      "commit": "842d7e1",
+      "license": "MIT",
+      "licenseFile": "third_party/material-maker/LICENSE.md",
+      "githubSizeMb": 838.3,
+      "kept": ["addons/material_maker/", "material_maker/", "scripts/", "LICENSE.md", "README.md", "project.godot"],
+      "pruned": ["addons/godotsteam/"],
+      "webCounterpart": "public/js/fold/materials.js (procedural paper stocks and grain)"
+    },
+    {
+      "name": "Ozz Animation",
+      "slug": "ozz-animation",
+      "repo": "https://github.com/guillaumeblanc/ozz-animation",
+      "commit": "744eb9d",
+      "license": "MIT",
+      "licenseFile": "third_party/ozz-animation/LICENSE.md",
+      "githubSizeMb": 125.7,
+      "kept": ["include/", "src/", "test/", "howtos/", "CMakeLists.txt", "LICENSE.md", "README.md"],
+      "pruned": ["samples/", "media/", "extern/"],
+      "webCounterpart": "public/js/fold/anim.js (weighted clips, additive layers, springs)"
+    },
+    {
+      "name": "meshoptimizer",
+      "slug": "meshoptimizer",
+      "repo": "https://github.com/zeux/meshoptimizer",
+      "commit": "1d4aaa2",
+      "license": "MIT",
+      "licenseFile": "third_party/meshoptimizer/LICENSE.md",
+      "githubSizeMb": 7.3,
+      "kept": ["whole repository"],
+      "pruned": [],
+      "webCounterpart": "public/js/fold/meshopt.js (weld, cache sort, cluster decimation)"
+    },
+    {
+      "name": "FastNoise2",
+      "slug": "fastnoise2",
+      "repo": "https://github.com/Auburn/FastNoise2",
+      "commit": "c35d604",
+      "license": "MIT",
+      "licenseFile": "third_party/fastnoise2/LICENSE",
+      "githubSizeMb": 38.2,
+      "kept": ["include/", "src/", "tests/", "tools/", "util/", "cmake/", "CMakeLists.txt", "LICENSE", "README.md"],
+      "pruned": [],
+      "webCounterpart": "public/js/fold/noise.js (seeded simplex, fBm, ridged, cellular, warp)"
+    },
+    {
+      "name": "The Forge",
+      "slug": "the-forge",
+      "repo": "https://github.com/ConfettiFX/The-Forge",
+      "commit": "cd50468",
+      "license": "Apache-2.0",
+      "licenseFile": "third_party/the-forge/LICENSE",
+      "githubSizeMb": 2420.1,
+      "kept": ["Common_3/", "Examples_3/", "LICENSE", "README.md"],
+      "pruned": ["Common_3/Tools/ (prebuilt tool binaries)", "compiled binaries (28)", "build wrappers and reference archive (3)"],
+      "webCounterpart": "public/js/fold/forge.js (post-processing pass stack on canvas)"
+    }
+  ]
+}
