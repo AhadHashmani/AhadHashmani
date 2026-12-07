@@ -154,6 +154,39 @@ export function scoreName(strokes, par = DESK_GOLF.par) {
   return `+${d}`;
 }
 
+/** How generous the aim is: a line this close to the way on is pulled onto it. */
+export const AIM_ASSIST = { cone: 0.3, pull: 0.65, cupCone: 0.22, cupRange: 9, minPower: 0.14 };
+
+/** The next waypoint along the route that is still ahead of the ball (the cup when none is). */
+export function nextWaypoint(from, route = DESK_GOLF.route, cup = DESK_GOLF.cup) {
+  // The route runs toward -z the whole way, so "ahead" is anything meaningfully further on.
+  for (const p of route) if (p.z < from.z - 2.2) return p;
+  return cup;
+}
+
+/**
+ * Pull an aim toward where the player is plainly trying to go. Inside `cone` radians of the
+ * next waypoint (or `cupCone` of a nearby cup) the aim is blended most of the way onto it;
+ * outside, it is left alone, so a deliberate bank shot is never overridden.
+ */
+export function assistedAim(aim, from, cfg = AIM_ASSIST, route = DESK_GOLF.route, cup = DESK_GOLF.cup) {
+  const a = Number(aim) || 0;
+  const near = cupDistance(from, cup) <= cfg.cupRange;
+  const target = near ? bearingToHole(from, cup) : bearingToHole(from, nextWaypoint(from, route, cup));
+  const d = relativeBearing(target, a);
+  const cone = near ? cfg.cupCone : cfg.cone;
+  if (Math.abs(d) > cone) return a;
+  // Stronger the closer it already is, so the pull never fights a firm intent at the cone's edge.
+  const k = cfg.pull * (1 - Math.abs(d) / cone * 0.5);
+  return a + d * k;
+}
+
+/** A weak flick still putts and a wild one doesn't overshoot by a whole room. */
+export function forgivingPower(p, cfg = AIM_ASSIST) {
+  const x = Math.min(1, Math.max(0, Number(p) || 0));
+  return Math.min(1, Math.max(cfg.minPower, Math.pow(x, 0.85)));
+}
+
 /** Does the ball fit the cup, slowly enough to drop? */
 export function isHoled({ x, y, z, speed }, cup = DESK_GOLF.cup) {
   const close = Math.hypot(cup.x - x, cup.z - z) <= DESK_GOLF.cupRadius;

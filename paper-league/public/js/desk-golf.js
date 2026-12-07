@@ -17,7 +17,7 @@ import { drawAvatar, idlePose, swingPose } from './avatar.js';
 import { MotionReader } from '/shared/motion.js';
 import {
   DESK_GOLF, GOLF_CLUBS, MAX_SHOT_SPEED,
-  aimVector, bearingToHole, cupDistance, cycleClub, formatMetres,
+  aimVector, assistedAim, bearingToHole, cupDistance, cycleClub, formatMetres, forgivingPower,
   isHoled, relativeBearing, scoreName,
 } from '/shared/desk-golf.js';
 
@@ -1322,8 +1322,11 @@ export class DeskGolfGame {
     if (!this.physics || this.rolling || this.holed || this.over) return;
     if (this.intro) { this._finishIntro(); return; }
     const club = GOLF_CLUBS[this.clubIndex];
-    const p = clamp(num(power, 0.5), 0.03, 1);
-    if (source === 'phone' && p < 0.045) return;
+    const raw = clamp(num(power, 0.5), 0.03, 1);
+    if (source === 'phone' && raw < 0.045) return;
+    const p = source === 'phone' ? forgivingPower(raw) : raw;
+    // Generous aim: a line near the route (or the cup, once close) is pulled onto it.
+    this.aim = assistedAim(this.aim, this.ballPos);
     const speed = clamp((1.8 + p * MAX_SHOT_SPEED) * club.speed, 1.2, MAX_SHOT_SPEED * 1.42);
     const dir = aimVector(this.aim, club.loft);
     const { J } = this.physics;

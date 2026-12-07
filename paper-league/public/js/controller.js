@@ -7,6 +7,7 @@
  * direction of the sweep can be read as a forehand or a backhand.
  */
 import { tiltFromSample } from '/shared/motion.js';
+import { MotionFront } from '/shared/gyro-fusion.js';
 import { drawAvatar, idlePose } from './avatar.js';
 import { ATHLETE_LOOKS } from '/shared/athlete-looks.js';
 import { rotatePun } from './puns.js';
@@ -40,6 +41,13 @@ let shot = localStorage.getItem('paper-league-shot') || 'auto';
 let precision = Number(localStorage.getItem('paper-league-gyro')) || 1;
 let islesLaunch = null;
 let islesPitch = 0;
+// Shared Kaleydo sensor fusion: gyro-integrated quaternion pulled toward the OS orientation,
+// with the gyro axis order learned from the phone itself instead of assumed.
+const front = new MotionFront();
+const GYRO_MAP_KEY = 'paper-league-gyro-map';
+try { const saved = localStorage.getItem(GYRO_MAP_KEY); if (saved) front.axes.load(saved); } catch { /* private mode */ }
+front.axes.onSure = (m) => { try { localStorage.setItem(GYRO_MAP_KEY, m); } catch { /* ignore */ } };
+let fused = null; // latest { q, w } from the fusion, null until the sensors report
 const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH', power: 'CANNON', chip: 'CHIP' };
 
 const socket = window.io({ transports: ['websocket', 'polling'] });
@@ -182,6 +190,8 @@ function onOrientation(e) {
   if (e.type !== orientationSource) return;
 
   sensorEvents += 1;
+  // Fusion gets the real readings (null stays null: a missing axis is not a level phone).
+  front.orientEvent({ t: performance.now(), alpha: e.alpha, beta: e.beta, gamma: e.gamma });
   latest = {
     alpha: e.alpha || 0,
     beta: e.beta || 0,
@@ -191,6 +201,14 @@ function onOrientation(e) {
 }
 
 function onMotion(e) {
+  const rr = e.rotationRate, ac = e.acceleration, ig = e.accelerationIncludingGravity;
+  const m = front.motionEvent({
+    t: performance.now(),
+    ra: rr?.alpha ?? null, rb: rr?.beta ?? null, rg: rr?.gamma ?? null,
+    ax: ac?.x ?? null, ay: ac?.y ?? null, az: ac?.z ?? null,
+    gx: ig?.x ?? null, gy: ig?.y ?? null, gz: ig?.z ?? null,
+  });
+  fused = m && m.q ? { q: [m.q[0], m.q[1], m.q[2], m.q[3]], w: { x: m.rx, y: m.ry, z: m.rz } } : null;
   const a = e.accelerationIncludingGravity || e.acceleration;
   const r = e.rotationRate;
   if (!a && !r) return;
@@ -215,7 +233,11 @@ function flush() {
   // The paper plane climbs when the phone lies flat and dives when it is stood
   // upright. Beta is the phone's angle from the table, so it is a free pitch
   // stick whenever the screen is in Paper Isles; the other games ignore it.
-  const beta = Number(latest?.beta);
+  let beta = Number(latest?.beta);
+  if (front.orient.have) {
+    const up = front.orient.upDeviceInto([0, 0, 0]);
+    beta = Math.atan2(up[1], up[2]) * 180 / Math.PI; // 0 flat, 90 upright, stable past vertical
+  }
   if (Number.isFinite(beta)) {
     const targetPitch = Math.max(-1, Math.min(1, (60 - beta) / 55));
     islesPitch += (targetPitch - islesPitch) * 0.2;
@@ -228,6 +250,14 @@ function flush() {
     precision,
     pitch: islesPitch,
   };
+  // Additive fields: older screens ignore them, newer ones can use the fused pose.
+  if (fused) {
+    packet.q = fused.q;           // device→earth quaternion [x,y,z,w]
+    packet.w = fused.w;           // angular velocity, device axes, rad/s
+    packet.heading = front.orient.heading; // radians, or null until calibrated
+    packet.gmap = front.axes.name;
+    packet.gsure = front.axes.sure;
+  }
   // No working sensors (or a refused permission) still gets a controller: the
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
   if (!sensorEvents && dragTilt !== null) packet.gamma = dragTilt * 34;
@@ -833,6 +863,7 @@ if (!window.isSecureContext) {
  * fighting their own posture for three rounds.
  */
 function calibrate() {
+  front.orient.calibrate(); // "I'm facing the screen": works however the phone is held
   calOffset = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
   lastTilt = 0;
   dragTilt = 0;

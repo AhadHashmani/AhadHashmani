@@ -28,9 +28,12 @@ export const COURT = {
 export const GRAVITY = 12.0;      // arcade gravity: snappier than 9.81
 export const CONTACT_Z = 11.2;    // where a player meets the ball
 export const REACH = 2.2;         // how far a lean can cover, metres
-export const GRACE = 0.62;        // a swing still connects this far outside reach
-export const SWING_WINDOW = 0.26; // seconds either side of contact
-export const PERFECT_WINDOW = 0.14;
+// Generous on purpose: a phone swing is hard to time to the frame. Humans get the wide
+// numbers; the CPU keeps its own (ai.grace).
+export const GRACE = 0.95;        // a swing still connects this far outside reach
+export const SWING_WINDOW = 0.34; // seconds either side of contact
+export const PERFECT_WINDOW = 0.19;
+export const AIM_MARGIN = { x: 0.9, z: 0.9 }; // aimed shots stay this far inside the lines
 export const POINT_NAMES = ['0', '15', '30', '40'];
 export const GAMES_TO_WIN = 4;
 
@@ -393,7 +396,8 @@ export class TennisMatch {
     let targetX = sign * (3.0 + power * 2.4);
     let targetZ = (6.0 + power * 7.2) * cfg.targetZ;
     targetZ += seat.aimY * 2.4 * (seat.swingKind === 'lob' || seat.swingKind === 'drop' ? 1.5 : 1);
-    targetX += (this.rng() - 0.5) * (perfect ? 0.5 : 1.1);
+    // Small scatter only: the shot goes where you leaned, not somewhere near it.
+    targetX += (this.rng() - 0.5) * (perfect ? 0.2 : 0.45);
 
     // Curve the aim toward a hoop the shot is already near.
     let locked = null;
@@ -417,8 +421,9 @@ export class TennisMatch {
     if (side === 'backhand' && !perfect) targetX = clamp(targetX, -2.9, 2.9);
 
     return {
-      x: clamp(targetX, -COURT.half + 0.25, COURT.half - 0.25),
-      z: clamp(targetZ, 3.0, COURT.length - 0.2),
+      // Aim assist: whatever the lean and power said, the ball lands in, not on the line.
+      x: clamp(targetX, -COURT.half + AIM_MARGIN.x, COURT.half - AIM_MARGIN.x),
+      z: clamp(targetZ, 3.0, COURT.length - AIM_MARGIN.z),
       locked,
       assist: assist > 0,
     };
