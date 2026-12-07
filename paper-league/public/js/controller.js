@@ -84,6 +84,16 @@ socket.on('command', (cmd) => {
     // Desk golf is a one-phone mode. Other paired phones keep their lobby
     // face instead of showing controls that cannot move the ball.
     if (cmd.mode === 'golf' && Number.isInteger(slot) && slot !== 0) return;
+    // Scramble seats exactly two phones. A third paired phone gets the lobby
+    // face, not a live pad whose swing the screen ignores.
+    if (cmd.mode === 'golf-scramble' && Array.isArray(cmd.seats)
+      && Number.isInteger(slot) && !cmd.seats.includes(slot)) {
+      setState('spectating', true);
+      setMode('lobby');
+      return;
+    }
+    // Back in the lobby, the pairing slot is the honest name again.
+    if (cmd.mode === 'lobby' && Number.isInteger(slot)) setState(`player ${slot + 1}`, true);
     setMode(cmd.mode);
   }
   else if (cmd.type === 'form' && (cmd.target === undefined || cmd.target === slot)) {
@@ -118,14 +128,36 @@ socket.on('hud', (h) => {
   hudAt = performance.now();
   $('live').hidden = false;
   $('live-label').textContent = String(h.game || 'live').toUpperCase();
-  $('live-big').textContent = h.big ?? '—';
-  $('live-small').textContent = h.small || '';
+  const scramble = h.game === 'desk golf scramble' && Array.isArray(h.players);
+  const mySeat = scramble ? h.players.find((p) => p.slot === slot) : null;
+  // The screen numbers scramble seats by their place in the round (the two
+  // balls on the minimap), not by the raw pairing slot, so a phone that paired
+  // as slot 3 still reads P2 when it is the second ball.
+  const seatNumber = mySeat?.number ?? (Number.isInteger(slot) ? slot + 1 : null);
+  if (scramble && !mySeat && Number.isInteger(slot) && mode === 'golf-scramble') {
+    setState('spectating', true);
+    setMode('lobby'); // a late third phone is a spectator, not a third putter
+  }
+  // The header should name the ball this phone owns, not the pairing slot it
+  // happened to get (slots 0 and 2 are still round seats P1 and P2).
+  if (scramble && mySeat && Number.isInteger(mySeat.number)) {
+    const label = `player ${mySeat.number}`;
+    if ($('state-text').textContent !== label) setState(label, true);
+  }
+  $('live-big').textContent = scramble ? (mySeat?.strokes ?? '—') : (h.big ?? '—');
+  $('live-small').textContent = scramble
+    ? h.players.map((p) => `P${p.number ?? p.slot + 1} ${p.strokes}`).join(' · ')
+    : h.small || '';
   const two = h.game === 'hoops' && Number(h.players) > 1;
   const mine = Number(h.turn) === slot;
-  $('live-detail').textContent = two
-    ? `${mine ? 'YOUR BALL' : `P${Number(h.turn) + 1} BALL`}${h.detail ? ` · ${h.detail}` : ''}`
-    : h.detail || '';
-  $('live-fill').style.width = `${Math.round((Number(h.progress) || 0) * 100)}%`;
+  $('live-detail').textContent = scramble
+    ? (mySeat
+      ? `P${seatNumber} · next ${mySeat.marker || h.marker || 'marker'}${mySeat.rolling ? ' · ball rolling' : ''}`
+      : 'SPECTATING · the two seats are playing')
+    : two
+      ? `${mine ? 'YOUR BALL' : `P${Number(h.turn) + 1} BALL`}${h.detail ? ` · ${h.detail}` : ''}`
+      : h.detail || '';
+  $('live-fill').style.width = `${Math.round((Number(scramble ? mySeat?.progress : h.progress) || 0) * 100)}%`;
 });
 setInterval(() => {
   if (hudAt && performance.now() - hudAt > 6000) {
@@ -381,7 +413,7 @@ function paintHand() {
         ? `${which} hand · swing to flap`
         : mode === 'hoops'
           ? `${which} hand · dip to grab · snap to shoot`
-          : mode === 'golf'
+          : (mode === 'golf' || mode === 'golf-scramble')
             ? `${which} hand · swing to putt`
             : mode === 'hockey'
               ? 'tilt to slide your mallet'
@@ -398,38 +430,42 @@ function paintAction() {
     $('chip').textContent = 'BOOST';
   } else if (mode === 'hoops') {
     $('chip').textContent = 'RESET';
-  } else if (mode === 'golf') {
+  } else if (mode === 'golf' || mode === 'golf-scramble') {
     $('chip').textContent = 'CLUB';
   } else if (mode === 'hockey') {
     $('chip').textContent = 'RESET';
   } else {
     $('chip').textContent = 'CHIP';
   }
-  $('chip').classList.toggle('armed', (mode === 'race' && Boolean(heldItem)) || mode === 'golf');
+  $('chip').classList.toggle('armed', (mode === 'race' && Boolean(heldItem)) || mode === 'golf' || mode === 'golf-scramble');
 }
 
 function setMode(next) {
-  mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
+  mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'golf-scramble', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
   const isles = mode === 'isles';
   const hoops = mode === 'hoops';
-  const golf = mode === 'golf';
+  const scramble = mode === 'golf-scramble';
+  const golf = mode === 'golf' || scramble;
   const hockey = mode === 'hockey';
   const lobby = mode === 'lobby';
   const fullScreen = isles || hoops || golf || hockey;
   $('mode').textContent = isles ? 'PAPER ISLES'
     : hoops ? 'PAPER HOOPS'
-      : golf ? 'DESK MINI GOLF'
-        : hockey ? 'DESK AIR HOCKEY'
-          : lobby ? 'PAPER LEAGUE'
-            : mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
+      : scramble ? 'DESK GOLF SCRAMBLE'
+        : golf ? 'DESK MINI GOLF'
+          : hockey ? 'DESK AIR HOCKEY'
+            : lobby ? 'PAPER LEAGUE'
+              : mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
   $('hand').style.visibility = mode === 'tennis' ? 'visible' : 'hidden';
   $('rail-note').innerHTML = isles
     ? 'Tilt to bank <b>·</b> hold THROW, swing, release <b>·</b> BOOST flaps'
     : hoops
       ? 'Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
-      : golf
-        ? 'Tilt to aim the paper line <b>·</b> swing to putt <b>·</b> CLUB cycles three paperclips <b>·</b> A also putts'
-        : hockey
+      : scramble
+        ? 'Both phones play <b>·</b> tilt to aim <b>·</b> swing when your own ball settles <b>·</b> CLUB cycles paperclips <b>·</b> first in wins'
+        : golf
+          ? 'Tilt to aim the paper line <b>·</b> swing to putt <b>·</b> CLUB cycles three paperclips <b>·</b> A also putts'
+          : hockey
           ? 'Tilt to slide your mallet <b>·</b> move it fast into the puck for pace <b>·</b> no button needed'
           : lobby
             ? 'Pick a game on the big screen to pick up its controls.'
@@ -463,18 +499,22 @@ function setMode(next) {
   if ($('gate-title')) {
     $('gate-title').innerHTML = hoops
       ? 'Fold your phone<br /><em>into a shot.</em>'
-      : golf
-        ? 'Fold your phone<br /><em>into a putter.</em>'
-        : hockey
+      : scramble
+        ? 'Fold your phone<br /><em>into a scramble.</em>'
+        : golf
+          ? 'Fold your phone<br /><em>into a putter.</em>'
+          : hockey
           ? 'Fold your phone<br /><em>into a mallet.</em>'
           : 'Fold your phone<br /><em>into a racket.</em>';
   }
   if ($('gate-copy')) {
     $('gate-copy').textContent = hoops
       ? 'Hold still to calibrate your grip, dip down and out to grab, then raise and snap. No fire button — the phone is the shot.'
-      : golf
-        ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
-        : hockey
+      : scramble
+        ? 'Two phones, two sheets, one cup. Tilt to aim your own line and swing whenever your ball has settled. A rolling ball can knock a parked one loose, so let it settle again. B changes the paperclip club.'
+        : golf
+          ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
+          : hockey
           ? 'Tilt the phone to slide your mallet. Move it fast into the puck — the pace comes from the mallet, not a button.'
           : 'Motion needs permission and a secure page. Tap once, then swing like you mean it.';
   }
@@ -749,10 +789,19 @@ function renderCareer(profile) {
     ]),
     mode('Desk Mini Golf', [
       ['Rounds', g.golfRounds || 0],
-      ['Best round', g.bestGolfStrokes ? `${g.bestGolfStrokes} strokes` : '—'],
+      ['Best round', g.bestGolfStrokes ? `${g.bestGolfStrokes} ${g.bestGolfStrokes === 1 ? 'stroke' : 'strokes'}` : '—'],
       ['Best to par', g.golfRounds ? `${g.bestGolfRelative > 0 ? '+' : ''}${g.bestGolfRelative || 0}` : '—'],
       ['Birdies', g.golfBirdies || 0],
     ]),
+    mode('Desk Golf Scramble', (() => {
+      const s = p.stats?.['golf-scramble']?.stats || {};
+      return [
+        ['Record', `${s.scrambleWins || 0}W – ${s.losses || 0}L`],
+        ['Best scramble', s.bestScrambleStrokes ? `${s.bestScrambleStrokes} ${s.bestScrambleStrokes === 1 ? 'stroke' : 'strokes'}` : '—'],
+        ['Rounds', s.scrambleRounds || 0],
+        ['Cups', s.scrambleWins || 0],
+      ];
+    })()),
     mode('Desk Air Hockey', [
       ['Record', `${k.wins || 0}W – ${k.losses || 0}L`],
       ['Goals for', k.hockeyGoalsFor || 0],

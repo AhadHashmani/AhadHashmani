@@ -184,6 +184,17 @@
           <button class="card-play" data-play="golf">Tee off →</button>
         </article>
         <article class="card live">
+          <span class="tag">2 phones</span>
+          <span class="players">2 players · scramble</span>
+          <div class="card-art golf-art golf-scramble-art" aria-hidden="true"><i class="golf-art-desk"></i><i class="golf-art-clip"></i><i class="golf-art-ball one"></i><i class="golf-art-ball two"></i><b>FIRST IN</b></div>
+          <div class="card-body">
+            <p class="genre">Desk sport · two-phone race</p>
+            <h3>Desk Golf Scramble</h3>
+            <p>Both golfers tee off together on desk one and swing whenever their own crumpled sheet settles. One shared office, two paper balls, one boardroom cup: first in wins, and the card keeps both stroke counts. A moving ball can bump a parked one off its line.</p>
+          </div>
+          <button class="card-play" data-play="golf-scramble">Pair up →</button>
+        </article>
+        <article class="card live">
           <span class="tag">exact build</span>
           <span class="players">1–2 players</span>
           <div class="card-art hockey-art" aria-hidden="true"><i class="hockey-art-table"></i><i class="hockey-art-puck"></i><b>FIRST TO 7</b></div>
@@ -432,9 +443,10 @@
     <div id="golf-hud" class="golf-hud" hidden>
       <div class="golf-hud-top">
         <div class="golf-card golf-score-card">
-          <p class="golf-kicker">THE LONG FOLD</p>
-          <p class="golf-digits"><b id="golf-strokes">0</b><span>strokes</span></p>
+          <p class="golf-kicker" id="golf-hole-name">THE LONG FOLD</p>
+          <p class="golf-digits"><b id="golf-strokes">0</b><span id="golf-strokes-label">strokes</span></p>
           <p class="golf-sub"><b id="golf-par">PAR 18</b> · 63 m</p>
+          <div class="golf-players" id="golf-players" hidden></div>
         </div>
         <div class="golf-card golf-club-card">
           <p class="golf-kicker">PAPERCLIP IN HAND</p>
@@ -450,8 +462,9 @@
 
       <div class="golf-compass" id="golf-arrow-wrap">
         <div class="golf-compass-copy">
-          <p class="golf-kicker">CUP FROM YOUR LINE</p>
-          <p><b id="golf-arrow-dist">63 m</b><span>away</span></p>
+          <p class="golf-kicker">NEXT REACHABLE MARKER</p>
+          <p class="golf-marker-name" id="golf-marker">THE CUP</p>
+          <p><b id="golf-arrow-dist">63 m</b><span>away</span> · <i class="golf-cup-from">cup <b id="golf-cup-dist">63 m</b></i></p>
         </div>
         <span class="golf-compass-dial"><i id="golf-arrow">↑</i></span>
       </div>
@@ -480,10 +493,10 @@
 
     <div id="golf-start" class="golf-start">
       <div class="golf-start-card">
-        <p class="eyebrow">Desk Mini Golf · one long hole</p>
-        <h2>The long fold<br /><em>across the office.</em></h2>
-        <p class="fine">A paper ball on desk one. A paperclip in your hand. The cup is 63 metres away in the boardroom, past the copier, the elevator bank, the breakroom and the stairs. Tilt the phone to aim, swing to putt, and press <b>B</b> when the shot needs a different clip. The tour starts along the route.</p>
-        <div class="golf-start-stats">
+        <p class="eyebrow" id="golf-start-eyebrow">Desk Mini Golf · one long hole</p>
+        <h2 id="golf-start-title">The long fold<br /><em>across the office.</em></h2>
+        <p class="fine" id="golf-start-copy">A paper ball on desk one. A paperclip in your hand. The cup is 63 metres away in the boardroom, past the copier, the elevator bank, the breakroom and the stairs. Tilt the phone to aim, swing to putt, and press <b>B</b> when the shot needs a different clip. The tour starts along the route.</p>
+        <div class="golf-start-stats" id="golf-start-stats">
           <span><b>PAR 18</b> one hole</span>
           <span><b>63 m</b> desk to boardroom</span>
           <span><b>3</b> paperclip clubs</span>
@@ -491,7 +504,7 @@
         </div>
         <p class="golf-start-note" id="golf-load">Folding the office…</p>
         <button id="golf-start-btn" class="golf-start-btn" disabled>LOADING THE COURSE</button>
-        <p class="fine golf-keys">Phone: tilt to aim · swing to putt · B switches clubs · A also putts. Keyboard: ← → aim · Space putt · C club · R drop.</p>
+        <p class="fine golf-keys" id="golf-start-keys">Phone: tilt to aim · swing to putt · B switches clubs · A also putts. Keyboard: ← → aim · Space putt · C club · R drop.</p>
       </div>
     </div>
   </section>

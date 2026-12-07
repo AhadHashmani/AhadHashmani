@@ -115,11 +115,12 @@ test('the big-screen desk golf imports Jolt and the shared course sheet', () => 
   assert.match(game, /_buildStairs\(\)/);
   assert.match(game, /_elevator\(/);
   assert.match(game, /_buildCup\(\)/);
-  assert.match(game, /_buildAimGuide\(\)/);
+  assert.match(game, /_buildAimGuide\(/);
   assert.match(game, /_drawMinimap\(/);
-  assert.match(game, /_drop\(\)/);
+  assert.match(game, /_drop\(/);
   const page = source('../public/index.html');
-  assert.match(page, /CUP FROM YOUR LINE/);
+  assert.match(page, /NEXT REACHABLE MARKER/);
+  assert.match(page, /id="golf-cup-dist"/);
   assert.match(page, /id="golf-minimap"/);
   assert.match(page, /id="golf-arrow"/);
 });
@@ -138,5 +139,5 @@ test('a re-entered round re-arms its start card and results reach the locker', (
   assert.match(main, /onEnd: \(summary\) => finishHockey\(summary\)/);
 
   const accounts = source('../lib/accounts.js');
-  assert.match(accounts, /SPORTS = \['tennis', 'flight', 'race', 'isles', 'hoops', 'golf', 'hockey'\]/);
+  assert.match(accounts, /SPORTS = \['tennis', 'flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'golf-scramble'\]/);
 });

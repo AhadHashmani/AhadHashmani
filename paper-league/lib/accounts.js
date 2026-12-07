@@ -21,7 +21,7 @@ const HANDLE_RE = /^[A-Za-z0-9_]{3,16}$/;
 const PIN_RE = /^\d{4,8}$/;
 export const SPECIES = ['crane', 'fox', 'frog', 'rabbit', 'moth', 'tortoise'];
 export const PALETTE_COUNT = 6;
-export const SPORTS = ['tennis', 'flight', 'race', 'isles', 'hoops', 'golf', 'hockey'];
+export const SPORTS = ['tennis', 'flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'golf-scramble'];
 /** The two rival labels on the phone. Pun first, data second. */
 export const RIVAL_LABELS = {
   nemesis: { key: 'nemesis', label: 'Paper Cut', blurb: 'The one who keeps folding you.' },
@@ -48,7 +48,7 @@ function migrateAccount(acc) {
       changed = true;
       continue;
     }
-    for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials', 'landings', 'bestLanding', 'islesRings', 'bestIslesScore', 'hoopsMakes', 'hoopsAttempts', 'hoopsSwishes', 'bestHoopsScore', 'bestHoopsStreak', 'golfRounds', 'golfStrokes', 'bestGolfStrokes', 'bestGolfRelative', 'golfBirdies', 'hockeyGoalsFor', 'hockeyGoalsAgainst', 'bestHockeyScore', 'hockeyShutouts']) {
+    for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials', 'landings', 'bestLanding', 'islesRings', 'bestIslesScore', 'hoopsMakes', 'hoopsAttempts', 'hoopsSwishes', 'bestHoopsScore', 'bestHoopsStreak', 'golfRounds', 'golfStrokes', 'bestGolfStrokes', 'bestGolfRelative', 'golfBirdies', 'hockeyGoalsFor', 'hockeyGoalsAgainst', 'bestHockeyScore', 'hockeyShutouts', 'scrambleRounds', 'scrambleWins', 'scrambleStrokes', 'bestScrambleStrokes']) {
       if (!Number.isFinite(Number(s[key]))) { s[key] = 0; changed = true; }
     }
     // Before tutorials existed, a played mode was the only proof a player had
@@ -120,6 +120,8 @@ export function emptyStats() {
     hoopsMakes: 0, hoopsAttempts: 0, hoopsSwishes: 0, bestHoopsScore: 0, bestHoopsStreak: 0,
     // golf: one long office hole
     golfRounds: 0, golfStrokes: 0, bestGolfStrokes: 0, bestGolfRelative: 0, golfBirdies: 0,
+    // desk golf scramble: a separate two-phone record, not solo best-to-par
+    scrambleRounds: 0, scrambleWins: 0, scrambleStrokes: 0, bestScrambleStrokes: 0,
     // hockey: exact table sport
     hockeyGoalsFor: 0, hockeyGoalsAgainst: 0, bestHockeyScore: 0, hockeyShutouts: 0,
     // achievement counters
@@ -426,6 +428,23 @@ export async function recordMatch(acc, sport, result) {
     s.streak = won ? s.streak + 1 : 0;
     s.bestStreak = Math.max(s.bestStreak, s.streak);
     acc.xp += won ? 130 : 50;
+  } else if (sport === 'golf-scramble') {
+    // A scramble is a two-seat race to one cup. It keeps its own best-strokes
+    // shelf so a two-phone win can never overwrite the solo best-to-par card.
+    const strokes = inc(result.strokes, 1000);
+    s.scrambleRounds += 1;
+    s.scrambleStrokes += strokes;
+    s.scrambleWins += won ? 1 : 0;
+    // Only the winner holed out. A loser's current stroke total is an
+    // unfinished round, not a scramble best.
+    if (won && strokes > 0 && (!s.bestScrambleStrokes || strokes < s.bestScrambleStrokes)) {
+      s.bestScrambleStrokes = strokes;
+    }
+    s.wins += won ? 1 : 0;
+    s.losses += won || draw ? 0 : 1;
+    if (!draw) s.streak = won ? s.streak + 1 : 0;
+    s.bestStreak = Math.max(s.bestStreak, s.streak);
+    acc.xp += won ? 140 : 60;
   } else if (sport === 'hockey') {
     // The table is first to seven; the score is the goals, and a clean sheet is
     // its own little stamp. Draws are impossible in the copied rules but the

@@ -405,6 +405,47 @@ test('desk golf and air hockey write their own locker rows', async () => {
   assert.equal(hockeyLoss.overall.played, 4);
 });
 
+test('desk golf scramble keeps its own record and never overwrites solo best-to-par', async () => {
+  const { token } = await accounts.register({ handle: 'desk_scramble', pin: '1234' });
+  const account = await accounts.findByToken(token);
+  const win = await accounts.recordMatch(account, 'golf-scramble', {
+    result: 'win', strokes: 19, place: 1, duration: 260,
+  });
+  const s1 = win.stats['golf-scramble'].stats;
+  assert.equal(s1.played, 1);
+  assert.equal(s1.wins, 1);
+  assert.equal(s1.scrambleRounds, 1);
+  assert.equal(s1.scrambleWins, 1);
+  assert.equal(s1.bestScrambleStrokes, 19);
+  assert.equal(s1.scrambleStrokes, 19);
+  assert.equal(win.stats.golf.stats.golfRounds, 0);
+  assert.equal(win.stats.golf.stats.bestGolfRelative, 0);
+
+  const loss = await accounts.recordMatch(account, 'golf-scramble', {
+    result: 'loss', strokes: 24, place: 2, duration: 280,
+  });
+  const s2 = loss.stats['golf-scramble'].stats;
+  assert.equal(s2.scrambleRounds, 2);
+  assert.equal(s2.scrambleWins, 1);
+  assert.equal(s2.losses, 1);
+  assert.equal(s2.scrambleStrokes, 43);
+  assert.equal(s2.bestScrambleStrokes, 19);
+  assert.equal(loss.stats.golf.stats.golfRounds, 0);
+  assert.equal(loss.overall.played, 2);
+
+  // A losing ball stops on its current stroke count without holing out; that
+  // unfinished round must never become a "best scramble".
+  const { token: token2 } = await accounts.register({ handle: 'desk_loss', pin: '1234' });
+  const account2 = await accounts.findByToken(token2);
+  const firstLoss = await accounts.recordMatch(account2, 'golf-scramble', {
+    result: 'loss', strokes: 4, place: 2, duration: 200,
+  });
+  const s3 = firstLoss.stats['golf-scramble'].stats;
+  assert.equal(s3.scrambleRounds, 1);
+  assert.equal(s3.scrambleStrokes, 4);
+  assert.equal(s3.bestScrambleStrokes, 0);
+});
+
 test('a par round stays the best-to-par when the next round is a bogey', async () => {
   const { token } = await accounts.register({ handle: 'desk_par', pin: '1234' });
   const account = await accounts.findByToken(token);

@@ -16,12 +16,14 @@ import { sfx } from './party/audio.js';
 import { drawAvatar, idlePose, swingPose } from './avatar.js';
 import { MotionReader } from '/shared/motion.js';
 import {
-  DESK_GOLF, GOLF_CLUBS, MAX_SHOT_SPEED,
-  aimVector, assistedAim, bearingToHole, cupDistance, cycleClub, formatMetres, forgivingPower,
-  isHoled, relativeBearing, scoreName,
+  DESK_GOLF, DESK_GOLF_GUIDE, DESK_GOLF_SCRAMBLE, GOLF_CLUBS, MAX_SHOT_SPEED, SCRAMBLE_RULES,
+  aimVector, assistedAim, bearingToHole, cupDistance, cycleClub, formatMetres, forgivingPower, isHoled,
+  isShortcutTriggered, nextRouteMarker, relativeBearing, scoreName, strokeWord,
 } from '/shared/desk-golf.js';
+import { FoldBurst3D } from './fold/fx3d.js';
 
 const $ = (id) => document.getElementById(id);
+const escapeHtml = (value) => String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const damp = (current, target, rate, dt) => current + (target - current) * (1 - Math.exp(-rate * dt));
 const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
@@ -31,6 +33,9 @@ const LAYER_MOVING = 1;
 const WORLD = { x0: -9.2, x1: 9.2, z0: -57.8, z1: 17.4 };
 const INTRO_SECONDS = 11.2;
 const SWING_SECONDS = 0.58;
+/** Wind-up before the paperclip actually meets the sheet. The club animation
+ *  and the accepted shot share this clock, so contact is never cosmetic. */
+const STRIKE_DELAY = 0.16;
 
 let joltPromise = null;
 function loadJolt() {
@@ -99,6 +104,19 @@ function labelTexture(title, sub = '', accent = '#ff6a3d') {
   return tex;
 }
 
+function shadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(42,43,61,0.34)');
+  g.addColorStop(0.55, 'rgba(42,43,61,0.15)');
+  g.addColorStop(1, 'rgba(42,43,61,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({
     color,
@@ -143,11 +161,109 @@ async function createJoltWorld() {
 /* ── the game ───────────────────────────────────────────────────────────── */
 
 export class DeskGolfGame {
-  constructor({ canvas, socket, avatar, onEnd }) {
+  constructor({ canvas, socket, avatar, onEnd, seats = null, scramble = false }) {
     this.canvas = canvas;
     this.socket = socket;
     this.avatar = avatar || { species: 'fox', palette: 0, number: 7, hand: 'right', name: 'You' };
     this.onEnd = onEnd;
+
+    // One class, one or two golfers. Solo is the long-running one-ball round;
+    // scramble adds a second body, seat, club, lie and score to the same Jolt
+    // world. Everything that used to be a scalar on the game now lives on a
+    // golfer, and the `focus` proxies below keep the solo code paths intact.
+    const requested = Array.isArray(seats) && seats.length ? seats.slice(0, 2) : null;
+    const two = Boolean(scramble) || (requested && requested.length > 1);
+    const roster = requested || [{ slot: 0, name: this.avatar.name || 'You', avatar: this.avatar }];
+    // Never silently turn a requested two-phone Scramble into a solo round: a
+    // seat can drop between the lobby check and this constructor.
+    if (scramble && roster.length < 2) throw new Error('Scramble needs two paired phones.');
+    this.scramble = Boolean(two && roster.length > 1);
+    this.golfers = roster.map((seat, index) => {
+      const tee = seat.tee || (this.scramble ? DESK_GOLF_SCRAMBLE.teeSpots[index] : DESK_GOLF.tee);
+      const colorHex = seat.color || (this.scramble ? DESK_GOLF_SCRAMBLE.colors[index] : '#e4572e');
+      return {
+        index,
+        slot: Number.isInteger(seat.slot) ? seat.slot : index,
+        name: seat.name || (index === 0 ? (this.avatar.name || 'You') : `Player ${index + 1}`),
+        avatar: seat.avatar || (index === 0 ? this.avatar : { ...this.avatar, palette: (this.avatar.palette || 0) + 1 }),
+        color: new THREE.Color(colorHex),
+        colorCss: colorHex,
+        tee: { ...tee },
+        bodyId: null,
+        clubIndex: 0,
+        strokes: 0,
+        aim: 0,
+        rolling: false,
+        holed: false,
+        over: false,
+        lastSafe: { ...tee },
+        pos: new THREE.Vector3(tee.x, tee.y, tee.z),
+        quat: new THREE.Quaternion(),
+        stillSince: 0,
+        swingStart: -10,
+        swingT: 1,
+        lastPower: 0,
+        powerDisplay: 0,
+        phoneTilt: 0,
+        phoneAt: 0,
+        reader: new MotionReader(),
+        holeTime: 0,
+        holeStartY: tee.y,
+        bumpedAt: -10,
+        lastHitBy: -1,
+        pendingShot: null,
+        finishOrder: 0,
+        ballMesh: null,
+        ballCreases: null,
+        ballShadow: null,
+        avatarCanvas: null,
+        avatarTex: null,
+        avatarPlane: null,
+        avatarBase: null,
+        nameTag: null,
+        clubRig: null,
+        clubMesh: null,
+        clubGrip: null,
+        aimGuide: null,
+      };
+    });
+    this.players = this.golfers;
+    this.focusIndex = 0;
+    this.avatar = this.golfers[0].avatar;
+    // Scalar aliases for the focused golfer. The solo methods below were
+    // written against these names; keeping the aliases means the scramble
+    // refactor did not have to fork the machine.
+    for (const key of [
+      'strokes', 'clubIndex', 'aim', 'rolling', 'holed', 'over', 'lastSafe',
+      'bodyId', 'pos', 'quat', 'stillSince', 'swingStart', 'swingT', 'lastPower',
+      'powerDisplay', 'phoneTilt', 'phoneAt', 'holeTime', 'holeStartY',
+      'bumpedAt', 'lastHitBy', 'pendingShot',
+    ]) {
+      Object.defineProperty(this, key, {
+        configurable: true,
+        get: () => this.golfers[this.focusIndex][key],
+        set: (value) => { this.golfers[this.focusIndex][key] = value; },
+      });
+    }
+    // Legacy names the old single-ball code reads directly.
+    Object.defineProperty(this, 'ballId', { get: () => this.golfers[this.focusIndex].bodyId });
+    Object.defineProperty(this, 'ballPos', { get: () => this.golfers[this.focusIndex].pos });
+    Object.defineProperty(this, 'ballQuat', { get: () => this.golfers[this.focusIndex].quat });
+    Object.defineProperty(this, 'ball', { get: () => this.golfers[this.focusIndex].ballMesh });
+    Object.defineProperty(this, 'avatarPlane', { get: () => this.golfers[this.focusIndex].avatarPlane });
+    Object.defineProperty(this, 'avatarBase', { get: () => this.golfers[this.focusIndex].avatarBase });
+
+    this.shortcut = {
+      ready: false,
+      open: false,
+      opening: false,
+      t: 0,
+      clip: null,
+      ramp: null,
+      rampBody: null,
+      marker: null,
+    };
+    this.burst = null;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xe9dfcd);
@@ -164,31 +280,16 @@ export class DeskGolfGame {
     this.intro = false;
     this.introT = 0;
     this.introDuration = INTRO_SECONDS;
-    this.over = false;
     this.ended = false;
-    this.rolling = false;
-    this.holed = false;
     this.time = 0;
     this.startedAt = 0;
-    this.strokes = 0;
-    this.clubIndex = 0;
-    this.aim = 0;
-    this.lastPower = 0;
     this.shotAt = 0;
-    this.swingStart = -10;
-    this.swingT = 1;
-    this.powerDisplay = 0;
-    this.phoneTilt = 0;
-    this.phoneAt = 0;
     this.keys = new Set();
-    this.readers = new Map();
     this.avatarDirty = true;
     this.avatarAt = 0;
     this.lastHudAt = 0;
     this.lastMapAt = 0;
-    this.lastSafe = { ...DESK_GOLF.tee };
     this.hudCache = {};
-    this.colliders = [];
     this.mapWalls = [];
     this.markers = [];
     this.arrowAngle = 0;
@@ -203,6 +304,7 @@ export class DeskGolfGame {
       startNote: $('golf-load'),
       hud: $('golf-hud'),
       strokes: $('golf-strokes'),
+      strokesLabel: $('golf-strokes-label'),
       par: $('golf-par'),
       club: $('golf-club'),
       clubBlurb: $('golf-club-blurb'),
@@ -212,6 +314,15 @@ export class DeskGolfGame {
       arrow: $('golf-arrow'),
       arrowWrap: $('golf-arrow-wrap'),
       arrowDist: $('golf-arrow-dist'),
+      marker: $('golf-marker'),
+      cupDist: $('golf-cup-dist'),
+      players: $('golf-players'),
+      holeName: $('golf-hole-name'),
+      startEyebrow: $('golf-start-eyebrow'),
+      startTitle: $('golf-start-title'),
+      startCopy: $('golf-start-copy'),
+      startStats: $('golf-start-stats'),
+      startKeys: $('golf-start-keys'),
       minimap: $('golf-minimap'),
       caption: $('golf-caption'),
       captionKicker: $('golf-caption-kicker'),
@@ -234,6 +345,7 @@ export class DeskGolfGame {
       this.el.startBtn.disabled = true;
       this.el.startBtn.textContent = 'FOLDING THE COURSE';
     }
+    this._paintStartCard();
     this._setStartNote('Folding the office…');
 
     this._buildBase();
@@ -248,22 +360,27 @@ export class DeskGolfGame {
   /* ── setup ─────────────────────────────────────────────────────────────── */
 
   async _boot() {
-    this._setStartNote('Folding the office…');
+    this._setStartNote(this.scramble ? 'Waiting for two phones…' : 'Folding the office…');
     try {
       this.physics = await createJoltWorld();
       this._buildOffice();
-      this._buildBall();
-      this._buildAimGuide();
-      this._buildAvatarCutout();
-      this._buildClubRig();
+      for (const p of this.golfers) {
+        this._buildBall(p);
+        this._buildAimGuide(p);
+        this._buildAvatarCutout(p);
+        this._buildClubRig(p);
+      }
       this._buildMinimap();
-      this._resetBall(true);
+      this._refreshScrambleRoster();
+      this.burst = new FoldBurst3D(this.scene, { count: 160, size: 0.09, rings: 2 });
+      this._buildShortcut();
+      for (const p of this.golfers) this._resetBall(true, p);
       this.ready = true;
       if (this.el.startBtn) {
         this.el.startBtn.disabled = false;
-        this.el.startBtn.textContent = 'START THE TOUR';
+        this.el.startBtn.textContent = this.scramble ? 'START THE SCRAMBLE' : 'START THE TOUR';
       }
-      this._setStartNote(`${DESK_GOLF.lengthLabel} · PAR ${DESK_GOLF.par} · JOLT PHYSICS READY`);
+      this._setStartNote(`${DESK_GOLF.lengthLabel} · PAR ${DESK_GOLF.par} · ${this.scramble ? 'TWO SEATS · ' : ''}JOLT PHYSICS READY`);
       this._syncHud(true);
     } catch (err) {
       console.error('[desk golf] boot failed', err);
@@ -274,6 +391,63 @@ export class DeskGolfGame {
 
   _setStartNote(text) {
     if (this.el.startNote) this.el.startNote.textContent = text;
+  }
+
+  /** The start card is shared with solo, so both modes write their own words. */
+  _paintStartCard() {
+    if (!this.scramble) {
+      if (this.el.startEyebrow) this.el.startEyebrow.textContent = 'Desk Mini Golf · one long hole';
+      if (this.el.startTitle) this.el.startTitle.innerHTML = 'The long fold<br /><em>across the office.</em>';
+      if (this.el.startCopy) {
+        this.el.startCopy.innerHTML = 'A paper ball on desk one. A paperclip in your hand. The cup is 63 metres away in the boardroom, past the copier, the elevator bank, the breakroom and the stairs. Tilt the phone to aim, swing to putt, and press <b>B</b> when the shot needs a different clip. The tour starts along the route.';
+      }
+      if (this.el.startStats) {
+        this.el.startStats.innerHTML = [
+          '<span><b>PAR 18</b> one hole</span>',
+          '<span><b>63 m</b> desk to boardroom</span>',
+          '<span><b>3</b> paperclip clubs</span>',
+          '<span><b>JOLT</b> paper physics</span>',
+        ].join('');
+      }
+      if (this.el.startKeys) {
+        this.el.startKeys.textContent = 'Phone: tilt to aim · swing to putt · B switches clubs · A also putts. Keyboard: ← → aim · Space putt · C club · R drop.';
+      }
+      return;
+    }
+    if (this.el.startEyebrow) this.el.startEyebrow.textContent = 'Desk Golf Scramble · two phones, one cup';
+    if (this.el.startTitle) this.el.startTitle.innerHTML = 'Two sheets,<br /><em>one cup.</em>';
+    if (this.el.startCopy) {
+      this.el.startCopy.innerHTML = 'Both golfers tee off together on desk one, each with a crumpled sheet and a paperclip. There is one shared office, one Jolt world and one boardroom cup. Swing whenever <em>your own</em> ball settles; a rolling ball can knock a parked one off its line. First in the cup wins.';
+    }
+    if (this.el.startStats) {
+      this.el.startStats.innerHTML = [
+        '<span><b>2</b> paired phones</span>',
+        '<span><b>63 m</b> desk to boardroom</span>',
+        '<span><b>FIRST IN</b> wins the cup</span>',
+        '<span><b>JOLT</b> shared physics</span>',
+      ].join('');
+    }
+    if (this.el.startKeys) {
+      this.el.startKeys.textContent = 'Phone: tilt to aim · swing to putt · B switches clubs · A also putts. Both players swing as soon as their own ball settles. Keyboard controls P1: ← → aim · Space putt · C club · R drop.';
+    }
+  }
+
+  /** Live seat names on the scoreboard and the start card. */
+  _refreshScrambleRoster() {
+    if (!this.scramble) return;
+    if (this.el.players) {
+      this.el.players.hidden = false;
+      this.el.players.innerHTML = this.golfers.map((p) => `
+        <div class="golf-player" data-seat="${p.index}">
+          <i style="background:${p.colorCss}"></i>
+          <span>${escapeHtml(p.name)}</span>
+          <b>${p.strokes}</b>
+        </div>`).join('');
+    }
+    if (this.el.holeName) this.el.holeName.textContent = DESK_GOLF_SCRAMBLE.holeName.toUpperCase();
+    if (this.el.startNote && this.ready) {
+      this._setStartNote(`${DESK_GOLF.lengthLabel} · PAR ${DESK_GOLF.par} · ${this.golfers.map((p) => escapeHtml(p.name)).join(' vs ')}`);
+    }
   }
 
   _buildBase() {
@@ -322,6 +496,18 @@ export class DeskGolfGame {
       rug: mat(0xb6a58a, { roughness: 1 }),
       black: mat(0x15171e, { roughness: 0.9 }),
       chrome: mat(0xdce4e8, { roughness: 0.25, metalness: 0.55 }),
+      // Miniature paper-office layer: cream cardstock cut edges under a felt
+      // landing surface, wire paperclip rails, and a soft blob shadow that
+      // sells the tiny scale without another shadow map.
+      cardEdge: mat(0xf7edd9, { roughness: 0.98 }),
+      cardEdgeDark: mat(0xe6d6b8, { roughness: 0.98 }),
+      felt: mat(0xffffff, { map: paperTexture('#6f9d68', '58,82,52', [3, 7]), roughness: 1 }),
+      feltLight: mat(0xffffff, { map: paperTexture('#87b47c', '68,94,60', [3, 7]), roughness: 1 }),
+      paperclip: mat(0xd8e0e6, { roughness: 0.28, metalness: 0.64 }),
+      clipBody: mat(0x2a2b3d, { roughness: 0.68 }),
+      shadow: new THREE.MeshBasicMaterial({
+        map: shadowTexture(), transparent: true, depthWrite: false, toneMapped: false,
+      }),
     };
   }
 
@@ -367,11 +553,12 @@ export class DeskGolfGame {
       J.EMotionType_Static,
       LAYER_STATIC,
     );
-    settings.mFriction = 0.64;
+    // Stair cardstock is polished by a thousand commutes; a lower friction is
+    // both a nicer slide and what lets a putt actually make the climb.
+    settings.mFriction = rotation?.friction ?? 0.64;
     settings.mRestitution = 0.32;
     const id = bodyInterface.CreateAndAddBody(settings, J.EActivation_Activate);
     J.destroy(settings);
-    this.colliders.push(id);
     return id;
   }
 
@@ -390,6 +577,75 @@ export class DeskGolfGame {
     const m = this._box(w, 0.025, d, material, x, y, z, { ry, cast: false });
     m.receiveShadow = true;
     return m;
+  }
+
+  /** A soft printed contact shadow, for balls, props and ramp feet. */
+  _softShadow(x, z, w = 0.62, d = w, y = 0.022, opacity = 0.5) {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({
+        map: this.mats.shadow.map, transparent: true, opacity, depthWrite: false, toneMapped: false,
+      }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y, z);
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  /**
+   * One paperclip laid flat along a fairway edge. Long rails are several clips
+   * in a row rather than a stretched wire, so the scale reads as stationery.
+   */
+  _paperclipRail(x, z, len, ry = 0, y = 0.08) {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.rotation.y = ry;
+    this.scene.add(group);
+    const pts = [
+      new THREE.Vector3(-0.045, 0.015, -0.26),
+      new THREE.Vector3(-0.045, 0.02, 0.2),
+      new THREE.Vector3(-0.012, 0.03, 0.28),
+      new THREE.Vector3(0.026, 0.03, 0.2),
+      new THREE.Vector3(0.026, 0.032, -0.16),
+      new THREE.Vector3(0.004, 0.04, -0.23),
+      new THREE.Vector3(-0.017, 0.04, -0.15),
+      new THREE.Vector3(-0.017, 0.042, 0.14),
+      new THREE.Vector3(0.004, 0.044, 0.19),
+    ];
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.06);
+    const geo = new THREE.TubeGeometry(curve, 24, 0.011, 4, false);
+    const count = Math.max(2, Math.round(len / 0.92));
+    for (let i = 0; i < count; i += 1) {
+      const clip = new THREE.Mesh(geo, this.mats.paperclip);
+      clip.position.z = -len / 2 + (i + 0.5) * (len / count);
+      clip.castShadow = true;
+      clip.receiveShadow = true;
+      group.add(clip);
+    }
+    return group;
+  }
+
+  /**
+   * A fairway strip built like a printed card: a wider cream cardstock base
+   * with its cut edge exposed, a felt top, a mown centre and paperclip rails.
+   */
+  _fairway(x1, z1, x2, z2, width = 1.85, y = DESK_GOLF.lowerFloor + 0.018) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    const ry = Math.atan2(dx, dz);
+    const cx = (x1 + x2) / 2;
+    const cz = (z1 + z2) / 2;
+    this._box(width + 0.28, 0.055, len + 0.08, this.mats.cardEdge, cx, y - 0.012, cz, { ry, cast: false });
+    this._box(width, 0.034, len, this.mats.felt, cx, y + 0.024, cz, { ry, cast: false });
+    this._box(width * 0.5, 0.012, Math.max(0.4, len - 0.22), this.mats.feltLight, cx, y + 0.046, cz, { ry, cast: false });
+    const px = Math.cos(ry) * (width / 2 + 0.075);
+    const pz = -Math.sin(ry) * (width / 2 + 0.075);
+    this._paperclipRail(cx + px, cz + pz, len, ry, y + 0.07);
+    this._paperclipRail(cx - px, cz - pz, len, ry, y + 0.07);
+    return { cx, cz, ry, len };
   }
 
   /* ── the office ────────────────────────────────────────────────────────── */
@@ -481,7 +737,9 @@ export class DeskGolfGame {
     this._wall(-6, -24.6, 0.22, 9.0, { map: true });
     this._wall(6, -24.6, 0.22, 9.0, { map: true });
     this._wall(-4.0, -29.15, 4.0, 0.22, { map: true });
-    this._wall(4.0, -29.15, 4.0, 0.22, { map: true });
+    // The service gap on the right is where the binder-clip ramp unfolds.
+    this._wall(2.72, -29.15, 1.45, 0.22, { map: true });
+    this._wall(5.93, -29.15, 0.15, 0.22, { map: true });
     this._coffeeCounter(4.8, -24.5);
     this._breakTable(-3.6, -24.1);
     this._sofa(4.2, -27.2);
@@ -536,13 +794,7 @@ export class DeskGolfGame {
   _courseMat() {
     const L = DESK_GOLF.lowerFloor;
     const U = DESK_GOLF.upperFloor;
-    const seg = (x1, z1, x2, z2, width = 1.85, y = L + 0.018) => {
-      const dx = x2 - x1;
-      const dz = z2 - z1;
-      const len = Math.hypot(dx, dz);
-      const ry = Math.atan2(dx, dz);
-      this._rug((x1 + x2) / 2, (z1 + z2) / 2, width, len, this.mats.green, y, ry);
-    };
+    const seg = (x1, z1, x2, z2, width = 1.85, y = L + 0.018) => this._fairway(x1, z1, x2, z2, width, y);
     seg(0, 9.6, 0, 3.5);
     seg(0, 3.5, 0, -13.9);
     seg(0, -13.9, 0.55, -20.3);
@@ -552,13 +804,23 @@ export class DeskGolfGame {
     seg(0, -42.0, -2.1, -50.5, 1.85, U + 0.018);
     seg(-2.1, -50.5, -2.1, -55.7, 2.2, U + 0.018);
 
-    // The staircase gets a green tread over each visual step.
+    // Felt landing strips: the places a shot is meant to finish. They sit a
+    // paper thickness above the fairway so the change in surface reads.
+    this._rug(0, 4.7, 1.05, 1.5, this.mats.feltLight, L + 0.058);
+    this._rug(0.45, -16.2, 1.1, 1.3, this.mats.feltLight, L + 0.058);
+    this._rug(-0.6, -24.4, 1.15, 1.5, this.mats.feltLight, L + 0.058);
+    this._rug(0, -35.4, 1.1, 1.2, this.mats.feltLight, U + 0.058);
+    this._rug(-2.1, -51.4, 1.3, 2.0, this.mats.feltLight, U + 0.058);
+
+    // The staircase gets a layered tread: a cream card edge under every
+    // felt-green step, so the climb reads as folded cardstock.
     const steps = 12;
     for (let i = 0; i < steps; i += 1) {
       const t = (i + 0.5) / steps;
       const z = DESK_GOLF.stairBottomZ + (DESK_GOLF.stairTopZ - DESK_GOLF.stairBottomZ) * t;
       const y = L + (U - L) * t;
-      this._box(1.9, 0.025, 0.34, this.mats.green, 0, y + 0.02, z, { cast: false });
+      this._box(2.04, 0.035, 0.4, this.mats.cardEdge, 0, y + 0.005, z, { cast: false });
+      this._box(1.9, 0.022, 0.34, this.mats.felt, 0, y + 0.025, z, { cast: false });
     }
   }
 
@@ -843,12 +1105,34 @@ export class DeskGolfGame {
       const h = Math.max(0.08, top - L);
       this._box(2.9, h, 0.37, this.mats.wallEdge, 0, L + h / 2, z, { cast: true });
     }
-    const angle = Math.atan2(U - L, z1 - z0);
-    const len = Math.hypot(z1 - z0, U - L);
-    this._staticBox(0, (L + U) / 2 + 0.02, (z0 + z1) / 2, 1.45, 0.05, len / 2, { rx: angle });
+    // The lower flight starts under the breakroom floor instead of butting
+    // against it. A buried leading edge means the ball meets a slope, never a
+    // vertical end face that can bounce a centre-line putt back across the room.
+    this._box(2.8, 0.04, 3.0, this.mats.felt, 0, 0.46, -29.8, { rx: 0.45, cast: false });
+
+    // Two shorter flights with a cardstock landing between them. A single
+    // 2.2 m ramp made every weak stair putt slide all the way back to the
+    // breakroom; the landing catches it and gives the next putt a fresh start.
+    const landingZ = -31.1;
+    const landingY = L + (U - L) * 0.5;
+    const buildFlight = (zLow, yLow, zHigh, yHigh, friction) => {
+      const run = zLow - zHigh;
+      const rise = yHigh - yLow;
+      const flightAngle = Math.atan2(rise, run);
+      const flightLen = Math.hypot(run, rise);
+      const half = 0.22;
+      const centerY = yHigh - (flightLen / 2) * Math.sin(flightAngle) - half * Math.cos(flightAngle);
+      this._staticBox(0, centerY, (zLow + zHigh) / 2, 1.45, half, flightLen / 2, { rx: flightAngle, friction });
+    };
+    buildFlight(-28.5, L - 0.15, landingZ, landingY, 0.2);
+    this._box(2.8, 0.04, 1.2, this.mats.felt, 0, landingY - 0.02, landingZ - 0.6, { cast: false });
+    this._staticBox(0, landingY - 0.1, landingZ - 0.6, 1.45, 0.1, 0.6, { friction: 0.3 });
+    buildFlight(landingZ - 1.2, landingY - 0.12, z1, U + 0.1, 0.16);
+    const railAngle = Math.atan2(U - L, z0 - z1);
+    const railLen = Math.hypot(z1 - z0, U - L);
     for (const side of [-1.52, 1.52]) {
-      this._box(0.07, 0.09, len, this.mats.ink, side, (L + U) / 2 + 0.92, (z0 + z1) / 2, { rx: angle, cast: false });
-      this._staticBox(side, (L + U) / 2 + 0.35, (z0 + z1) / 2, 0.035, 0.35, len / 2, { rx: angle });
+      this._box(0.07, 0.09, railLen, this.mats.ink, side, (L + U) / 2 + 0.92, (z0 + z1) / 2, { rx: railAngle, cast: false });
+      this._staticBox(side, (L + U) / 2 + 0.35, (z0 + z1) / 2, 0.035, 0.35, railLen / 2, { rx: railAngle });
       for (let i = 0; i <= 4; i += 1) {
         const t = i / 4;
         this._box(0.07, 0.9, 0.07, this.mats.metal, side, L + (U - L) * t + 0.45, z0 + (z1 - z0) * t);
@@ -890,6 +1174,185 @@ export class DeskGolfGame {
     this.flag = flag;
   }
 
+  /**
+   * The one shortcut: a giant binder clip pinning a folded cardstock ramp in
+   * the breakroom. Roll a ball into the clip and the ramp unfolds through the
+   * service gap up to the upper-floor edge, skipping the stairs. The clip and
+   * the folded stack are scenery until then; the collider is laid down as soon
+   * as the clip is unpinned so a putt during the unfold cannot fall through.
+   */
+  _buildShortcut() {
+    const { x, z } = DESK_GOLF.shortcut;
+    const L = DESK_GOLF.lowerFloor;
+    const U = DESK_GOLF.upperFloor;
+    const folded = new THREE.Group();
+    folded.position.set(x, L + 0.03, z - 0.45);
+    folded.rotation.y = 0.06;
+    this.scene.add(folded);
+    for (let i = 0; i < 4; i += 1) {
+      const sheet = this._box(1.66, 0.035, 0.86, i % 2 ? this.mats.cardEdge : this.mats.cardEdgeDark,
+        x + (i - 1.5) * 0.012, L + 0.05 + i * 0.042, z - 0.45 - i * 0.012, { ry: 0.04 * i, cast: true });
+      folded.add(sheet);
+      sheet.position.set((i - 1.5) * 0.012, 0.02 + i * 0.042, -i * 0.012);
+    }
+    this.shortcut.folded = folded;
+    this.shortcut.marker = this._marker(x, L + 1.55, z - 0.5, 'BINDER CLIP', 'shortcut · unfold, then a 90%+ putt', '#e4572e', 2.5);
+
+    const clip = new THREE.Group();
+    clip.position.set(x, L + 0.32, z + 0.12);
+    clip.rotation.set(0.2, 0.1, -0.06);
+    this.scene.add(clip);
+    const body = this._box(0.46, 0.2, 0.14, this.mats.clipBody, x, L + 0.32, z + 0.12, { cast: true });
+    body.position.set(0, 0, 0);
+    body.rotation.set(0.2, 0.1, -0.06);
+    clip.add(body);
+    for (const side of [-1, 1]) {
+      const handle = new THREE.Mesh(
+        new THREE.TorusGeometry(0.15, 0.012, 6, 18, Math.PI * 1.4),
+        this.mats.paperclip,
+      );
+      handle.position.set(side * 0.15, 0.2, 0);
+      handle.rotation.set(Math.PI / 2, 0.3 * side, 0);
+      handle.castShadow = true;
+      clip.add(handle);
+    }
+    this.shortcut.clip = clip;
+    this.shortcut.clipHome = clip.position.clone();
+    this.shortcut.triggerRing = this._softShadow(x, z + 0.1, 1.5, 1.5, L + 0.03, 0.5);
+
+    // A buried apron rolls the ball from the breakroom floor onto the folded
+    // ramp without the vertical end face that used to stop it dead at the clip.
+    const apronRun = 1.1;
+    const apronRise = 0.2;
+    const apronAngle = Math.atan2(apronRise, apronRun);
+    const apronLen = Math.hypot(apronRun, apronRise);
+    const apronHalf = 0.12;
+    const apronCenterY = apronRise - (apronLen / 2) * Math.sin(apronAngle) - apronHalf * Math.cos(apronAngle);
+    this._staticBox(x, apronCenterY, z - 0.42 + apronRun / 2, 0.95, apronHalf, apronLen / 2, { rx: apronAngle, friction: 0.24 });
+
+    const angle = Math.atan2(U - L, 5.4);
+    const ramp = new THREE.Group();
+    ramp.position.set(x, L + 0.06, z - 0.42);
+    ramp.visible = false;
+    this.scene.add(ramp);
+    const len = Math.hypot(5.4, U - L);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.07, len), this.mats.cardEdge);
+    base.position.set(0, 0, -len / 2);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    ramp.add(base);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.04, len), this.mats.felt);
+    deck.position.set(0, 0.055, -len / 2);
+    deck.receiveShadow = true;
+    ramp.add(deck);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.012, len - 0.2), this.mats.feltLight);
+    strip.position.set(0, 0.08, -len / 2);
+    ramp.add(strip);
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.17, len), this.mats.paperclip);
+      rail.position.set(side * 0.89, 0.14, -len / 2);
+      rail.castShadow = true;
+      ramp.add(rail);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, len), this.mats.cardEdgeDark);
+      edge.position.set(side * 0.97, 0.03, -len / 2);
+      ramp.add(edge);
+    }
+    this.shortcut.ramp = ramp;
+    this.shortcut.angle = angle;
+    this.shortcut.len = len;
+    this.shortcut.ready = true;
+  }
+
+  /** Lay the ramp collider down at once, while the paper is still unfolding. */
+  _ensureShortcutCollider() {
+    const s = this.shortcut;
+    if (!s || s.rampBody || !this.ballBodyInterface) return;
+    const len = s.len;
+    s.rampBody = this._staticBox(
+      s.ramp.position.x,
+      s.ramp.position.y + (len / 2) * Math.sin(s.angle),
+      s.ramp.position.z - (len / 2) * Math.cos(s.angle),
+      0.88, 0.06, len / 2,
+      { rx: s.angle, friction: 0 },
+    );
+  }
+
+  _openShortcut(source = 'ball', trigger = null) {
+    const s = this.shortcut;
+    if (!s || s.open || s.opening) return;
+    s.opening = true;
+    s.t = 0;
+    s.ramp.visible = true;
+    s.marker.visible = false;
+    if (s.triggerRing) s.triggerRing.visible = false;
+    this._ensureShortcutCollider();
+    const seat = trigger && this.golfers.includes(trigger) ? trigger : (this.golfers[this.focusIndex] || this.golfers[0]);
+    this._toast('BINDER CLIP', 'The ramp unfolds to the upper floor · give it a 90%+ putt');
+    this._setStatus('SHORTCUT · THE RAMP IS UNFOLDING');
+    sfx.pinHit?.(0.8);
+    sfx.whoosh?.();
+    if (this.burst) {
+      this.burst.burst(new THREE.Vector3(s.clip.position.x, s.clip.position.y + 0.2, s.clip.position.z), {
+        count: 26, power: 1.8, up: 2.0, size: 0.9, colors: ['#f7edd9', '#e4572e', '#ffc94d'],
+      });
+    }
+    this.socket?.emit('feedback', { type: 'hit', target: seat?.slot ?? 0 });
+    if (source !== 'ball') this._caption('SHORTCUT OPEN', 'The breakroom ramp now skips the stairs. Give it a 90%+ putt.');
+  }
+
+  _updateShortcut(dt) {
+    const s = this.shortcut;
+    if (!s) return;
+    if (s.opening) {
+      s.t += dt;
+      const k = clamp(s.t / 1.35, 0, 1);
+      const e = k * k * (3 - 2 * k);
+      s.ramp.rotation.x = s.angle * e;
+      if (s.clip) {
+        s.clip.position.y = s.clipHome.y + e * 1.15;
+        s.clip.position.z = s.clipHome.z + e * 0.5;
+        s.clip.rotation.z = -0.06 - e * 1.6;
+        s.clip.rotation.x = 0.2 + e * 0.9;
+      }
+      if (k >= 1) {
+        s.opening = false;
+        s.open = true;
+        s.ramp.rotation.x = s.angle;
+        if (s.folded) s.folded.visible = false;
+        if (s.clip) s.clip.visible = false;
+        this._setStatus('SHORTCUT OPEN · 90%+ PUTT UP THE RAMP');
+        this._drawMinimap();
+      }
+    } else if (s.triggerRing && s.triggerRing.visible) {
+      const pulse = 0.42 + Math.sin(this.time * 3.4) * 0.18;
+      s.triggerRing.material.opacity = pulse;
+      s.triggerRing.scale.setScalar(1 + Math.sin(this.time * 2.2) * 0.05);
+    }
+  }
+
+  /** Put the shortcut back in its folded state for a rematch. */
+  _resetShortcut() {
+    const s = this.shortcut;
+    if (!s) return;
+    if (s.rampBody && this.ballBodyInterface) {
+      this.ballBodyInterface.RemoveBody(s.rampBody);
+      this.ballBodyInterface.DestroyBody(s.rampBody);
+      s.rampBody = null;
+    }
+    s.open = false;
+    s.opening = false;
+    s.t = 0;
+    if (s.ramp) { s.ramp.visible = false; s.ramp.rotation.x = 0; }
+    if (s.folded) s.folded.visible = true;
+    if (s.clip) {
+      s.clip.visible = true;
+      if (s.clipHome) s.clip.position.copy(s.clipHome);
+      s.clip.rotation.set(0.2, 0.1, -0.06);
+    }
+    if (s.marker) s.marker.visible = true;
+    if (s.triggerRing) s.triggerRing.visible = true;
+  }
+
   _buildBeacon() {
     const { x, y, z } = DESK_GOLF.cup;
     const ring = new THREE.Mesh(
@@ -907,7 +1370,7 @@ export class DeskGolfGame {
 
   /* ── ball, avatar, club ─────────────────────────────────────────────────── */
 
-  _buildBall() {
+  _buildBall(p = this.golfers[this.focusIndex]) {
     const radius = DESK_GOLF.ballRadius;
     const geo = new THREE.IcosahedronGeometry(radius, 2);
     const pos = geo.attributes.position;
@@ -919,24 +1382,30 @@ export class DeskGolfGame {
       pos.setXYZ(i, x * wobble, y * wobble, z * wobble);
     }
     geo.computeVertexNormals();
+    // A scramble ball carries its owner's colour in the paper itself; a solo
+    // ball stays the plain cream sheet it has always been.
+    const tint = new THREE.Color(0xfff9e9).lerp(p.color, this.scramble ? 0.34 : 0.06);
     const matBall = new THREE.MeshStandardMaterial({
-      color: 0xfff9e9, roughness: 0.94, flatShading: true,
+      color: tint, roughness: 0.94, flatShading: true,
     });
-    this.ball = new THREE.Mesh(geo, matBall);
-    this.ball.castShadow = true;
-    this.ball.receiveShadow = true;
-    this.scene.add(this.ball);
+    const mesh = new THREE.Mesh(geo, matBall);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
     const creases = new THREE.LineSegments(
       new THREE.EdgesGeometry(geo, 22),
       new THREE.LineBasicMaterial({ color: 0xb9aa91, transparent: true, opacity: 0.5 }),
     );
-    this.ball.add(creases);
+    mesh.add(creases);
+    p.ballMesh = mesh;
+    p.ballCreases = creases;
+    p.ballShadow = this._softShadow(p.tee.x, p.tee.z, 0.56, 0.56, p.tee.y - radius + 0.02, 0.44);
 
     const { J, bodyInterface } = this.physics;
     const shape = new J.SphereShape(radius, null);
     const settings = new J.BodyCreationSettings(
       shape,
-      new J.RVec3(DESK_GOLF.tee.x, DESK_GOLF.tee.y + 0.02, DESK_GOLF.tee.z),
+      new J.RVec3(p.tee.x, p.tee.y + 0.02, p.tee.z),
       new J.Quat(0, 0, 0, 1),
       J.EMotionType_Dynamic,
       LAYER_MOVING,
@@ -953,12 +1422,16 @@ export class DeskGolfGame {
     settings.mMassPropertiesOverride = mass;
     settings.mAllowSleeping = false;
     settings.mMaxLinearVelocity = 13;
-    this.ballId = bodyInterface.CreateAndAddBody(settings, J.EActivation_Activate);
+    const createdBody = bodyInterface.CreateAndAddBody(settings, J.EActivation_Activate);
+    // Jolt's JS binding hands back a reused BodyID reference. Clone it or the
+    // second scramble ball would overwrite the first and both seats would
+    // drive the same body (and spawn on the same tee).
+    p.bodyId = createdBody.Clone ? createdBody.Clone() : createdBody;
     J.destroy(settings);
     this.ballBodyInterface = bodyInterface;
-    this.ballPos = new THREE.Vector3(DESK_GOLF.tee.x, DESK_GOLF.tee.y, DESK_GOLF.tee.z);
-    this.ballQuat = new THREE.Quaternion();
-    this._syncBallMesh();
+    p.pos.set(p.tee.x, p.tee.y, p.tee.z);
+    p.quat.identity();
+    this._syncBallMesh(p);
   }
 
   /**
@@ -966,8 +1439,8 @@ export class DeskGolfGame {
    * is; this is the white printed line the phone's tilt actually turns. It is
    * short, dashed and hugs the surface so it reads as chalk on the green.
    */
-  _buildAimGuide() {
-    this.aimGuide = new THREE.Group();
+  _buildAimGuide(p = this.golfers[this.focusIndex]) {
+    const guide = new THREE.Group();
     const dashMat = new THREE.MeshBasicMaterial({
       color: 0xfff5dc, transparent: true, opacity: 0.86, depthWrite: false,
     });
@@ -976,46 +1449,95 @@ export class DeskGolfGame {
       const dash = new THREE.Mesh(dashGeo, dashMat);
       dash.rotation.x = -Math.PI / 2;
       dash.position.set(0, 0.018, -0.46 - i * 0.38);
-      this.aimGuide.add(dash);
+      guide.add(dash);
     }
     const head = new THREE.Mesh(
       new THREE.CircleGeometry(0.075, 3),
-      new THREE.MeshBasicMaterial({ color: 0xffc94d, transparent: true, opacity: 0.9, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: p.color.clone(), transparent: true, opacity: 0.9, depthWrite: false }),
     );
     head.rotation.x = -Math.PI / 2;
     head.rotation.z = Math.PI;
     head.position.set(0, 0.018, -0.32);
-    this.aimGuide.add(head);
-    this.scene.add(this.aimGuide);
+    guide.add(head);
+    this.scene.add(guide);
+    p.aimGuide = guide;
   }
 
-  _buildAvatarCutout() {
-    this.avatarCanvas = document.createElement('canvas');
-    this.avatarCanvas.width = 420;
-    this.avatarCanvas.height = 560;
-    this.avatarTex = new THREE.CanvasTexture(this.avatarCanvas);
-    this.avatarTex.colorSpace = THREE.SRGBColorSpace;
-    this.avatarTex.minFilter = THREE.LinearFilter;
-    this.avatarTex.magFilter = THREE.LinearFilter;
+  _nameTexture(name, color) {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#fffdf6';
+    ctx.lineWidth = 10;
+    const x = 8, y = 12, w = 496, h = 104, r = 30;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fffdf6';
+    ctx.font = '900 54px "Baloo 2", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(name).slice(0, 12).toUpperCase(), 256, 68);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  _buildAvatarCutout(p = this.golfers[this.focusIndex]) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 420;
+    canvas.height = 560;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     const material = new THREE.MeshBasicMaterial({
-      map: this.avatarTex, transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false,
     });
-    this.avatarPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6), material);
-    this.avatarPlane.renderOrder = 4;
-    this.avatarPlane.castShadow = false;
-    this.scene.add(this.avatarPlane);
-    // A printed paper base stops the cutout feeling like it is hovering.
-    this.avatarBase = new THREE.Mesh(
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6), material);
+    plane.renderOrder = 4;
+    plane.castShadow = false;
+    this.scene.add(plane);
+    // A printed paper base in the player's ink stops the cutout feeling like
+    // it is hovering and ties it to the ball at a glance.
+    const base = new THREE.Mesh(
       new THREE.CircleGeometry(0.5, 24),
-      new THREE.MeshBasicMaterial({ color: 0x2a2b3d, transparent: true, opacity: 0.16, depthWrite: false }),
+      new THREE.MeshBasicMaterial({
+        color: this.scramble ? p.color.clone() : new THREE.Color(0x2a2b3d),
+        transparent: true, opacity: this.scramble ? 0.42 : 0.16, depthWrite: false,
+      }),
     );
-    this.avatarBase.rotation.x = -Math.PI / 2;
-    this.scene.add(this.avatarBase);
-    this._drawAvatar(0, 1);
+    base.rotation.x = -Math.PI / 2;
+    this.scene.add(base);
+    p.avatarCanvas = canvas;
+    p.avatarTex = tex;
+    p.avatarPlane = plane;
+    p.avatarBase = base;
+    p.avatarShadow = this._softShadow(p.tee.x, p.tee.z, 1.1, 1.1, p.tee.y + 0.015, 0.28);
+    if (this.scramble) {
+      const tag = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this._nameTexture(p.name, p.colorCss), transparent: true, depthWrite: false,
+      }));
+      tag.scale.set(1.35, 0.3375, 1);
+      tag.renderOrder = 5;
+      this.scene.add(tag);
+      p.nameTag = tag;
+    }
+    this._drawAvatar(p, 0, 1);
   }
 
-  _drawAvatar(time, progress = 1) {
-    const c = this.avatarCanvas;
+  _drawAvatar(p = this.golfers[this.focusIndex], time = 0, progress = 1) {
+    const c = p?.avatarCanvas;
     if (!c) return;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
@@ -1023,12 +1545,14 @@ export class DeskGolfGame {
     ctx.save();
     ctx.translate(c.width / 2, c.height - 10);
     ctx.scale(scale, -scale);
+    // Line up (idle) → wind up → strike → follow through. swingPose authors
+    // the last three; a small yaw and a planted stance read as the address.
     const pose = progress < 1
       ? swingPose(progress, 1, 'flat')
       : idlePose(time, { yaw: 0.22, racket: false });
-    drawAvatar(ctx, this.avatar, pose, scale, false);
+    drawAvatar(ctx, p.avatar, pose, scale, false);
     ctx.restore();
-    this.avatarTex.needsUpdate = true;
+    p.avatarTex.needsUpdate = true;
   }
 
   _clubPath(gauge, lofted) {
@@ -1055,67 +1579,76 @@ export class DeskGolfGame {
     return new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.08);
   }
 
-  _buildClubRig() {
-    this.clubRig = new THREE.Group();
-    this.clubRig.position.set(DESK_GOLF.tee.x, 1.0, DESK_GOLF.tee.z);
-    this.scene.add(this.clubRig);
-    this._setClubMesh();
+  _buildClubRig(p = this.golfers[this.focusIndex]) {
+    const rig = new THREE.Group();
+    rig.position.set(p.tee.x, p.tee.y, p.tee.z);
+    this.scene.add(rig);
+    p.clubRig = rig;
+    this._setClubMesh(p);
   }
 
-  _setClubMesh() {
-    const club = GOLF_CLUBS[this.clubIndex];
-    if (this.clubMesh) {
-      this.clubRig.remove(this.clubMesh);
-      this.clubMesh.geometry?.dispose();
-      this.clubMesh.material?.dispose();
+  _setClubMesh(p = this.golfers[this.focusIndex]) {
+    const club = GOLF_CLUBS[p.clubIndex];
+    const rig = p.clubRig;
+    if (!rig) return;
+    if (p.clubMesh) {
+      rig.remove(p.clubMesh);
+      p.clubMesh.geometry?.dispose();
+      p.clubMesh.material?.dispose();
     }
     const curve = this._clubPath(club.gauge, club.id === 'bent');
     const geo = new THREE.TubeGeometry(curve, 96, club.gauge, 6, false);
     const material = new THREE.MeshStandardMaterial({
       color: club.color, roughness: 0.32, metalness: 0.62,
     });
-    this.clubMesh = new THREE.Mesh(geo, material);
-    this.clubMesh.castShadow = true;
-    this.clubRig.add(this.clubMesh);
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = true;
+    rig.add(mesh);
+    p.clubMesh = mesh;
     // A wrapped grip at the top of the wire. Rebuilding the club must not
-    // leave the previous grip floating in the rig.
-    if (this.clubGrip) {
-      this.clubRig.remove(this.clubGrip);
-      this.clubGrip.geometry?.dispose();
-      this.clubGrip.material?.dispose();
+    // leave the previous grip floating in the rig. The wrap carries the
+    // player's colour so the three clubs still tell the two golfers apart.
+    if (p.clubGrip) {
+      rig.remove(p.clubGrip);
+      p.clubGrip.geometry?.dispose();
+      p.clubGrip.material?.dispose();
     }
     const grip = new THREE.Mesh(
       new THREE.CylinderGeometry(club.gauge * 2.1, club.gauge * 2.1, 0.14, 8),
-      new THREE.MeshStandardMaterial({ color: 0x2a2b3d, roughness: 0.8 }),
+      new THREE.MeshStandardMaterial({ color: this.scramble ? p.color.clone() : new THREE.Color(0x2a2b3d), roughness: 0.8 }),
     );
     grip.position.set(0.06 + 0.05, 0.84, 0);
-    this.clubRig.add(grip);
-    this.clubGrip = grip;
+    rig.add(grip);
+    p.clubGrip = grip;
   }
 
-  _resetBall(initial = false) {
-    if (!this.ballId) return;
-    const spawn = initial ? DESK_GOLF.tee : (this.lastSafe || DESK_GOLF.tee);
+  _resetBall(initial = false, p = this.golfers[this.focusIndex]) {
+    if (!p?.bodyId) return;
+    const spawn = initial ? p.tee : (p.lastSafe || p.tee);
     const { J } = this.physics;
     // The tee is furniture, not floor. A drop on the last safe spot must not
     // respawn the ball underneath the start desk when that spot is the tee.
     const onDesk = spawn.z > 8.8 && Math.abs(spawn.x) < 1.5;
     const y = (initial || onDesk)
-      ? DESK_GOLF.tee.y + 0.02
+      ? p.tee.y + 0.02
       : this._floorAt(spawn.z) + DESK_GOLF.ballRadius + 0.03;
     this.ballBodyInterface.SetPositionAndRotation?.(
-      this.ballId,
+      p.bodyId,
       new J.RVec3(spawn.x, y, spawn.z),
       new J.Quat(0, 0, 0, 1),
       J.EActivation_Activate,
     );
-    this.ballBodyInterface.SetLinearVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.ballBodyInterface.SetAngularVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.rolling = false;
-    this.holed = false;
-    this.over = false;
-    this.aim = 0;
-    this._syncBallMesh();
+    this.ballBodyInterface.SetLinearVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    this.ballBodyInterface.SetAngularVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    p.rolling = false;
+    p.holed = false;
+    if (initial) p.over = false;
+    p.aim = 0;
+    p.stillSince = 0;
+    p.pendingShot = null;
+    p.finishOrder = initial ? 0 : p.finishOrder;
+    p.pos.set(spawn.x, y, spawn.z);
+    this._syncBallMesh(p);
     this._syncHud(true);
   }
 
@@ -1126,17 +1659,18 @@ export class DeskGolfGame {
       if (this.dead) return;
       if ($('view-golf')?.hidden) return;
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
+      const p = this.golfers[0];
       this.keys.add(e.code);
       if (e.code === 'Space') {
         e.preventDefault();
         if (this.intro) { this._finishIntro(); return; }
-        if (this.started && !this.rolling && !this.over) this._putt(0.62, 'keyboard');
+        if (this.started && !p.rolling && !p.over) this._puttFor(p, 0.62, 'keyboard');
       } else if (e.code === 'KeyC' || e.code === 'Tab') {
-        if (!this.intro && !this.rolling && !this.over) { e.preventDefault(); this._changeClub(); }
+        if (!this.intro && !p.rolling && !p.over) { e.preventDefault(); this._changeClub(p); }
       } else if (e.code === 'KeyR') {
-        if (!this.intro && !this.rolling && !this.over) this._drop();
+        if (!this.intro && !p.rolling && !p.over) this._drop(p);
       } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
-        if (!this.intro && !this.rolling && !this.over) this._selectClub(Number(e.code.slice(-1)) - 1);
+        if (!this.intro && !p.rolling && !p.over) this._selectClub(Number(e.code.slice(-1)) - 1, p);
       } else if (e.code === 'Escape') {
         // The shell owns leaving the view; this only drops the intro.
         if (this.intro) this._finishIntro();
@@ -1149,32 +1683,34 @@ export class DeskGolfGame {
     this.onMotion = (sample) => {
       if (this.dead || this.paused || !sample) return;
       const slot = Number.isInteger(sample.slot) ? sample.slot : 0;
-      if (slot !== 0) return;
+      const p = this._golferForSlot(slot);
+      if (!p) return;
       const now = performance.now();
-      let reader = this.readers.get(slot);
-      if (!reader) { reader = new MotionReader(); this.readers.set(slot, reader); }
-      const { tilt, swing } = reader.update(sample, now);
-      this.phoneTilt = tilt;
-      this.phoneAt = now;
-      if (Number.isFinite(sample.precision)) reader.setPrecision(sample.precision);
-      if (swing && this.started && !this.intro && !this.rolling && !this.over) {
+      const { tilt, swing } = p.reader.update(sample, now);
+      p.phoneTilt = tilt;
+      p.phoneAt = now;
+      if (Number.isFinite(sample.precision)) p.reader.setPrecision(sample.precision);
+      if (swing && this.started && !this.intro && !p.rolling && !p.over && !p.pendingShot) {
         const power = clamp((swing.peak - 140) / 580, 0.08, 1);
-        this._putt(power, 'phone');
+        this._puttFor(p, power, 'phone');
       }
     };
     this.onCommand = (cmd) => {
       if (!cmd || this.dead) return;
-      // Golf is a one-phone mode. A second paired phone may show the mode card,
-      // but its buttons must not putt or swap the first player's club.
-      if (Number.isInteger(cmd.slot) && cmd.slot !== 0) return;
+      // Golf is a one-phone mode; scramble seats both paired phones. A packet
+      // from an unseated phone is ignored rather than moving someone else's
+      // ball or club.
+      const slot = Number.isInteger(cmd.slot) ? cmd.slot : 0;
+      const p = this._golferForSlot(slot);
+      if (!p) return;
       if (cmd.type === 'button' && cmd.button === 'A') {
         if (this.intro) this._finishIntro();
-        else if (this.started && !this.rolling && !this.over) this._putt(0.58, 'phone');
+        else if (this.started && !p.rolling && !p.over) this._puttFor(p, 0.58, 'phone');
       } else if (cmd.type === 'button' && cmd.button === 'B') {
-        if (!this.intro && !this.rolling && !this.over) this._changeClub();
+        if (!this.intro && !p.rolling && !p.over) this._changeClub(p);
       } else if (cmd.type === 'recentre') {
-        this.readers.get(0)?.recentre();
-        this.phoneTilt = 0;
+        p.reader?.recentre();
+        p.phoneTilt = 0;
       }
     };
     this.socket?.on('motion', this.onMotion);
@@ -1216,28 +1752,49 @@ export class DeskGolfGame {
     this.startedAt = performance.now();
     this.intro = true;
     this.resize();
-    this.lastSafe = { ...DESK_GOLF.tee };
     this.introT = 0;
     this.introIndex = -1;
-    this.over = false;
     this.ended = false;
-    this.strokes = 0;
+    this.matchWinner = null;
+    this.finishCount = 0;
+    this.focusIndex = 0;
     this.lastPower = 0;
     this.el.start.hidden = true;
     this.el.hud.hidden = false;
+    if (this.el.players) this.el.players.hidden = !this.scramble;
     this.el.caption.hidden = false;
     this.el.skip.hidden = false;
     if (this.el.help) this.el.help.hidden = true;
-    this._resetBall(true);
+    for (const p of this.golfers) {
+      p.strokes = 0;
+      p.lastPower = 0;
+      p.powerDisplay = 0;
+      p.pendingShot = null;
+      p.swingStart = -10;
+      p.lastSafe = { ...p.tee };
+      p.finishOrder = 0;
+      this._resetBall(true, p);
+    }
+    this._refreshScrambleRoster();
     this._syncHud(true);
     this._setStatus('WALKING THE ROUTE');
-    this._caption('THE LONG FOLD', 'A 63-metre putt from desk one to the boardroom.');
-    this.socket?.emit('command', { type: 'mode', mode: 'golf' });
+    this._caption(this.scramble ? 'DESK GOLF SCRAMBLE' : 'THE LONG FOLD', this.scramble
+      ? 'Two sheets, one office, one cup. First in wins.'
+      : 'A 63-metre putt from desk one to the boardroom.');
+    // Keep the seat list on the game's own mode broadcast too: main.js may not
+    // be the only caller, and without it every phone briefly sees live controls.
+    const seats = this.scramble ? this.golfers.map((g) => g.slot) : null;
+    this.socket?.emit('command', {
+      type: 'mode', mode: this.scramble ? 'golf-scramble' : 'golf', ...(seats ? { seats } : {}),
+    });
   }
 
   restart() {
     if (!this.ready) return;
     this.started = false;
+    this.ended = false;
+    this.matchWinner = null;
+    this._resetShortcut();
     this.begin();
   }
 
@@ -1273,9 +1830,16 @@ export class DeskGolfGame {
     if (this.el?.skip) this.el.skip.onclick = null;
     if (this.canvas) this.canvas.onpointerdown = null;
     try {
-      if (this.ballId && this.ballBodyInterface) {
-        this.ballBodyInterface.RemoveBody(this.ballId);
-        this.ballBodyInterface.DestroyBody(this.ballId);
+      for (const p of this.golfers) {
+        if (!p.bodyId || !this.ballBodyInterface) continue;
+        this.ballBodyInterface.RemoveBody(p.bodyId);
+        this.ballBodyInterface.DestroyBody(p.bodyId);
+        p.bodyId = null;
+      }
+      if (this.shortcut?.rampBody && this.ballBodyInterface) {
+        this.ballBodyInterface.RemoveBody(this.shortcut.rampBody);
+        this.ballBodyInterface.DestroyBody(this.shortcut.rampBody);
+        this.shortcut.rampBody = null;
       }
       if (this.physics?.jolt) this.physics.J.destroy(this.physics.jolt);
     } catch (err) {
@@ -1295,62 +1859,102 @@ export class DeskGolfGame {
     return z <= DESK_GOLF.stairTopZ ? DESK_GOLF.upperFloor : DESK_GOLF.lowerFloor;
   }
 
-  _changeClub() {
-    this._selectClub(cycleClub(this.clubIndex, 1));
+  _changeClub(p = this.golfers[this.focusIndex]) {
+    this._selectClub(cycleClub(p.clubIndex, 1), p);
   }
 
   /** An unplayable lie: drop on the last green and take the penalty. */
-  _drop() {
-    if (!this.started || this.over) return;
-    this.strokes += 1;
-    this._toast('DROP', 'Back on the last green · +1 stroke');
-    this._resetBall();
-    this._setStatus('DROP · +1 STROKE');
+  _drop(p = this.golfers[this.focusIndex]) {
+    if (!this.started || p.over || p.holed || p.pendingShot) return;
+    p.strokes += 1;
+    this._toast('DROP', `${this.scramble ? `${p.name} · ` : ''}back on the last green · +1 stroke`);
+    this._resetBall(false, p);
+    this._setStatus(`${this.scramble ? `${p.name.toUpperCase()} · ` : ''}DROP · +1 STROKE`);
   }
 
-  _selectClub(index) {
-    this.clubIndex = ((Number(index) || 0) + GOLF_CLUBS.length) % GOLF_CLUBS.length;
-    this._setClubMesh();
-    const club = GOLF_CLUBS[this.clubIndex];
+  _selectClub(index, p = this.golfers[this.focusIndex]) {
+    p.clubIndex = ((Number(index) || 0) + GOLF_CLUBS.length) % GOLF_CLUBS.length;
+    this.focusIndex = p.index;
+    this._setClubMesh(p);
+    const club = GOLF_CLUBS[p.clubIndex];
     this._syncHud(true);
-    this._setStatus(`${club.name.toUpperCase()} · ${club.blurb}`);
+    this._setStatus(`${this.scramble ? `${p.name.toUpperCase()} · ` : ''}${club.name.toUpperCase()} · ${club.blurb}`);
     sfx.select?.();
-    this.socket?.emit('feedback', { type: 'hit', target: 0 });
+    this.socket?.emit('feedback', { type: 'hit', target: p.slot });
   }
 
+  /** Solo compatibility wrapper; scramble always calls _puttFor. */
   _putt(power, source = 'phone') {
-    if (!this.physics || this.rolling || this.holed || this.over) return;
+    this._puttFor(this.golfers[0], power, source);
+  }
+
+  /**
+   * Accept a shot and start the shared wind-up. The ball is not touched until
+   * `_strike`, so the club the player sees swinging is the club that hits it.
+   */
+  _puttFor(p, power, source = 'phone') {
+    if (!this.physics || !p || p.rolling || p.holed || p.over) return;
+    if (this.matchWinner || p.pendingShot) return;
     if (this.intro) { this._finishIntro(); return; }
-    const club = GOLF_CLUBS[this.clubIndex];
+    if (!this.started) return;
+    // Do not let a ball climb the finished collider while the paper ramp is
+    // still visibly folded. The pause is short and only follows the trigger.
+    if (this.shortcut?.opening) {
+      this._setStatus('WAIT · THE RAMP IS UNFOLDING');
+      return;
+    }
     const raw = clamp(num(power, 0.5), 0.03, 1);
     if (source === 'phone' && raw < 0.045) return;
-    const p = source === 'phone' ? forgivingPower(raw) : raw;
+    const amount = source === 'phone' ? forgivingPower(raw) : raw;
     // Generous aim: a line near the route (or the cup, once close) is pulled onto it.
-    this.aim = assistedAim(this.aim, this.ballPos);
-    const speed = clamp((1.8 + p * MAX_SHOT_SPEED) * club.speed, 1.2, MAX_SHOT_SPEED * 1.42);
-    const dir = aimVector(this.aim, club.loft);
+    // Around the binder clip the next route marker would pull a trigger shot or
+    // a ramp putt back toward the stairs, so that lie keeps the exact line.
+    const sc = DESK_GOLF.shortcut;
+    const nearClip = Math.hypot(p.pos.x - sc.x, p.pos.z - sc.z) < 2.4;
+    const onRamp = this.shortcut?.open
+      && Math.abs(p.pos.x - sc.x) < 1.7
+      && p.pos.z < sc.z + 0.8 && p.pos.z > sc.z - 6.4;
+    if (!nearClip && !onRamp) p.aim = assistedAim(p.aim, p.pos);
+    p.pendingShot = {
+      power: amount,
+      source,
+      clubIndex: p.clubIndex,
+      at: this.time + STRIKE_DELAY,
+    };
+    p.swingStart = this.time;
+    p.lastPower = amount;
+    this.focusIndex = p.index;
+    this._syncHud(true);
+    this._setStatus(`${this.scramble ? `${p.name.toUpperCase()} · ` : ''}WIND UP · ${GOLF_CLUBS[p.clubIndex].name.toUpperCase()}`);
+    sfx.whoosh?.();
+  }
+
+  _strike(p) {
+    const shot = p.pendingShot;
+    if (!shot || !this.physics) return;
+    p.pendingShot = null;
+    const club = GOLF_CLUBS[shot.clubIndex ?? p.clubIndex];
+    const power = shot.power;
+    const speed = clamp((1.8 + power * MAX_SHOT_SPEED) * club.speed, 1.2, MAX_SHOT_SPEED * 1.42);
+    const dir = aimVector(p.aim, club.loft);
     const { J } = this.physics;
     this.ballBodyInterface.SetLinearVelocity(
-      this.ballId,
+      p.bodyId,
       new J.Vec3(dir.x * speed, dir.y * speed * 0.9, dir.z * speed),
     );
-    this.ballBodyInterface.SetAngularVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.rolling = true;
-    this.strokes += 1;
-    this.lastPower = p;
-    this.powerDisplay = p;
-    this.shotAt = this.time;
-    this.swingStart = this.time;
+    this.ballBodyInterface.SetAngularVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    p.rolling = true;
+    p.strokes += 1;
+    p.lastPower = power;
+    p.powerDisplay = power;
+    p.shotAt = this.time;
+    p.stillSince = 0;
     this._syncHud(true);
-    this._setStatus('ROLLING · ' + (club.name || '').toUpperCase());
+    this._setStatus(`${this.scramble ? `${p.name.toUpperCase()} · ` : ''}ROLLING · ${(club.name || '').toUpperCase()}`);
     sfx.pinHit?.(0.45);
     sfx.resume?.();
-    this.socket?.emit('feedback', { type: 'hit', target: 0 });
-    this.socket?.emit('hud', {
-      game: 'desk golf', big: `${this.strokes}`, small: `par ${DESK_GOLF.par}`,
-      detail: `${club.name} · ${formatMetres(cupDistance(this.ballPos))} to the cup`,
-      progress: clamp(1 - cupDistance(this.ballPos) / 66, 0, 1),
-    });
+    this.socket?.emit('feedback', { type: 'hit', target: p.slot });
+    this.socket?.emit('hud', this.hudPayload(p));
   }
 
   /* ── update ────────────────────────────────────────────────────────────── */
@@ -1374,44 +1978,39 @@ export class DeskGolfGame {
   _update(dt) {
     if (this.intro) {
       this._updateIntro(dt);
-    } else if (this.started && !this.over) {
+    } else if (this.started && !this.ended) {
       // Tilt is a rate, not a position, so aim keeps moving while the phone is
-      // held over. A keyboard still gets the same line through arrows.
-      if (performance.now() - this.phoneAt < 450) {
-        this.aim += this.phoneTilt * 1.85 * dt;
+      // held over. Each seat owns its own tilt reader and line; the keyboard
+      // still drives seat 0 as the sofa fallback.
+      for (const p of this.golfers) {
+        if (p.holed || p.pendingShot) continue;
+        if (performance.now() - p.phoneAt < 450) p.aim += p.phoneTilt * 1.85 * dt;
+        if (p.index === 0) {
+          if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) p.aim -= 1.4 * dt;
+          if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) p.aim += 1.4 * dt;
+        }
+        if (p.aim > Math.PI * 2 || p.aim < -Math.PI * 2) p.aim = relativeBearing(p.aim, 0);
       }
-      if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) this.aim -= 1.4 * dt;
-      if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) this.aim += 1.4 * dt;
-      if (this.aim > Math.PI * 2 || this.aim < -Math.PI * 2) {
-        this.aim = relativeBearing(this.aim, 0);
-      }
+    }
+
+    // The accepted shot lands on the strike frame, not the gesture frame.
+    for (const p of this.golfers) {
+      if (p.pendingShot && this.time >= p.pendingShot.at) this._strike(p);
     }
 
     this._stepPhysics(dt);
 
-    if (this.rolling) {
-      const vel = this._ballVelocity();
-      const speed = Math.hypot(vel.x, vel.z);
-      // The original golf loop stops a putt below 0.22 m/s. Jolt's damping
-      // already takes most of the speed; this is the readable "settled" state
-      // and it prevents a paper ball creeping forever on a flat floor.
-      if (!this._stillSince && speed < 0.22) this._stillSince = this.time;
-      else if (speed >= 0.22) this._stillSince = 0;
-      if (this._stillSince && this.time - this._stillSince > 0.26) {
-        this._stopBall();
-      }
-      if (this._checkLost()) return;
-      if (isHoled({ x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z, speed })) {
-        this._holeOut();
+    if (this.started && !this.intro && !this.ended) {
+      for (const p of this.golfers) this._updateGolfer(p);
+      if (!this.shortcut.open && !this.shortcut.opening) {
+        for (const p of this.golfers) {
+          if (!p.holed && isShortcutTriggered(p.pos)) { this._openShortcut('ball', p); break; }
+        }
       }
     }
 
-    if (!this.rolling && !this.over && this.started) {
-      // The ball body keeps Jolt awake while we are aiming; no gravity drift.
-      const v = this._ballVelocity();
-      if (Math.hypot(v.x, v.z) > 0.05) this._stopBall(false, true);
-    }
-
+    this._updateShortcut(dt);
+    this.burst?.update?.(dt);
     this._syncVisuals(dt);
     if (this.time - this.lastHudAt > 0.08) {
       this.lastHudAt = this.time;
@@ -1423,102 +2022,224 @@ export class DeskGolfGame {
     }
   }
 
-  _stepPhysics(dt) {
-    if (!this.physics) return;
-    this.physics.jolt.Step(Math.min(dt, 1 / 30), 2);
-    this._syncBallMesh();
-  }
-
-  _ballVelocity() {
-    if (!this.physics) return { x: 0, y: 0, z: 0 };
-    const v = this.ballBodyInterface.GetLinearVelocity(this.ballId);
-    return { x: v.GetX(), y: v.GetY(), z: v.GetZ() };
-  }
-
-  _syncBallMesh() {
-    if (!this.ballId) return;
-    const p = this.ballBodyInterface.GetPosition(this.ballId);
-    const q = this.ballBodyInterface.GetRotation(this.ballId);
-    this.ballPos.set(p.GetX(), p.GetY(), p.GetZ());
-    this.ballQuat.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
-    if (this.ball) {
-      this.ball.position.copy(this.ballPos);
-      this.ball.quaternion.copy(this.ballQuat);
+  /** One ball's physics state machine: resting → rolling → settled/holed. */
+  _updateGolfer(p) {
+    if (!p || p.holed || !p.bodyId) return;
+    const vel = this._ballVelocity(p);
+    const speed = Math.hypot(vel.x, vel.z);
+    if (p.rolling) {
+      // The original golf loop stops a putt below 0.22 m/s. Jolt's damping
+      // already takes most of the speed; this is the readable "settled" state
+      // and it prevents a paper ball creeping forever on a flat floor.
+      if (!p.stillSince && speed < SCRAMBLE_RULES.settleSpeed) p.stillSince = this.time;
+      else if (speed >= SCRAMBLE_RULES.settleSpeed) p.stillSince = 0;
+      if (p.stillSince && this.time - p.stillSince > SCRAMBLE_RULES.settleSeconds) {
+        this._stopBall(p);
+      }
+      if (this._checkLost(p)) return;
+      if (isHoled({ x: p.pos.x, y: p.pos.y, z: p.pos.z, speed })) {
+        this._holeOut(p);
+      }
+      return;
+    }
+    if (!this.started || p.over || p.pendingShot) return;
+    // A parked ball that starts moving was hit by the other sheet. Do not zero
+    // it the way the old aim-time guard did: wake it, mark it rolling and let
+    // it settle before its owner can swing again.
+    const touched = this.golfers.some((o) => o !== p
+      && Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) < 0.42
+      && Math.hypot(this._ballVelocity(o).x, this._ballVelocity(o).z) > 0.3);
+    if (speed > SCRAMBLE_RULES.wakeSpeed || (touched && speed > 0.1)) {
+      this._bump(p, speed);
+      return;
+    }
+    if (speed > 0.05) {
+      const { J } = this.physics;
+      this.ballBodyInterface.SetLinearVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+      this.ballBodyInterface.SetAngularVelocity(p.bodyId, new J.Vec3(0, 0, 0));
     }
   }
 
-  _stopBall(allowCheckpoint = true, quiet = false) {
+  _bump(p, speed) {
+    p.rolling = true;
+    p.stillSince = 0;
+    p.bumpedAt = this.time;
+    const by = this.golfers.find((o) => o !== p
+      && Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) < 1.35
+      && Math.hypot(this._ballVelocity(o).x, this._ballVelocity(o).z) > 0.5);
+    p.lastHitBy = by ? by.index : -1;
+    this.focusIndex = p.index;
+    if (this.burst) {
+      this.burst.burst(new THREE.Vector3(p.pos.x, p.pos.y, p.pos.z), {
+        count: 16, power: 1.2, up: 1.5, size: 0.75,
+        colors: ['#fffdf5', p.colorCss, '#ffc94d'],
+      });
+    }
+    sfx.bump?.(clamp(speed / 6, 0.35, 1));
+    this._toast('PAPER BUMP', `${p.name === 'You' ? 'You' : p.name} got knocked loose${by ? ` by ${by.name}` : ''} · let it settle`);
+    this._setStatus(`${p.name.toUpperCase()} BUMPED · LET IT SETTLE`);
+    this.socket?.emit('feedback', { type: 'hit', target: p.slot });
+    this._syncHud(true);
+  }
+
+  _golferForSlot(slot) {
+    const s = Number.isInteger(slot) ? slot : 0;
+    return this.golfers.find((p) => p.slot === s) || null;
+  }
+
+  _stepPhysics(dt) {
     if (!this.physics) return;
+    this.physics.jolt.Step(Math.min(dt, 1 / 30), 2);
+    for (const p of this.golfers) this._syncBallMesh(p);
+  }
+
+  _ballVelocity(p = this.golfers[this.focusIndex]) {
+    if (!this.physics || !p?.bodyId) return { x: 0, y: 0, z: 0 };
+    const v = this.ballBodyInterface.GetLinearVelocity(p.bodyId);
+    return { x: v.GetX(), y: v.GetY(), z: v.GetZ() };
+  }
+
+  _syncBallMesh(p = this.golfers[this.focusIndex]) {
+    if (!p?.bodyId) return;
+    const at = this.ballBodyInterface.GetPosition(p.bodyId);
+    const q = this.ballBodyInterface.GetRotation(p.bodyId);
+    p.pos.set(at.GetX(), at.GetY(), at.GetZ());
+    p.quat.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+    if (p.ballMesh) {
+      p.ballMesh.position.copy(p.pos);
+      p.ballMesh.quaternion.copy(p.quat);
+    }
+  }
+
+  _stopBall(p = this.golfers[this.focusIndex], allowCheckpoint = true, quiet = false) {
+    if (!this.physics || !p?.bodyId) return;
     const { J } = this.physics;
-    this.ballBodyInterface.SetLinearVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.ballBodyInterface.SetAngularVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.rolling = false;
-    this._stillSince = 0;
+    this.ballBodyInterface.SetLinearVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    this.ballBodyInterface.SetAngularVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    p.rolling = false;
+    p.stillSince = 0;
     if (!quiet) {
-      this._setStatus('READY · TILT TO AIM · SWING TO PUTT');
-      if (allowCheckpoint) this._noteCheckpoint();
+      this._setStatus(this.scramble
+        ? `${p.name.toUpperCase()} READY · TILT TO AIM · SWING TO PUTT`
+        : 'READY · TILT TO AIM · SWING TO PUTT');
+      if (allowCheckpoint) this._noteCheckpoint(p);
       this._syncHud(true);
     }
   }
 
-  _noteCheckpoint() {
-    const z = this.ballPos.z;
-    if (z < 2.5 && z > -13.9) this.lastSafe = { x: clamp(this.ballPos.x, -2, 2), z: -2.2 };
-    else if (z <= -14 && z > -20) this.lastSafe = { x: clamp(this.ballPos.x, -2, 3), z: -15.1 };
-    else if (z <= -20 && z > -29) this.lastSafe = { x: clamp(this.ballPos.x, -2, 2), z: -21.2 };
-    else if (z <= -29 && z > DESK_GOLF.stairTopZ) this.lastSafe = { x: 0, z: -30.2 };
-    else if (z <= DESK_GOLF.stairTopZ && z > -42) this.lastSafe = { x: clamp(this.ballPos.x, -2, 2), z: -35.1 };
-    else if (z <= -42) this.lastSafe = { x: clamp(this.ballPos.x, -2.4, 2.4), z: -43.2 };
-    if (z < 7.2 && this.lastSafe.z > 8) this.lastSafe = { x: 0, z: 5.3 };
+  _noteCheckpoint(p = this.golfers[this.focusIndex]) {
+    const z = p.pos.z;
+    if (z < 2.5 && z > -13.9) p.lastSafe = { x: clamp(p.pos.x, -2, 2), z: -2.2 };
+    else if (z <= -14 && z > -20) p.lastSafe = { x: clamp(p.pos.x, -2, 3), z: -15.1 };
+    else if (z <= -20 && z > -29) p.lastSafe = { x: clamp(p.pos.x, -2, 2), z: -21.2 };
+    else if (z <= -29 && z > DESK_GOLF.stairTopZ) p.lastSafe = { x: 0, z: -30.2 };
+    else if (z <= DESK_GOLF.stairTopZ && z > -42) p.lastSafe = { x: clamp(p.pos.x, -2, 2), z: -35.1 };
+    else if (z <= -42) p.lastSafe = { x: clamp(p.pos.x, -2.4, 2.4), z: -43.2 };
+    if (z < 7.2 && p.lastSafe.z > 8) p.lastSafe = { x: 0, z: 5.3 };
   }
 
-  _checkLost() {
-    const p = this.ballPos;
-    const outside = p.y < -2.5 || p.x < WORLD.x0 || p.x > WORLD.x1 || p.z < WORLD.z0 || p.z > WORLD.z1;
-    if (!outside) return false;
-    this.strokes += 1;
-    this.rolling = false;
-    this._toast('OUT OF OFFICE', 'The ball is back on the last green · +1 stroke');
-    this._resetBall();
+  _checkLost(p = this.golfers[this.focusIndex]) {
+    const at = p.pos;
+    const outside = at.y < -2.5 || at.x < WORLD.x0 || at.x > WORLD.x1 || at.z < WORLD.z0 || at.z > WORLD.z1;
+    // A ball can slip off the open side of the stair landing and roll under
+    // the mezzanine, where the cup is unreachable. Treat that as out of bounds
+    // instead of letting a player putt around under the floor forever.
+    const underUpper = at.z < DESK_GOLF.stairTopZ - 0.1 && at.y < DESK_GOLF.upperFloor - 0.25;
+    const underStairs = at.z < DESK_GOLF.stairBottomZ - 1 && at.z > DESK_GOLF.stairTopZ && at.y < 0.2;
+    if (!outside && !underUpper && !underStairs) return false;
+    p.strokes += 1;
+    p.rolling = false;
+    p.pendingShot = null;
+    this._toast('OUT OF OFFICE', `${this.scramble ? `${p.name} · ` : ''}back on the last green · +1 stroke`);
+    this._resetBall(false, p);
     this._setStatus('PENALTY STROKE · ON THE GREEN');
     return true;
   }
 
-  _holeOut() {
-    if (this.holed) return;
-    this.holed = true;
-    this.rolling = false;
-    this.over = true;
+  _holeOut(p = this.golfers[this.focusIndex]) {
+    if (p.holed) return;
+    p.holed = true;
+    p.rolling = false;
+    p.pendingShot = null;
     const { J } = this.physics;
-    this.ballBodyInterface.SetLinearVelocity(this.ballId, new J.Vec3(0, 0, 0));
-    this.ballBodyInterface.SetAngularVelocity(this.ballId, new J.Vec3(0, 0, 0));
+    this.ballBodyInterface.SetLinearVelocity(p.bodyId, new J.Vec3(0, 0, 0));
+    this.ballBodyInterface.SetAngularVelocity(p.bodyId, new J.Vec3(0, 0, 0));
     // Let the paper ball visibly drop into the cup before the round ends.
-    this.holeTime = this.time;
-    this.holeStartY = this.ballPos.y;
+    p.holeTime = this.time;
+    p.holeStartY = p.pos.y;
+    p.finishOrder = this.finishCount += 1;
+    this.focusIndex = p.index;
     this._syncHud(true);
-    this._setStatus('IN THE CUP');
-    const label = scoreName(this.strokes, DESK_GOLF.par);
-    this._toast(label, `${this.strokes} strokes on a par ${DESK_GOLF.par} · the long fold is done`);
+    const label = scoreName(p.strokes, DESK_GOLF.par);
+    if (!this.scramble) {
+      this.matchWinner = p;
+      this._setStatus('IN THE CUP');
+      this._toast(label, `${p.strokes} ${strokeWord(p.strokes)} on a par ${DESK_GOLF.par} · the long fold is done`);
+      sfx.point?.(true);
+      sfx.cheer?.(p.strokes <= DESK_GOLF.par ? 1 : 0.45);
+      this.socket?.emit('feedback', { type: 'hit', target: p.slot });
+      this._finishAt = performance.now() + 2800;
+      setTimeout(() => {
+        if (!this.dead && !this.ended) this._finish(p);
+      }, 2800);
+      return;
+    }
+
+    // Scramble: the first ball in decides it. The other sheet can still drop
+    // in, but the winner and finish order are already written.
+    this._setStatus(`${p.name.toUpperCase()} IS IN THE CUP${this.matchWinner ? '' : ' · FIRST IN WINS'}`);
+    this._toast(`${p.name.toUpperCase()} IN`, `${p.strokes} ${strokeWord(p.strokes)} · ${label}`);
     sfx.point?.(true);
-    sfx.cheer?.(this.strokes <= DESK_GOLF.par ? 1 : 0.45);
-    this.socket?.emit('feedback', { type: 'hit', target: 0 });
-    this._finishAt = performance.now() + 2800;
-    setTimeout(() => {
-      if (!this.dead) this._finish();
-    }, 2800);
+    sfx.cheer?.(0.9);
+    this.socket?.emit('feedback', { type: 'hit', target: p.slot });
+    if (!this.matchWinner) {
+      this.matchWinner = p;
+      this._finishAt = performance.now() + 2600;
+      setTimeout(() => {
+        if (!this.dead && !this.ended) this._finish(p);
+      }, 2600);
+    }
   }
 
-  _finish() {
+  _finish(winner = this.matchWinner || this.golfers[this.focusIndex]) {
     if (this.ended) return;
     this.ended = true;
+    const duration = Math.round((performance.now() - this.startedAt) / 1000);
+    if (!this.scramble) {
+      this.onEnd?.({
+        mode: 'solo',
+        strokes: winner.strokes,
+        par: DESK_GOLF.par,
+        relative: winner.strokes - DESK_GOLF.par,
+        scoreName: scoreName(winner.strokes, DESK_GOLF.par),
+        distance: DESK_GOLF.lengthLabel,
+        club: GOLF_CLUBS[winner.clubIndex].name,
+        duration,
+      });
+      return;
+    }
+    const players = this.golfers.map((p) => ({
+      slot: p.slot,
+      name: p.name,
+      strokes: p.strokes,
+      holed: p.holed,
+      finishOrder: p.finishOrder,
+      color: p.colorCss,
+    }));
+    const champ = this.golfers.find((p) => p.index === winner.index) || winner;
     this.onEnd?.({
-      strokes: this.strokes,
+      mode: 'scramble',
+      winner: {
+        slot: champ.slot, name: champ.name, strokes: champ.strokes,
+        color: champ.colorCss, finishOrder: champ.finishOrder,
+      },
+      players,
+      strokes: champ.strokes,
       par: DESK_GOLF.par,
-      relative: this.strokes - DESK_GOLF.par,
-      scoreName: scoreName(this.strokes, DESK_GOLF.par),
+      relative: champ.strokes - DESK_GOLF.par,
+      scoreName: scoreName(champ.strokes, DESK_GOLF.par),
       distance: DESK_GOLF.lengthLabel,
-      club: GOLF_CLUBS[this.clubIndex].name,
-      duration: Math.round((performance.now() - this.startedAt) / 1000),
+      duration,
     });
   }
 
@@ -1563,21 +2284,44 @@ export class DeskGolfGame {
   }
 
   _followCamera(dt) {
-    const floor = this._floorAt(this.ballPos.z);
-    // Stay below the strip lights. A camera hovering just above them puts a
-    // ceiling tube across the middle of the screen on the tee.
-    const target = new THREE.Vector3(
-      this.ballPos.x,
-      Math.max(floor + 3.0, this.ballPos.y - DESK_GOLF.ballRadius + 2.0),
-      this.ballPos.z + 4.2,
-    );
-    // Never park the camera inside the bullpen's rear wall on the tee.
-    target.z = Math.min(target.z, 15.2);
-    const look = new THREE.Vector3(
-      this.ballPos.x + Math.sin(this.aim) * 1.3,
-      Math.max(floor + 0.32, this.ballPos.y + 0.05),
-      this.ballPos.z - Math.cos(this.aim) * 2.4,
-    );
+    const focus = this.golfers[this.focusIndex];
+    const active = this.golfers.filter((p) => !p.holed);
+    let target;
+    let look;
+    if (this.scramble && active.length > 1) {
+      // Frame both unfinished sheets. A wide split pulls the camera back and
+      // up instead of letting one ball leave the screen entirely; the minimap
+      // carries the detail once the two are rooms apart.
+      const a = active[0].pos;
+      const b = active[1].pos;
+      const span = Math.hypot(a.x - b.x, a.z - b.z);
+      const mx = (a.x + b.x) / 2;
+      const mz = (a.z + b.z) / 2;
+      const floor = this._floorAt(mz);
+      target = new THREE.Vector3(
+        mx,
+        clamp(floor + 3.05 + span * 0.3, floor + 3.0, floor + 11.5),
+        Math.min(mz + 4.3 + span * 0.24, 15.2),
+      );
+      look = new THREE.Vector3(mx, Math.max(floor + 0.32, (a.y + b.y) / 2 + 0.05), mz - 2.0);
+    } else {
+      const p = focus;
+      const floor = this._floorAt(p.pos.z);
+      // Stay below the strip lights. A camera hovering just above them puts a
+      // ceiling tube across the middle of the screen on the tee.
+      target = new THREE.Vector3(
+        p.pos.x,
+        Math.max(floor + 3.0, p.pos.y - DESK_GOLF.ballRadius + 2.0),
+        p.pos.z + 4.2,
+      );
+      // Never park the camera inside the bullpen's rear wall on the tee.
+      target.z = Math.min(target.z, 15.2);
+      look = new THREE.Vector3(
+        p.pos.x + Math.sin(p.aim) * 1.3,
+        Math.max(floor + 0.32, p.pos.y + 0.05),
+        p.pos.z - Math.cos(p.aim) * 2.4,
+      );
+    }
     this.camera.position.lerp(target, 1 - Math.exp(-3.7 * dt));
     this._cameraLook = this._cameraLook || look.clone();
     this._cameraLook.lerp(look, 1 - Math.exp(-5.2 * dt));
@@ -1586,85 +2330,126 @@ export class DeskGolfGame {
 
   _syncVisuals(dt) {
     if (!this.intro) this._followCamera(dt);
-    // Club and avatar stand beside the ball. On the desk, stand on the desk;
-    // upstairs, on the boardroom floor. The avatar is printed paper, so it
-    // always turns to face the camera.
-    const floor = this._floorAt(this.ballPos.z);
-    const baseY = this.ballPos.y > floor + 0.5 ? this.ballPos.y - DESK_GOLF.ballRadius : floor;
-    const side = 0.73;
-    const ax = this.ballPos.x - side;
-    const az = this.ballPos.z + 0.33;
-    this.avatarPlane.position.set(ax, baseY + 0.8, az);
-    this.avatarPlane.lookAt(this.camera.position.x, this.avatarPlane.position.y, this.camera.position.z);
-    this.avatarBase.position.set(ax, baseY + 0.015, az);
-    this.avatarBase.rotation.set(-Math.PI / 2, 0, 0);
-
-    const swinging = this.time - this.swingStart < SWING_SECONDS;
-    const progress = swinging ? clamp((this.time - this.swingStart) / SWING_SECONDS, 0, 1) : 1;
-    if (swinging) this.swingT = progress;
-    if (swinging || this.avatarDirty || this.time - this.avatarAt > 0.12) {
+    let redraw = false;
+    if (this.avatarDirty || this.time - this.avatarAt > 0.12) {
       this.avatarAt = this.time;
       this.avatarDirty = false;
-      this._drawAvatar(this.time, swinging ? Math.min(0.92, progress * 1.12) : 1);
+      redraw = true;
     }
+    const bob = Math.sin(this.time * 2.6) * 0.035;
 
-    // The club sits at the ball and swings across the shot. A paperclip is a
-    // small object; the exaggerated loop is what makes it readable in 3D.
-    const clubVisible = !this.rolling && !this.holed && !this.over && this.started && !this.intro;
-    this.clubRig.visible = clubVisible;
-    if (this.aimGuide) {
-      this.aimGuide.visible = clubVisible;
-      if (clubVisible) {
-        // Sit just above whatever the ball is resting on: the desk on the tee,
-        // the office floor after the ramp.
-        const surface = this.ballPos.y - DESK_GOLF.ballRadius + 0.04;
-        this.aimGuide.position.set(this.ballPos.x, surface, this.ballPos.z);
-        this.aimGuide.rotation.y = -this.aim;
+    for (const p of this.golfers) {
+      // Club and avatar stand beside the ball. On the desk, stand on the desk;
+      // upstairs, on the boardroom floor. The avatar is printed paper, so it
+      // always turns to face the camera. Scramble seats stand on opposite
+      // sides so two nearby sheets keep two readable figures.
+      const floor = this._floorAt(p.pos.z);
+      const baseY = p.pos.y > floor + 0.5 ? p.pos.y - DESK_GOLF.ballRadius : floor;
+      const side = this.scramble && p.index === 1 ? -0.73 : 0.73;
+      const ax = p.pos.x - side;
+      const az = p.pos.z + 0.33;
+      const swinging = !p.pendingShot && this.time - p.swingStart < SWING_SECONDS
+        && this.time - p.swingStart >= 0;
+      const winding = Boolean(p.pendingShot);
+      const progress = (swinging || winding)
+        ? clamp((this.time - p.swingStart) / SWING_SECONDS, 0, 1)
+        : 1;
+      if (swinging) p.swingT = progress;
+      if (redraw || swinging || winding) {
+        this._drawAvatar(p, this.time, (swinging || winding) ? Math.min(0.92, progress * 1.12) : 1);
+      }
+
+      if (p.avatarPlane) {
+        p.avatarPlane.visible = !p.holed;
+        p.avatarPlane.position.set(ax, baseY + 0.8 + bob, az);
+        p.avatarPlane.lookAt(this.camera.position.x, p.avatarPlane.position.y, this.camera.position.z);
+      }
+      if (p.avatarBase) {
+        p.avatarBase.visible = !p.holed;
+        p.avatarBase.position.set(ax, baseY + 0.015, az);
+        p.avatarBase.rotation.set(-Math.PI / 2, 0, 0);
+      }
+      if (p.avatarShadow) {
+        p.avatarShadow.visible = !p.holed;
+        p.avatarShadow.position.set(ax, baseY + 0.02, az);
+      }
+      if (p.nameTag) {
+        p.nameTag.visible = !p.holed;
+        p.nameTag.position.set(ax, baseY + 1.92 + bob, az);
+      }
+
+      // The club sits at the ball and swings across the shot. A paperclip is a
+      // small object; the exaggerated loop is what makes it readable in 3D.
+      const clubVisible = Boolean(p.clubRig) && this.started && !this.intro && !p.holed
+        && (!p.rolling || this.time - p.swingStart < SWING_SECONDS);
+      if (p.clubRig) {
+        p.clubRig.visible = clubVisible;
+        if (clubVisible) {
+          p.clubRig.position.set(p.pos.x - 0.16, baseY + 0.02, p.pos.z + 0.1);
+          p.clubRig.rotation.set(0, -p.aim + 0.14, 0);
+          const wind = Math.sin(progress * Math.PI);
+          p.clubRig.rotation.x = (swinging || winding) ? -0.65 + wind * 0.55 : -0.18;
+          p.clubRig.rotation.z = (swinging || winding) ? 0.3 - wind * 0.45 : 0.02;
+          if (p.clubMesh) p.clubMesh.position.y = 0.02;
+        }
+      }
+      if (p.aimGuide) {
+        const aimVisible = clubVisible && !p.rolling && !p.pendingShot;
+        p.aimGuide.visible = aimVisible;
+        if (aimVisible) {
+          // Sit just above whatever the ball is resting on: the desk on the
+          // tee, the office floor after the ramp.
+          const surface = p.pos.y - DESK_GOLF.ballRadius + 0.04;
+          p.aimGuide.position.set(p.pos.x, surface, p.pos.z);
+          p.aimGuide.rotation.y = -p.aim;
+        }
+      }
+
+      if (p.ballMesh) {
+        if (p.holed) {
+          const dtHole = Math.max(0, this.time - p.holeTime);
+          p.ballMesh.position.y = p.holeStartY - Math.min(0.35, dtHole * 0.9);
+          p.ballMesh.visible = dtHole < 0.7;
+        } else {
+          p.ballMesh.visible = true;
+          p.ballMesh.position.copy(p.pos);
+          p.ballMesh.quaternion.copy(p.quat);
+        }
+      }
+      if (p.ballShadow) {
+        p.ballShadow.visible = !p.holed;
+        p.ballShadow.position.set(p.pos.x, baseY + 0.018, p.pos.z);
+        const lift = clamp((p.pos.y - (baseY + DESK_GOLF.ballRadius)) / 1.4, 0, 1);
+        p.ballShadow.material.opacity = 0.44 - lift * 0.26;
       }
     }
-    if (clubVisible) {
-      this.clubRig.position.set(this.ballPos.x - 0.16, baseY + 0.02, this.ballPos.z + 0.1);
-      this.clubRig.rotation.set(0, -this.aim + 0.14, 0);
-      const wind = swinging ? Math.sin(progress * Math.PI) : 0;
-      this.clubRig.rotation.x = swinging ? -0.65 + wind * 0.55 : -0.18;
-      this.clubRig.rotation.z = swinging ? 0.3 - wind * 0.45 : 0.02;
-      this.clubMesh.position.y = 0.02;
-    }
 
-    if (this.holed) {
-      const dtHole = Math.max(0, this.time - this.holeTime);
-      this.ball.position.y = this.holeStartY - Math.min(0.35, dtHole * 0.9);
-      this.ball.visible = dtHole < 0.7;
-    } else {
-      this.ball.visible = true;
-      this.ball.position.copy(this.ballPos);
-      this.ball.quaternion.copy(this.ballQuat);
-    }
     // Zone placards are for the tour and the long view. Up close they would sit
     // in front of the player's face, so they fade out of the working camera.
     for (const m of this.markers) {
       const d = m.position.distanceTo(this.camera.position);
       m.visible = this.intro ? d > 6.5 : d > 22;
     }
-    const bob = Math.sin(this.time * 2.6) * 0.035;
+    if (this.shortcut?.marker) {
+      this.shortcut.marker.visible = !this.shortcut.open
+        && this.shortcut.marker.position.distanceTo(this.camera.position) > 6;
+    }
     this.flagCloth.rotation.y = Math.sin(this.time * 2.2) * 0.34;
     if (this.beacon) {
       const pulse = 0.55 + Math.sin(this.time * 3.2) * 0.18;
       this.beacon.material.opacity = pulse;
       this.beacon.scale.setScalar(1 + Math.sin(this.time * 2.1) * 0.05);
     }
-    this.avatarBase.visible = !this.holed;
-    this.avatarPlane.visible = !this.holed;
-    if (this.avatarPlane.visible) this.avatarPlane.position.y = baseY + 0.8 + bob;
     if (this.elevatorDoor) {
       // The car opens and closes on a slow loop, a little life at the bank.
       const open = Math.max(0, Math.sin(this.time * 0.55)) * 0.42;
       this.elevatorDoor.position.z = 0.13 + open;
       this.elevatorDoor.position.x = -open * 0.5;
     }
-    if (this.powerDisplay > 0) {
-      this.powerDisplay = Math.max(0, this.powerDisplay - dt * 0.7);
-      if (this.el.power) this.el.power.style.width = `${Math.round(this.powerDisplay * 100)}%`;
+    const focus = this.golfers[this.focusIndex];
+    if (focus.powerDisplay > 0) {
+      focus.powerDisplay = Math.max(0, focus.powerDisplay - dt * 0.7);
+      if (this.el.power) this.el.power.style.width = `${Math.round(focus.powerDisplay * 100)}%`;
     }
   }
 
@@ -1694,27 +2479,45 @@ export class DeskGolfGame {
   /* ── HUD / minimap ─────────────────────────────────────────────────────── */
 
   _syncHud(force = false) {
-    const club = GOLF_CLUBS[this.clubIndex];
-    const dist = cupDistance(this.ballPos);
-    const holeAngle = bearingToHole(this.ballPos);
-    const rel = relativeBearing(holeAngle, this.aim);
+    const p = this.golfers[this.focusIndex];
+    const club = GOLF_CLUBS[p.clubIndex];
+    const dist = cupDistance(p.pos);
+    // The compass points at the next reachable route marker, not straight at
+    // the cup through two walls. The cup distance stays on screen below it.
+    const marker = nextRouteMarker(p.pos);
+    const rel = relativeBearing(marker.bearing, p.aim);
     this.arrowAngle = rel;
-    const writable = force || this._hudKey !== `${this.strokes}|${this.clubIndex}|${Math.round(dist)}|${Math.round(rel * 18)}`;
-    if (!writable) return;
-    this._hudKey = `${this.strokes}|${this.clubIndex}|${Math.round(dist)}|${Math.round(rel * 18)}`;
-    if (this.el.strokes) this.el.strokes.textContent = String(this.strokes);
+    this.guide = marker;
+    const key = `${p.index}|${p.strokes}|${p.clubIndex}|${Math.round(dist)}|${Math.round(rel * 18)}|${marker.label}`;
+    if (!force && this._hudKey === key) return;
+    this._hudKey = key;
+    if (this.el.strokes) this.el.strokes.textContent = String(p.strokes);
+    if (this.el.strokesLabel) this.el.strokesLabel.textContent = strokeWord(p.strokes);
     if (this.el.par) this.el.par.textContent = `PAR ${DESK_GOLF.par}`;
-    if (this.el.club) this.el.club.textContent = club.name;
+    if (this.el.club) this.el.club.textContent = this.scramble ? `${p.name} · ${club.name}` : club.name;
     if (this.el.clubBlurb) this.el.clubBlurb.textContent = club.blurb;
     if (this.el.distance) this.el.distance.textContent = formatMetres(dist);
-    if (this.el.arrowDist) this.el.arrowDist.textContent = formatMetres(dist);
+    if (this.el.arrowDist) this.el.arrowDist.textContent = formatMetres(marker.distance);
+    if (this.el.marker) this.el.marker.textContent = marker.label;
+    if (this.el.cupDist) this.el.cupDist.textContent = formatMetres(marker.cupDistance);
     if (this.el.arrow) this.el.arrow.style.transform = `rotate(${(rel * 180 / Math.PI).toFixed(1)}deg)`;
     if (this.el.arrowWrap) {
       this.el.arrowWrap.classList.toggle('left', rel < -0.25);
       this.el.arrowWrap.classList.toggle('right', rel > 0.25);
       this.el.arrowWrap.classList.toggle('ahead', Math.abs(rel) <= 0.25);
     }
-    if (this.el.power && !this.powerDisplay) this.el.power.style.width = '0%';
+    if (this.el.power && !p.powerDisplay) this.el.power.style.width = '0%';
+    if (this.scramble && this.el.players) {
+      for (const row of this.el.players.querySelectorAll('.golf-player')) {
+        const golfer = this.golfers[Number(row.dataset.seat)];
+        if (!golfer) continue;
+        const score = row.querySelector('b');
+        if (score) score.textContent = String(golfer.strokes);
+        row.classList.toggle('rolling', golfer.rolling);
+        row.classList.toggle('holed', golfer.holed);
+        row.classList.toggle('focus', golfer.index === p.index);
+      }
+    }
     this._drawMinimap();
   }
 
@@ -1746,6 +2549,7 @@ export class DeskGolfGame {
     const dpr = this.mapDpr || 1;
     const w = this.mapW || 238;
     const h = this.mapH || 178;
+    const focus = this.golfers[this.focusIndex];
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#f7edd8';
@@ -1798,23 +2602,105 @@ export class DeskGolfGame {
     ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    const ball = this._mapPoint(this.ballPos.x, this.ballPos.z);
-    const cup = this._mapPoint(DESK_GOLF.cup.x, DESK_GOLF.cup.z);
-    // Aim line.
-    const aim = aimVector(this.aim);
-    ctx.strokeStyle = '#ff6a3d';
-    ctx.lineWidth = 2;
+    // The binder-clip shortcut, dashed until it unfolds.
+    const sc = DESK_GOLF.shortcut;
+    const scA = this._mapPoint(sc.x, sc.z + 0.1);
+    const scB = this._mapPoint(sc.x, DESK_GOLF.stairTopZ);
+    if (this.shortcut?.open) {
+      ctx.strokeStyle = 'rgba(228,87,46,0.8)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(scA.x, scA.y);
+      ctx.lineTo(scB.x, scB.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#e4572e';
+      ctx.font = '900 7px "Nunito", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('RAMP', scA.x + 4, scA.y - 2);
+    } else {
+      ctx.strokeStyle = '#e4572e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(scA.x, scA.y - 3);
+      ctx.lineTo(scA.x + 3, scA.y);
+      ctx.lineTo(scA.x, scA.y + 3);
+      ctx.lineTo(scA.x - 3, scA.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(228,87,46,0.8)';
+      ctx.font = '800 6.5px "Nunito", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('CLIP', scA.x + 4, scA.y - 2);
+    }
+
+    // The next reachable marker: a small diamond and a dotted guide line.
+    const guide = this.guide || nextRouteMarker(focus.pos);
+    const gm = this._mapPoint(guide.x, guide.z);
+    const fb = this._mapPoint(focus.pos.x, focus.pos.z);
+    ctx.strokeStyle = 'rgba(255,201,77,0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([2, 3]);
     ctx.beginPath();
-    ctx.moveTo(ball.x, ball.y);
-    ctx.lineTo(ball.x + aim.x * 18, ball.y - aim.z * 18);
+    ctx.moveTo(fb.x, fb.y);
+    ctx.lineTo(gm.x, gm.y);
     ctx.stroke();
-    ctx.fillStyle = '#ff6a3d';
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffc94d';
+    ctx.strokeStyle = '#2a2b3d';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 4.2, 0, Math.PI * 2);
+    ctx.moveTo(gm.x, gm.y - 4);
+    ctx.lineTo(gm.x + 4, gm.y);
+    ctx.lineTo(gm.x, gm.y + 4);
+    ctx.lineTo(gm.x - 4, gm.y);
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#fffdf6';
-    ctx.lineWidth = 1.5;
     ctx.stroke();
+
+    const cup = this._mapPoint(DESK_GOLF.cup.x, DESK_GOLF.cup.z);
+    // Each golfer's aim line and ball. The focused seat is the bright one.
+    for (const p of this.golfers) {
+      const ball = this._mapPoint(p.pos.x, p.pos.z);
+      if (!p.holed) {
+        const aim = aimVector(p.aim);
+        const active = p.index === focus.index;
+        ctx.strokeStyle = active ? p.colorCss : 'rgba(42,43,61,0.28)';
+        ctx.lineWidth = active ? 2.1 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(ball.x, ball.y);
+        ctx.lineTo(ball.x + aim.x * (active ? 18 : 11), ball.y - aim.z * (active ? 18 : 11));
+        ctx.stroke();
+        ctx.fillStyle = p.colorCss;
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, active ? 4.4 : 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fffdf6';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        if (p.rolling) {
+          ctx.strokeStyle = p.colorCss;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(ball.x, ball.y, 7.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#232733';
+        ctx.font = '900 7px "Nunito", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(this.scramble ? `P${p.index + 1}` : 'YOU', ball.x + 6, ball.y - 5);
+      } else {
+        ctx.fillStyle = p.colorCss;
+        ctx.beginPath();
+        ctx.arc(cup.x, cup.y, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#232733';
+        ctx.font = '900 7px "Nunito", system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${this.scramble ? `P${p.index + 1}` : 'IN'} ✓`, cup.x - 7, cup.y + 10 + p.index * 8);
+      }
+    }
     // Cup ring + flag.
     ctx.strokeStyle = '#2a2b3d';
     ctx.lineWidth = 3;
@@ -1838,27 +2724,49 @@ export class DeskGolfGame {
     ctx.fillText('DESK', 8, 13);
     ctx.textAlign = 'right';
     ctx.fillText('BOARDROOM', w - 8, h - 7);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#2a2b3d';
-    ctx.font = '900 8px "Nunito", system-ui, sans-serif';
-    ctx.fillText('YOU', ball.x + 7, ball.y - 7);
     ctx.strokeStyle = 'rgba(42,43,61,0.28)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(1, 1, w - 2, h - 2);
   }
 
-  /** Phone second-screen scorecard. */
+  /** Phone second-screen scorecard, one seat's view. */
   hud() {
     if (!this.started) return null;
-    const club = GOLF_CLUBS[this.clubIndex];
-    const dist = cupDistance(this.ballPos);
-    return {
-      game: 'desk golf',
-      big: `${this.strokes}`,
+    return this.hudPayload(this.golfers[this.focusIndex]);
+  }
+
+  hudPayload(p = this.golfers[this.focusIndex]) {
+    const club = GOLF_CLUBS[p.clubIndex];
+    const dist = cupDistance(p.pos);
+    const marker = nextRouteMarker(p.pos);
+    const payload = {
+      game: this.scramble ? 'desk golf scramble' : 'desk golf',
+      big: `${p.strokes}`,
       small: `par ${DESK_GOLF.par}`,
-      detail: `${club.short} · ${formatMetres(dist)} to the cup`,
+      detail: `${club.short} · ${formatMetres(dist)} to the cup · next ${marker.label.toLowerCase()}`,
       progress: clamp(1 - dist / 66, 0, 1),
-      live: performance.now() - this.phoneAt < 1200,
+      live: performance.now() - p.phoneAt < 1200,
+      slot: p.slot,
+      marker: marker.label,
+      cupDistance: Number(dist.toFixed(1)),
     };
+    if (this.scramble) {
+      // Each phone reads its own row. A single shared marker/detail made P2's
+      // phone announce P1's next marker and progress whenever P1 was focused.
+      payload.players = this.golfers.map((g) => {
+        const gd = cupDistance(g.pos);
+        const gm = nextRouteMarker(g.pos);
+        const gc = GOLF_CLUBS[g.clubIndex];
+        return {
+          slot: g.slot, number: g.index + 1, name: g.name, strokes: g.strokes, holed: g.holed,
+          rolling: g.rolling, color: g.colorCss, active: g.index === p.index,
+          marker: gm.label, progress: clamp(1 - gd / 66, 0, 1),
+          cupDistance: Number(gd.toFixed(1)),
+          detail: `${gc.short} · ${formatMetres(gd)} to the cup · next ${gm.label.toLowerCase()}`,
+        };
+      });
+      payload.turn = p.slot;
+    }
+    return payload;
   }
 }

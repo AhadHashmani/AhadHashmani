@@ -1855,6 +1855,49 @@ body.kaleido-open { overflow: hidden; }
   position: absolute; left: 10%; top: 9%; font: 900 10px/1 var(--display);
   letter-spacing: 0.08em; color: var(--orange-deep); transform: rotate(-4deg);
 }
+.golf-scramble-art {
+  background:
+    linear-gradient(180deg, #e8dcc4 0 58%, #cabda4 58% 100%);
+}
+.golf-scramble-art .golf-art-ball.one {
+  left: 36%; bottom: 43%;
+  background: radial-gradient(circle at 32% 28%, #ffe9df, #e4572e 62%, #a83a1d);
+}
+.golf-scramble-art .golf-art-ball.two {
+  left: 56%; bottom: 40%;
+  background: radial-gradient(circle at 32% 28%, #e6ecfb, #3d5a9b 62%, #263a6b);
+}
+.golf-scramble-art .golf-art-clip { right: 47%; top: 14%; height: 26%; }
+
+/* Scramble scoreboard: two seats, one row each. */
+.golf-players {
+  display: grid; gap: 3px; margin-top: 7px; padding-top: 6px;
+  border-top: 1px dashed rgba(42, 43, 61, 0.18);
+}
+.golf-player {
+  display: flex; align-items: center; gap: 5px; padding: 1px 3px;
+  border-radius: 5px; font: 800 9.5px/1.2 var(--sans); color: var(--ink);
+}
+.golf-player i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.golf-player span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.golf-player b { margin-left: auto; font: 900 12px/1 var(--display); }
+.golf-player.focus { background: rgba(255, 201, 77, 0.2); }
+.golf-player.rolling b { color: var(--orange-deep); }
+.golf-player.holed { opacity: 0.55; }
+.golf-marker-name {
+  margin: 2px 0 0; font: 900 10px/1.1 var(--display); letter-spacing: 0.02em;
+  text-transform: uppercase; color: var(--ink);
+}
+.golf-cup-from {
+  font: 700 8px/1 var(--sans); font-style: normal;
+  letter-spacing: 0.04em; color: var(--ink-soft); text-transform: uppercase;
+}
+.golf-cup-from b { font: 800 8px/1 var(--sans) !important; }
+.scramble-result-rows { grid-template-columns: 1fr; gap: 4px; }
+.scramble-dot {
+  display: inline-block; width: 8px; height: 8px; margin-right: 6px;
+  border-radius: 2px; vertical-align: 0;
+}
 .hockey-art { position: relative; overflow: hidden; background: linear-gradient(160deg, #1c2438, #303b50); }
 .hockey-art::before {
   content: ''; position: absolute; inset: 19% 11% 18%;

@@ -27,6 +27,10 @@ export const DESK_GOLF = {
   stairTopZ: -34,
   stairBottomZ: -29.4,
   lengthLabel: '63 m',
+  // The binder-clip shortcut: a folded cardstock ramp in the breakroom that
+  // unpins into a steep service ramp up to the upper-floor edge, skipping the
+  // stair run. Both balls can use it; it opens for the rest of the round.
+  shortcut: { x: 4.55, z: -28.15, y: 0, radius: 0.95, label: 'BINDER CLIP' },
   route: [
     { x: 0, z: 10.2, label: 'THE BULLPEN' },
     { x: 0, z: 6.2 },
@@ -63,6 +67,101 @@ export const DESK_GOLF = {
     { id: 'boardroom', label: 'THE BOARDROOM', sub: 'The far cup, 63 metres in' },
   ],
 };
+
+/**
+ * The route's spoken-for points. The minimap draws the whole route; the cup
+ * arrow only ever points at the next one of these that the ball can actually
+ * reach from where it lies. Elevator and stairs are separate because a
+ * straight line to the cup crosses two walls and a floor there.
+ *
+ * `floor` is the surface the marker sits on. `kind` lets the HUD change its
+ * wording without another table.
+ */
+export const DESK_GOLF_GUIDE = [
+  { x: 0, z: 5.2, floor: 0, label: 'THE RAMP', hint: 'Down the desk ramp and through the doorway', kind: 'ramp' },
+  { x: 0, z: -2.2, floor: 0, label: 'THE CORRIDOR', hint: 'Stay on the green past the copier', kind: 'room' },
+  { x: 0.55, z: -15.2, floor: 0, label: 'ELEVATOR BANK', hint: 'Aim for the middle of the lobby', kind: 'elevator' },
+  { x: -0.6, z: -23.4, floor: 0, label: 'BREAKROOM', hint: 'Left of the coffee table', kind: 'room' },
+  { x: 0, z: -30.3, floor: 0, label: 'STAIRS', hint: 'Up the green tread, one sheet at a time', kind: 'stairs' },
+  { x: 0, z: -35.2, floor: 2.2, label: 'UPPER FLOOR', hint: 'Straight on, the boardroom is next', kind: 'room' },
+  { x: -2.1, z: -50.6, floor: 2.2, label: 'BOARDROOM', hint: 'The cup is at the far end', kind: 'room' },
+  { x: -2.1, z: -52.2, floor: 2.2, label: 'THE CUP', hint: 'Lag it in', kind: 'cup' },
+];
+
+/**
+ * Desk Golf Scramble: two phones, two balls, one cup. Both players start on
+ * desk one, a little apart, and may swing whenever their own ball is settled.
+ * The big screen owns one Jolt world and routes every packet by phone seat.
+ */
+export const DESK_GOLF_SCRAMBLE = {
+  id: 'desk-golf-scramble',
+  name: 'Desk Golf Scramble',
+  holeName: 'The Long Fold · Scramble',
+  par: DESK_GOLF.par,
+  players: 2,
+  teeSpots: [
+    { x: -0.62, y: DESK_GOLF.tee.y, z: 10.18 },
+    { x: 0.62, y: DESK_GOLF.tee.y, z: 10.18 },
+  ],
+  // Default guest accents (cream/orange and sage/green). The live shell derives
+  // a signed-in phone's colour from its own avatar palette when it has one.
+  colors: ['#e4572e', '#6f8f5f'],
+  names: ['P1', 'P2'],
+};
+
+/** One stroke reads as "1 stroke", never "1 strokes". */
+export function strokeWord(count) {
+  return Number(count) === 1 ? 'stroke' : 'strokes';
+}
+
+/**
+ * Scramble's shared contact rules. Kept here so the live game, the tests and
+ * any future replay read the same numbers.
+ */
+export const SCRAMBLE_RULES = {
+  /** A parked ball moving faster than this has been bumped, not nudged. */
+  wakeSpeed: 0.42,
+  /** The shared golf settle threshold, in metres per second. */
+  settleSpeed: 0.22,
+  /** How long it must stay under it before the owner may swing again. */
+  settleSeconds: 0.26,
+  /** Soft clamp so a chain reaction cannot fire forever. */
+  maxBumpSpeed: 9,
+};
+
+/**
+ * The two phone slots a Scramble round owns. Once the round exists its golfers
+ * are authoritative: a phone joining an empty pairing slot must not steal a
+ * seat from a ball already on the course. Before the round starts, the first
+ * two paired slots are the seats.
+ */
+export function scrambleSeatSlots(golfers = null, paired = []) {
+  const slotOf = (entry) => (Number.isInteger(entry) ? entry : entry?.slot);
+  const roster = Array.isArray(golfers) ? golfers.map(slotOf).filter(Number.isInteger) : [];
+  const phones = (paired || []).map(slotOf).filter(Number.isInteger);
+  return (roster.length ? roster : phones).slice(0, DESK_GOLF_SCRAMBLE.players);
+}
+
+/**
+ * The seats to broadcast for a Scramble screen. The round's roster is the
+ * authority from the moment the game is constructed (including the start-card
+ * wait), and only falls back to paired order once that round has ended. A
+ * phone joining an empty slot during the start card must not steal a seat.
+ */
+export function scrambleSeatsForRound(game, paired = []) {
+  const round = game?.scramble && !game.ended ? game.golfers : null;
+  return scrambleSeatSlots(round, paired);
+}
+
+export function scrambleSeat(index) {
+  const i = ((Number(index) || 0) % DESK_GOLF_SCRAMBLE.players + DESK_GOLF_SCRAMBLE.players) % DESK_GOLF_SCRAMBLE.players;
+  return {
+    index: i,
+    tee: DESK_GOLF_SCRAMBLE.teeSpots[i],
+    color: DESK_GOLF_SCRAMBLE.colors[i],
+    name: DESK_GOLF_SCRAMBLE.names[i],
+  };
+}
 
 /** Three paperclip clubs. Power, loft and a readable face for the HUD. */
 export const GOLF_CLUBS = [
@@ -125,6 +224,81 @@ export function relativeBearing(hole, aim) {
 
 export function cupDistance(from, cup = DESK_GOLF.cup) {
   return Math.hypot(cup.x - from.x, cup.z - from.z);
+}
+
+/**
+ * Where a point sits along the route, as a distance from the tee. The nearest
+ * segment wins, so a ball that has been knocked into a side room still reads
+ * as "beside the corridor" rather than "back at the tee".
+ */
+export function routeProgress(from, route = DESK_GOLF.route) {
+  const p = from || DESK_GOLF.tee;
+  let along = 0;
+  let best = { index: 0, t: 0, d: Infinity, x: route[0].x, z: route[0].z, along: 0 };
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1e-9;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (len * len)));
+    const x = a.x + dx * t;
+    const z = a.z + dz * t;
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < best.d) best = { index: i, t, d, x, z, along: along + len * t };
+    along += len;
+  }
+  return best;
+}
+
+/** The surface a z coordinate belongs to, in the game's own two-floor model. */
+export function floorAtZ(z) {
+  return z <= DESK_GOLF.stairTopZ ? DESK_GOLF.upperFloor : DESK_GOLF.lowerFloor;
+}
+
+/**
+ * The next guide point the ball can reach without being asked to fly through a
+ * wall or a floor. This is what the compass arrow points at; the cup distance
+ * stays on screen separately. A marker already behind the ball is skipped, so
+ * a ball that rolls back down the stairs is pointed at the stairs again.
+ */
+export function nextRouteMarker(from, {
+  route = DESK_GOLF.route,
+  guide = DESK_GOLF_GUIDE,
+  cup = DESK_GOLF.cup,
+} = {}) {
+  const p = from || DESK_GOLF.tee;
+  const here = routeProgress(p, route);
+  const ballFloor = floorAtZ(p.z);
+  const onStairs = p.z <= DESK_GOLF.stairBottomZ + 0.7 && p.z >= DESK_GOLF.stairTopZ - 0.7;
+  let target = null;
+  for (const marker of guide) {
+    const at = routeProgress(marker, route);
+    if (at.along <= here.along + 0.55) continue;
+    // Do not point upstairs from the lower floor, except from the stair run
+    // itself. The reverse is allowed: a ball can always be sent back down.
+    if (marker.floor > ballFloor + 0.2 && !onStairs) continue;
+    target = { ...marker, along: at.along, index: guide.indexOf(marker) };
+    break;
+  }
+  if (!target) {
+    target = {
+      x: cup.x, z: cup.z, floor: floorAtZ(cup.z), label: 'THE CUP',
+      hint: 'Lag it in', kind: 'cup', along: Infinity, index: guide.length,
+    };
+  }
+  target.bearing = bearingToHole(p, target);
+  target.distance = cupDistance(p, target);
+  target.cupDistance = cupDistance(p, cup);
+  target.cupBearing = bearingToHole(p, cup);
+  target.reachable = target.distance > 0.55;
+  return target;
+}
+
+/** Is this ball close enough to the shortcut trigger to unpin the ramp? */
+export function isShortcutTriggered(from, trigger = DESK_GOLF.shortcut) {
+  if (!from || !trigger) return false;
+  return Math.hypot(from.x - trigger.x, from.z - trigger.z) <= trigger.radius;
 }
 
 export function formatMetres(value) {

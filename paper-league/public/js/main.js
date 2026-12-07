@@ -5,7 +5,7 @@
  * TennisGame. Accounts are handle + PIN; the token lives in localStorage so a
  * refresh keeps you signed in.
  */
-import { PALETTES, SPECIES, drawAvatar, idlePose } from './avatar.js';
+import { PALETTES, SPECIES, drawAvatar, idlePose, paletteOf } from './avatar.js';
 import { isPlaceholderName } from '../shared/athlete-looks.js';
 import { resetPaperMotion } from './paper-motion.js';
 import { FoldLoader, playFoldTransition } from './fold.js';
@@ -22,8 +22,10 @@ import { initKaleydo, openKaleydo, closeKaleydo, stopKaleydo } from './kaleydo.j
 import { RIVAL_NAMES } from '/shared/rivals.js';
 import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
 import { achievementCountLabel, achievementPercent, achievementProgressText } from './achievements.js';
+import { DESK_GOLF_SCRAMBLE, scrambleSeatsForRound, strokeWord } from '/shared/desk-golf.js';
 
 const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TOKEN_KEY = 'paper-league-token';
 
 const state = {
@@ -105,7 +107,7 @@ function setPaused(on) {
   const target = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
   target?.setPaused?.(state.paused);
   if (state.paused) {
-    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : state.mode === 'isles' ? 'Paper Isles run' : state.mode === 'hoops' ? 'three-point contest' : state.mode === 'golf' ? 'office putt' : state.mode === 'hockey' ? 'air hockey match' : 'match';
+    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : state.mode === 'isles' ? 'Paper Isles run' : state.mode === 'hoops' ? 'three-point contest' : state.mode === 'golf' ? 'office putt' : state.mode === 'golf-scramble' ? 'two-phone scramble' : state.mode === 'hockey' ? 'air hockey match' : 'match';
     $('pause-sub').textContent = `Your ${label} is holding its place.`;
   }
 }
@@ -255,6 +257,21 @@ function setPresence(phones) {
     }
   }
 
+  // Scramble is a two-seat race. If an actual seat leaves after the round
+  // began, end it cleanly instead of leaving a ghost body and a still-startable
+  // match. Counting phones is not enough: a spare third phone would keep the
+  // room at two while one of the two balls has no owner.
+  const seatedGone = Boolean(state.golf?.scramble)
+    && state.golf.golfers.some((g) => !state.phones.some((p) => p.slot === g.slot));
+  if (state.mode === 'golf-scramble' && state.golf?.scramble
+    && (seatedGone || state.phones.filter((p) => Number.isInteger(p.slot)).length < 2)) {
+    $('result').hidden = true; // do not leave the fixed result card over the lobby
+    stopGolf();
+    show('lobby');
+    toast('Scramble ended — both phones need to stay paired.');
+    return;
+  }
+
   // A shootout is a two-phone mode. Phones often join after the court is on
   // screen (scan the QR, then look up), so rebuild a not-yet-started shootout
   // with the current seats rather than locking in a lonely one-player roster.
@@ -390,6 +407,7 @@ function renderStats() {
   const isles = state.profile?.stats?.isles?.stats;
   const hoops = state.profile?.stats?.hoops?.stats;
   const golf = state.profile?.stats?.golf?.stats;
+  const scramble = state.profile?.stats?.['golf-scramble']?.stats;
   const hockey = state.profile?.stats?.hockey?.stats;
   const group = (title, rows) => [
     `<p class="stat-head">${title}</p>`,
@@ -427,10 +445,16 @@ function renderStats() {
       ['Best streak', hoops ? `×${hoops.bestHoopsStreak || 0}` : '×0'],
     ]),
     group('Desk Mini Golf', [
-      ['Best round', golf && golf.bestGolfStrokes ? `${golf.bestGolfStrokes} strokes` : '—'],
+      ['Best round', golf && golf.bestGolfStrokes ? `${golf.bestGolfStrokes} ${strokeWord(golf.bestGolfStrokes)}` : '—'],
       ['Best to par', golf && golf.golfRounds ? `${golf.bestGolfRelative > 0 ? '+' : ''}${golf.bestGolfRelative || 0}` : '—'],
       ['Birdies', golf ? golf.golfBirdies || 0 : 0],
       ['Rounds', golf ? golf.golfRounds || 0 : 0],
+    ]),
+    group('Desk Golf Scramble', [
+      ['Record', scramble ? `${scramble.scrambleWins || 0}W – ${scramble.losses || 0}L` : '0W – 0L'],
+      ['Best scramble', scramble && scramble.bestScrambleStrokes ? `${scramble.bestScrambleStrokes} ${strokeWord(scramble.bestScrambleStrokes)}` : '—'],
+      ['Rounds', scramble ? scramble.scrambleRounds || 0 : 0],
+      ['Cups', scramble ? scramble.scrambleWins || 0 : 0],
     ]),
     group('Desk Air Hockey', [
       ['Record', hockey ? `${hockey.wins}W – ${hockey.losses}L` : '0W – 0L'],
@@ -685,7 +709,32 @@ async function playGolf() {
   show('golf');
   $('result').hidden = true;
   announceMode('golf');
-  startGolf();
+  startGolf(false);
+}
+
+/**
+ * Scramble is a separate two-phone card. Both paired phones take a seat and
+ * the screen owns one shared office. A solo phone cannot start it: the mode is
+ * a race between two actual balls.
+ */
+async function playGolfScramble() {
+  const seated = state.phones.filter((p) => Number.isInteger(p.slot));
+  if (seated.length < 2) {
+    toast('Scramble needs two phones — scan the QR with a second phone.');
+    return;
+  }
+  resetPaperMotion();
+  await ensureRoom();
+  // A phone can drop while the room is being prepared. Fail closed rather than
+  // letting the construction fall back to a solo round under a Scramble badge.
+  if (state.phones.filter((p) => Number.isInteger(p.slot)).length < 2) {
+    toast('Scramble needs two phones — scan the QR with a second phone.');
+    return;
+  }
+  show('golf');
+  $('result').hidden = true;
+  announceMode('golf-scramble');
+  startGolf(true);
 }
 
 async function playHockey() {
@@ -716,8 +765,15 @@ async function playHoops() {
 }
 
 function announceMode(mode) {
-  state.mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(mode) ? mode : 'tennis';
-  state.socket?.emit('command', { type: 'mode', mode: state.mode });
+  state.mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'golf-scramble', 'hockey', 'lobby'].includes(mode) ? mode : 'tennis';
+  // Scramble has exactly two seats. As soon as the game exists, its golfers
+  // decide who owns them: a phone joining a gap in the pairing slots (0 and 2
+  // playing, then slot 1 arriving) must not take the second ball away from
+  // slot 2, even while the start card is still up.
+  const seats = state.mode === 'golf-scramble'
+    ? scrambleSeatsForRound(state.golf, state.phones)
+    : null;
+  state.socket?.emit('command', { type: 'mode', mode: state.mode, ...(seats ? { seats } : {}) });
   if (state.mode === 'flight') state.socket?.emit('command', { type: 'form', form: 'dart', target: 0 });
   if (state.mode === 'isles') state.socket?.emit('command', { type: 'form', form: 'isles', target: 0 });
 }
@@ -950,14 +1006,26 @@ function stopHoops() {
   }
 }
 
-function startGolf() {
+function startGolf(scramble = false) {
   stopGolf();
   try {
+    const seats = scramble
+      ? phoneSeats(DESK_GOLF_SCRAMBLE.players).map((seat, index) => ({
+        ...seat,
+        // Derive the ball/name-tag colour from the phone's own avatar palette
+        // so a custom look never gets a mismatched sheet.
+        color: paletteOf(seat.avatar?.palette ?? index).accent,
+        name: seat.handle || seat.name || `Player ${index + 1}`,
+        tee: DESK_GOLF_SCRAMBLE.teeSpots[index],
+      }))
+      : null;
     state.golf = new DeskGolfGame({
       canvas: $('golf-canvas'),
       socket: state.socket,
       avatar: playerAvatar(),
-      onEnd: (summary) => finishGolf(summary),
+      seats,
+      scramble,
+      onEnd: (summary) => (summary.mode === 'scramble' ? finishGolfScramble(summary) : finishGolf(summary)),
     });
   } catch (err) {
     stopGolf();
@@ -971,6 +1039,53 @@ function stopGolf() {
     state.golf.destroy();
     state.golf = null;
   }
+}
+
+function finishGolfScramble(summary) {
+  const players = summary.players || [];
+  const winner = summary.winner || players[0] || { name: 'Player 1', strokes: 0, slot: 0 };
+  // A separate sport key keeps these wins and strokes away from the solo
+  // best-to-par shelf. Each seat is credited with its own result.
+  const seats = players.map((p) => ({
+    slot: p.slot,
+    result: {
+      result: p.slot === winner.slot ? 'win' : 'loss',
+      strokes: p.strokes,
+      place: p.finishOrder || players.length,
+      duration: summary.duration,
+    },
+  }));
+  state.socket?.emit('match:end', {
+    sport: 'golf-scramble',
+    result: seats.find((s) => s.slot === winner.slot)?.result || seats[0]?.result,
+    seats,
+  });
+
+  const overlay = $('result');
+  overlay.hidden = false;
+  const rows = players.map((p) => `
+    <div><span><i class="scramble-dot" style="background:${esc(p.color || '#e4572e')}"></i>${esc(p.name)}</span><strong>${p.strokes} ${strokeWord(p.strokes)}${p.holed ? ' · in' : ''}</strong></div>`).join('');
+  overlay.innerHTML = `
+    <div class="result-card">
+      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
+      <p class="eyebrow">Desk Golf Scramble · first in the cup</p>
+      <h2>${esc(winner.name === 'You' ? 'You take' : `${winner.name} takes`)} the long fold</h2>
+      <p class="scoreline">${winner.strokes} ${strokeWord(winner.strokes)} · par ${summary.par} · ${summary.distance}</p>
+      <div class="result-stats scramble-result-rows">${rows}</div>
+      <div class="result-actions">
+        <button id="golf-again" class="btn primary">Rematch</button>
+        <button id="to-locker" class="btn">Locker</button>
+      </div>
+      <p class="fine">Scramble record kept separately from solo best-to-par.</p>
+    </div>`;
+  const winnerSeat = state.golf?.golfers?.find((p) => p.slot === winner.slot);
+  paintResultAthlete(winnerSeat?.avatar || playerAvatar(), true);
+  $('golf-again').onclick = () => {
+    overlay.hidden = true;
+    if (state.golf) state.golf.restart();
+    else playGolfScramble();
+  };
+  $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
 }
 
 function finishGolf(summary) {
@@ -996,9 +1111,9 @@ function finishGolf(summary) {
   overlay.innerHTML = `
     <div class="result-card">
       <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
-      <p class="eyebrow">The long fold · ${summary.strokes} strokes</p>
+      <p class="eyebrow">The long fold · ${summary.strokes} ${strokeWord(summary.strokes)}</p>
       <h2>${summary.scoreName === 'PAR' ? 'A par on the paper' : summary.scoreName === 'HOLE IN ONE' ? 'One sheet, one stroke' : summary.relative < 0 ? 'Under par, over achiever' : 'The cup is in the boardroom'}</h2>
-      <p class="scoreline">${summary.strokes} strokes · par ${summary.par}</p>
+      <p class="scoreline">${summary.strokes} ${strokeWord(summary.strokes)} · par ${summary.par}</p>
       <div class="result-stats">
         <div><span>Route</span><strong>${summary.distance}</strong></div>
         <div><span>Score</span><strong>${summary.scoreName}</strong></div>
@@ -1393,6 +1508,7 @@ function boot() {
       else if (play.dataset.play === 'isles') playIsles();
       else if (play.dataset.play === 'hoops') playHoops();
       else if (play.dataset.play === 'golf') playGolf();
+      else if (play.dataset.play === 'golf-scramble') playGolfScramble();
       else if (play.dataset.play === 'hockey') playHockey();
       else if (play.dataset.play === 'tennis-kaleydo') playKaleydoTennis();
       else playTennis();
