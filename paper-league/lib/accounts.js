@@ -408,10 +408,10 @@ export async function recordMatch(acc, sport, result) {
     s.bestStreak = Math.max(s.bestStreak, s.streak);
     acc.xp += won ? 110 : draw ? 70 : 40;
   } else if (sport === 'golf') {
-    // A round is one long hole; par or better is the win. The best score is a
-    // stroke count, so lower is better, unlike the point sports above.
+    // A nine-hole stroke-play match: fewest strokes wins, equal totals draw.
+    // The best score is a stroke count, so lower is better.
     const strokes = inc(result.strokes, 1000);
-    const par = inc(result.par, 1000) || 18;
+    const par = inc(result.par, 1000) || 36;
     const relative = strokes - par;
     s.golfRounds += 1;
     s.golfStrokes += strokes;
@@ -422,10 +422,10 @@ export async function recordMatch(acc, sport, result) {
     s.bestGolfRelative = s.golfRounds === 1 ? relative : Math.min(previousGolfBest, relative);
     s.golfBirdies += relative <= -1 ? 1 : 0;
     s.wins += won ? 1 : 0;
-    s.losses += won ? 0 : 1;
-    s.streak = won ? s.streak + 1 : 0;
+    s.losses += won || draw ? 0 : 1;
+    if (!draw) s.streak = won ? s.streak + 1 : 0;
     s.bestStreak = Math.max(s.bestStreak, s.streak);
-    acc.xp += won ? 130 : 50;
+    acc.xp += won ? 130 : draw ? 80 : 50;
   } else if (sport === 'hockey') {
     // The table is first to seven; the score is the goals, and a clean sheet is
     // its own little stamp. Draws are impossible in the copied rules but the

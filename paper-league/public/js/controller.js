@@ -81,9 +81,9 @@ socket.on('slot-denied', (payload) => showDiag('Room full', payload.reason || 'F
 socket.on('command', (cmd) => {
   if (!cmd) return;
   if (cmd.type === 'mode') {
-    // Desk golf is a one-phone mode. Other paired phones keep their lobby
-    // face instead of showing controls that cannot move the ball.
-    if (cmd.mode === 'golf' && Number.isInteger(slot) && slot !== 0) return;
+    // Golf is a two-player mode: phones in slots 0 and 1 each play their own
+    // golfer. Phones beyond that keep their lobby face.
+    if (cmd.mode === 'golf' && Number.isInteger(slot) && slot > 1) return;
     setMode(cmd.mode);
   }
   else if (cmd.type === 'form' && (cmd.target === undefined || cmd.target === slot)) {
@@ -382,7 +382,7 @@ function paintHand() {
         : mode === 'hoops'
           ? `${which} hand · dip to grab · snap to shoot`
           : mode === 'golf'
-            ? `${which} hand · swing to putt`
+            ? `${which} hand · swing to hit when you are up`
             : mode === 'hockey'
               ? 'tilt to slide your mallet'
               : `${which} hand · swing across`;
@@ -418,7 +418,7 @@ function setMode(next) {
   const fullScreen = isles || hoops || golf || hockey;
   $('mode').textContent = isles ? 'PAPER ISLES'
     : hoops ? 'PAPER HOOPS'
-      : golf ? 'DESK MINI GOLF'
+      : golf ? 'PAPER LEAGUE GOLF'
         : hockey ? 'DESK AIR HOCKEY'
           : lobby ? 'PAPER LEAGUE'
             : mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
@@ -428,7 +428,7 @@ function setMode(next) {
     : hoops
       ? 'Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
       : golf
-        ? 'Tilt to aim the paper line <b>·</b> swing to putt <b>·</b> CLUB cycles three paperclips <b>·</b> A also putts'
+        ? 'When you are up: tilt to aim <b>·</b> swing to hit <b>·</b> CLUB cycles driver, iron, wedge, putter <b>·</b> A is a gentle putt'
         : hockey
           ? 'Tilt to slide your mallet <b>·</b> move it fast into the puck for pace <b>·</b> no button needed'
           : lobby
@@ -464,7 +464,7 @@ function setMode(next) {
     $('gate-title').innerHTML = hoops
       ? 'Fold your phone<br /><em>into a shot.</em>'
       : golf
-        ? 'Fold your phone<br /><em>into a putter.</em>'
+        ? 'Fold your phone<br /><em>into a golf club.</em>'
         : hockey
           ? 'Fold your phone<br /><em>into a mallet.</em>'
           : 'Fold your phone<br /><em>into a racket.</em>';
@@ -747,7 +747,7 @@ function renderCareer(profile) {
       ['Swishes', h.hoopsSwishes || 0],
       ['Best shootout', `${h.bestHoopsScore || 0} pts`],
     ]),
-    mode('Desk Mini Golf', [
+    mode('Paper League Golf', [
       ['Rounds', g.golfRounds || 0],
       ['Best round', g.bestGolfStrokes ? `${g.bestGolfStrokes} strokes` : '—'],
       ['Best to par', g.golfRounds ? `${g.bestGolfRelative > 0 ? '+' : ''}${g.bestGolfRelative || 0}` : '—'],

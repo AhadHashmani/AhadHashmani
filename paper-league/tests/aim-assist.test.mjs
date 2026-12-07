@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TennisMatch, COURT, AIM_MARGIN, GRACE, REACH, SWING_WINDOW, PERFECT_WINDOW } from '../shared/tennis.js';
-import { DESK_GOLF, assistedAim, bearingToHole, forgivingPower, nextWaypoint, relativeBearing } from '../shared/desk-golf.js';
 
 test('tennis: generous windows, and aimed shots always land inside the lines', () => {
   assert.ok(GRACE >= 0.9 && SWING_WINDOW >= 0.3 && PERFECT_WINDOW >= 0.18);
@@ -40,28 +39,4 @@ test('tennis: a swing still connects a little outside the old reach and timing w
   far.fault = (l, r) => { ff.push(r); };
   far.resolvePlayer();
   assert.deepEqual(ff, ['out of reach']);
-});
-
-test('golf: aim near the route is pulled onto it, a deliberate off-line aim is left alone', () => {
-  const tee = DESK_GOLF.tee;
-  const line = bearingToHole(tee, nextWaypoint(tee));
-  const off = line + 0.2;
-  const got = assistedAim(off, tee);
-  assert.ok(Math.abs(relativeBearing(line, got)) < Math.abs(relativeBearing(line, off)) * 0.6);
-  const bank = line + 1.0;
-  assert.equal(assistedAim(bank, tee), bank);
-});
-
-test('golf: close to the cup the aim is pulled toward the cup', () => {
-  const from = { x: DESK_GOLF.cup.x + 1.5, y: 2.2, z: DESK_GOLF.cup.z + 5 };
-  const hole = bearingToHole(from);
-  const got = assistedAim(hole + 0.15, from);
-  assert.ok(Math.abs(relativeBearing(hole, got)) < 0.1);
-});
-
-test('golf: power is forgiving at both ends and monotonic', () => {
-  assert.ok(forgivingPower(0.01) >= 0.14);
-  assert.ok(forgivingPower(1) <= 1);
-  let prev = 0;
-  for (let p = 0; p <= 1; p += 0.05) { const v = forgivingPower(p); assert.ok(v >= prev - 1e-9); prev = v; }
 });

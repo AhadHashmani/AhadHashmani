@@ -1,0 +1,275 @@
+/* Paper League Golf — stationery HUD: paper tabs, pencil ink, folded corners. */
+
+.golf {
+  --g-paper: #fffdf6;
+  --g-paper-2: #f6efdf;
+  --g-ink: #2a2b3d;
+  --g-soft: rgba(42, 43, 61, 0.66);
+  --g-line: rgba(42, 43, 61, 0.16);
+  --g-p1: #3a6fd8;
+  --g-p2: #2f9d6a;
+  --g-hot: #ff6a3d;
+  --g-sun: #ffd23f;
+}
+
+.golf-hud {
+  position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  color: var(--g-ink); font-family: var(--sans);
+}
+.golf-hud.scene > :not(.gh-hint) { opacity: 0; transition: opacity 0.3s ease; }
+.golf-hud button, .golf-hud [role="group"] { pointer-events: auto; }
+
+.gh-hole, .gh-pcard, .gh-clubs, .gh-meter, .gh-tools button, .gh-carry, .gh-lie {
+  background: var(--g-paper);
+  border: 2px solid var(--g-ink);
+  box-shadow: 0 4px 0 rgba(42, 43, 61, 0.16);
+}
+
+/* Hole tab, top-left, with a folded corner. */
+.gh-hole {
+  position: absolute; top: 14px; left: 16px; max-width: min(360px, 42vw);
+  padding: 9px 22px 10px 14px; border-radius: 12px 4px 12px 12px;
+  background: linear-gradient(225deg, transparent 14px, var(--g-paper) 14px);
+}
+.gh-hole::after {
+  content: ''; position: absolute; top: -2px; right: -2px; width: 18px; height: 18px;
+  background: linear-gradient(225deg, transparent 50%, #e6dcc6 50%);
+  border-left: 2px solid var(--g-ink); border-bottom: 2px solid var(--g-ink); border-radius: 0 0 0 5px;
+}
+.gh-kicker { margin: 0; font: 900 10px/1.1 var(--sans); letter-spacing: 0.16em; color: #c2461f; }
+.gh-kicker b { font-size: 12px; }
+.gh-hole h2 { margin: 2px 0 0; font: 800 clamp(18px, 2vw, 25px)/1.05 var(--display); }
+.gh-sub { margin: 3px 0 0; font: 700 12px/1.25 var(--sans); color: var(--g-soft); }
+.gh-sub b { color: var(--g-ink); }
+
+/* Player cards, top-right. Players differ by tag, pattern word and colour. */
+.gh-players { position: absolute; top: 14px; right: 16px; display: flex; gap: 8px; }
+.gh-pcard {
+  position: relative; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center;
+  min-width: 190px; padding: 8px 11px 8px 9px; border-radius: 12px; transition: transform 0.18s ease;
+}
+.gh-pcard[data-p="1"] { background-image: repeating-linear-gradient(180deg, transparent 0 13px, rgba(58, 111, 216, 0.14) 13px 14px); }
+.gh-pcard[data-p="2"] { background-image: linear-gradient(rgba(47, 157, 106, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(47, 157, 106, 0.1) 1px, transparent 1px); background-size: 10px 10px; }
+.gh-pcard.up { transform: translateY(3px); outline: 3px solid var(--g-sun); outline-offset: 2px; }
+.gh-pcard.done { opacity: 0.86; }
+.gh-ptag {
+  display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 5px; border-radius: 9px;
+  font: 900 14px/1 var(--display); color: #fff; border: 2px solid var(--g-ink);
+}
+[data-p="1"] .gh-ptag, .gh-ptag[data-p="1"] { background: var(--g-p1); }
+[data-p="2"] .gh-ptag, .gh-ptag[data-p="2"] { background: var(--g-p2); }
+.gh-pname b { display: block; font: 800 15px/1 var(--display); }
+.gh-pname small { font: 700 10px/1.2 var(--sans); color: var(--g-soft); }
+.gh-pnums { grid-column: 1 / -1; display: flex; gap: 14px; }
+.gh-pnums span { display: flex; align-items: baseline; gap: 4px; }
+.gh-pnums b { font: 900 22px/1 var(--display); }
+.gh-pnums small { font: 700 10px/1 var(--sans); color: var(--g-soft); }
+.gh-pstate { grid-column: 1 / -1; margin: 0; font: 900 9.5px/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: #c2461f; }
+.gh-pcard.done .gh-pstate { color: var(--g-p2); }
+
+.gh-turn {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); margin: 0;
+  padding: 6px 14px; border-radius: 99px; border: 2px solid var(--g-ink);
+  font: 900 12px/1 var(--sans); letter-spacing: 0.14em; color: #fff; background: var(--g-p1);
+  box-shadow: 0 4px 0 rgba(42, 43, 61, 0.2); white-space: nowrap;
+}
+.gh-turn[data-p="2"] { background: var(--g-p2); }
+
+/* Clubs, bottom-left. */
+.gh-left { position: absolute; left: 16px; bottom: 16px; max-width: min(520px, 46vw); }
+.gh-clubs { display: flex; gap: 0; padding: 4px; border-radius: 12px; }
+.gh-clubs button {
+  position: relative; flex: 1; min-width: 74px; padding: 8px 8px 7px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--g-ink); font: 800 14px/1 var(--display); cursor: pointer;
+}
+.gh-clubs button kbd { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-right: 5px; border: 1.5px solid var(--g-ink); border-radius: 5px; font: 900 10px/1 var(--sans); background: var(--g-paper-2); }
+.gh-clubs button.on { background: var(--g-ink); color: var(--g-paper); }
+.gh-clubs button.on kbd { background: var(--g-sun); color: var(--g-ink); }
+.gh-clubs button i {
+  position: absolute; left: 50%; top: -11px; transform: translateX(-50%); padding: 2px 6px; border-radius: 6px;
+  font: 900 8.5px/1.2 var(--sans); font-style: normal; letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--g-sun); color: var(--g-ink); border: 1.5px solid var(--g-ink); white-space: nowrap;
+}
+.gh-lie { display: inline-block; margin: 8px 0 0; padding: 5px 10px; border-radius: 9px; font: 700 12px/1.3 var(--sans); }
+
+/* Power meter, right. */
+.gh-meter {
+  position: absolute; right: 18px; bottom: 76px; width: 196px; padding: 10px 12px 8px; border-radius: 12px;
+}
+.gh-practice {
+  margin: 0 0 6px; padding: 4px 6px; border-radius: 6px; text-align: center;
+  font: 900 10px/1.1 var(--sans); letter-spacing: 0.1em; color: var(--g-ink);
+  background: repeating-linear-gradient(135deg, var(--g-sun) 0 8px, #ffe98a 8px 16px); border: 1.5px solid var(--g-ink);
+}
+.gh-bar { position: relative; height: 172px; width: 30px; border: 2px solid var(--g-ink); border-radius: 8px; background: var(--g-paper-2); overflow: visible; }
+.gh-bar::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 10.7%; background: repeating-linear-gradient(135deg, rgba(255, 106, 61, 0.35) 0 4px, transparent 4px 8px); border-radius: 6px 6px 0 0; }
+#gh-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; background: linear-gradient(0deg, #6fb267, #ffd23f 70%, #ff9d3d); border-radius: 0 0 6px 6px; transition: height 0.04s linear; }
+#gh-fill.over { background: linear-gradient(0deg, #6fb267, #ffd23f 60%, #ff5a3d); }
+.gh-over { position: absolute; left: 38px; top: -2px; font: 900 9px/1 var(--sans); letter-spacing: 0.08em; color: #c2461f; text-transform: uppercase; }
+.gh-marks { position: absolute; inset: 0; }
+.gh-marks span { position: absolute; left: 36px; transform: translateY(50%); white-space: nowrap; font: 700 10.5px/1 var(--sans); color: var(--g-soft); }
+.gh-marks span i { position: absolute; left: -12px; top: 50%; width: 10px; border-top: 2px solid var(--g-ink); }
+.gh-power { margin: 6px 0 0; font: 900 18px/1 var(--display); }
+.gh-carry {
+  position: absolute; right: 18px; bottom: 300px; max-width: 220px; margin: 0; padding: 6px 10px; border-radius: 10px;
+  font: 700 12px/1.3 var(--sans);
+}
+.gh-carry:empty { display: none; }
+.gh-carry small { display: block; color: var(--g-soft); font-size: 10.5px; }
+
+.gh-warn, .gh-mishit {
+  position: absolute; left: 50%; transform: translateX(-50%); margin: 0; padding: 8px 14px; border-radius: 10px;
+  border: 2px solid var(--g-ink); font: 800 13px/1.3 var(--sans); text-align: center; max-width: min(560px, 80vw);
+}
+.gh-warn { top: 58px; background: #ffe2db; }
+.gh-mishit { bottom: 120px; background: var(--g-paper); }
+.gh-hint {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); margin: 0;
+  max-width: min(640px, 44vw); text-align: center; font: 700 12px/1.45 var(--sans);
+  color: #fff8e8; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+.gh-hint b { color: var(--g-sun); }
+.gh-tools { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 6px; }
+.gh-tools button {
+  padding: 7px 10px; border-radius: 9px; font: 800 12px/1 var(--sans); color: var(--g-ink); cursor: pointer;
+}
+.gh-tools button kbd { margin-left: 4px; font: 900 9px/1 var(--sans); padding: 2px 4px; border: 1.5px solid var(--g-ink); border-radius: 4px; background: var(--g-paper-2); }
+.gh-tools button.on, .gh-tools button[aria-pressed="true"] { background: var(--g-sun); }
+
+.golf button:focus-visible, .golf input:focus-visible, .golf [tabindex]:focus-visible {
+  outline: 3px solid var(--g-hot); outline-offset: 3px;
+}
+
+/* Captions, banners, toasts. */
+.golf-caption {
+  position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); z-index: 8;
+  max-width: min(760px, 88vw); padding: 12px 20px; border-radius: 14px; text-align: center;
+  background: rgba(20, 21, 30, 0.86); color: #fff; border: 2px solid rgba(255, 255, 255, 0.25);
+}
+.golf-caption b { display: block; margin-bottom: 4px; font: 900 12px/1 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; color: var(--g-sun); }
+.golf-caption[data-player="1"] b { color: #9cc0ff; }
+.golf-caption[data-player="2"] b { color: #8fe0b8; }
+.golf-caption span { font: 800 clamp(20px, 2.4vw, 30px)/1.2 var(--display); }
+
+.golf-banner {
+  position: absolute; left: 50%; top: 18%; transform: translateX(-50%) rotate(-1deg); z-index: 7;
+  min-width: min(520px, 86vw); max-width: min(720px, 92vw); padding: 14px 26px 16px; border-radius: 6px;
+  background: var(--g-paper); border: 3px solid var(--g-ink); box-shadow: 0 8px 0 rgba(42, 43, 61, 0.22);
+  text-align: center; pointer-events: none;
+  background-image: repeating-linear-gradient(180deg, transparent 0 25px, rgba(58, 111, 216, 0.12) 25px 26px);
+}
+.golf-banner .gb-kicker { margin: 0; font: 900 12px/1 var(--sans); letter-spacing: 0.2em; color: #c2461f; }
+.golf-banner h2 { color: var(--g-ink); margin: 6px 0 4px; font: 900 clamp(28px, 4vw, 44px)/1 var(--display); color: var(--g-ink); }
+.golf-banner .gb-sub { margin: 0; font: 700 14px/1.35 var(--sans); color: var(--g-soft); }
+
+.golf-toast {
+  position: absolute; left: 50%; top: 96px; transform: translate(-50%, -8px); z-index: 7;
+  padding: 9px 18px; border-radius: 12px; background: var(--g-paper); border: 2px solid var(--g-ink);
+  box-shadow: 0 5px 0 rgba(42, 43, 61, 0.18); opacity: 0; pointer-events: none; text-align: center;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.golf-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.golf-toast b { display: block; font: 900 20px/1.05 var(--display); color: var(--g-ink); }
+.golf-toast span { display: block; margin-top: 3px; font: 700 12px/1.3 var(--sans); color: var(--g-soft); }
+
+.golf-skip {
+  position: absolute; right: 18px; top: 150px; z-index: 9; padding: 9px 14px; border-radius: 10px;
+  border: 2px solid var(--g-ink); background: var(--g-paper); font: 900 13px/1 var(--sans); color: var(--g-ink); cursor: pointer;
+}
+
+/* Clipboard scorecard. */
+.golf-card {
+  position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; padding: 16px;
+  background: rgba(30, 26, 22, 0.42); backdrop-filter: blur(3px);
+}
+.gc-clip {
+  position: relative; width: min(980px, 100%); max-height: 100%; overflow: auto; padding: 34px 22px 18px; border-radius: 16px;
+  background: #b98552; border: 3px solid var(--g-ink); box-shadow: 0 10px 0 rgba(0, 0, 0, 0.25);
+}
+.gc-clip::before {
+  content: ''; position: absolute; left: 50%; top: -12px; transform: translateX(-50%); width: 120px; height: 34px;
+  border-radius: 8px; background: linear-gradient(#e6ecf0, #9aa6ae); border: 3px solid var(--g-ink);
+}
+.gc-top, .gc-scroll, .gc-verdict, .gc-actions { background: var(--g-paper); }
+.gc-top { padding: 14px 16px 4px; border-radius: 6px 6px 0 0; }
+.gc-top h2 { margin: 0; font: 900 28px/1 var(--display); color: var(--g-ink); }
+.gc-top p { margin: 4px 0 0; font: 700 12px/1.2 var(--sans); color: var(--g-soft); }
+.gc-scroll { overflow-x: auto; padding: 6px 12px 10px; }
+.gc-table { width: 100%; border-collapse: collapse; font: 700 14px/1.2 var(--sans); color: var(--g-ink); }
+.gc-table th, .gc-table td { border: 1.5px solid var(--g-line); padding: 7px 6px; text-align: center; min-width: 42px; }
+.gc-table thead th { font: 900 15px/1 var(--display); }
+.gc-table thead th small { display: block; margin-top: 2px; font: 700 9.5px/1 var(--sans); color: var(--g-soft); }
+.gc-table thead th.cur { background: #fff3c4; }
+.gc-table tr.par td, .gc-table tr.par th { color: var(--g-soft); font-size: 12px; }
+.gc-table tbody th { text-align: left; white-space: nowrap; font: 800 14px/1 var(--display); }
+.gc-table td.under { color: #1f7a4e; font-weight: 900; }
+.gc-table td.over { color: #b23a26; }
+.gc-table td.live { background: #fff8de; font-style: italic; }
+.gc-table td.unplayed { color: rgba(42, 43, 61, 0.35); }
+.gc-table td sup { font-size: 9px; color: #b23a26; margin-left: 1px; }
+.gc-table td.tot { font: 900 17px/1 var(--display); background: var(--g-paper-2); }
+.gc-table td.rel { font-weight: 900; }
+.gc-table tr.win th, .gc-table tr.win td { background: #fff1b8; }
+.gc-verdict { margin: 0; padding: 8px 16px 2px; font: 700 15px/1.35 var(--sans); color: var(--g-ink); }
+.gc-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 10px 16px 14px; border-radius: 0 0 6px 6px; }
+.gc-btn {
+  padding: 10px 16px; border-radius: 10px; border: 2px solid var(--g-ink); background: var(--g-paper);
+  font: 900 14px/1 var(--sans); color: var(--g-ink); cursor: pointer; box-shadow: 0 3px 0 rgba(42, 43, 61, 0.2);
+}
+.gc-btn.primary { background: var(--g-hot); color: #fff; }
+
+/* Settings sheet. */
+.golf-settings { position: absolute; inset: 0; z-index: 13; display: grid; place-items: center; background: rgba(30, 26, 22, 0.42); }
+.gs-sheet {
+  width: min(380px, 92vw); padding: 18px 20px; border-radius: 12px; background: var(--g-paper); border: 3px solid var(--g-ink);
+  display: grid; gap: 12px; box-shadow: 0 8px 0 rgba(42, 43, 61, 0.22);
+}
+.gs-sheet h2 { margin: 0; font: 900 24px/1 var(--display); color: var(--g-ink); }
+.gs-row { display: flex; align-items: center; gap: 10px; font: 700 14px/1.2 var(--sans); color: var(--g-ink); }
+.gs-row input[type="range"] { flex: 1; }
+
+/* Start card. */
+.golf-start { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(30, 26, 22, 0.25); }
+.golf-start-card {
+  width: min(640px, 100%); max-height: 100%; overflow: auto; padding: 24px 26px 20px; border-radius: 10px;
+  background: var(--g-paper); border: 3px solid var(--g-ink); box-shadow: 0 10px 0 rgba(42, 43, 61, 0.22);
+  background-image: repeating-linear-gradient(180deg, transparent 0 27px, rgba(58, 111, 216, 0.1) 27px 28px);
+}
+.golf-start-card .eyebrow { margin: 0 0 6px; color: #c2461f; font: 900 11px/1 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; }
+.golf-start-card h2 { margin: 0; color: var(--g-ink); font: 900 clamp(30px, 4.2vw, 44px)/0.98 var(--display); }
+.golf-start-card h2 em { color: var(--g-hot); font-style: normal; }
+.golf-start-card .fine { margin: 10px 0 0; font: 600 13.5px/1.45 var(--sans); color: var(--g-ink); }
+.golf-howto { margin: 12px 0 0; padding-left: 20px; font: 600 13.5px/1.5 var(--sans); color: var(--g-ink); }
+.golf-howto li { margin: 3px 0; }
+.golf kbd { display: inline-block; min-width: 18px; padding: 1px 5px; border: 1.5px solid var(--g-ink); border-radius: 5px; background: var(--g-paper-2); font: 900 11px/1.3 var(--sans); text-align: center; }
+.golf-keys { color: var(--g-soft) !important; }
+.golf-start-players { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.golf-start-players span { padding: 6px 10px; border-radius: 9px; border: 2px solid var(--g-ink); font: 700 12px/1.2 var(--sans); background: var(--g-paper); }
+.golf-start-players span[data-p="1"] b { color: var(--g-p1); }
+.golf-start-players span[data-p="2"] b { color: var(--g-p2); }
+.golf-start-btn {
+  width: 100%; padding: 14px; border-radius: 12px; border: 3px solid var(--g-ink); background: var(--g-hot); color: #fff;
+  font: 900 18px/1 var(--display); letter-spacing: 0.04em; cursor: pointer; box-shadow: 0 5px 0 rgba(42, 43, 61, 0.3);
+}
+.golf-start-btn:hover:not(:disabled) { background: var(--g-ink); }
+.golf-start-btn:disabled { opacity: 0.55; cursor: wait; }
+
+@media (max-width: 980px) {
+  .gh-players { top: auto; bottom: 68px; right: 12px; flex-direction: column; }
+  .gh-pcard { min-width: 160px; padding: 6px 8px; }
+  .gh-meter { bottom: auto; top: 110px; right: 12px; width: 150px; }
+  .gh-bar { height: 120px; }
+  .gh-carry { bottom: auto; top: 320px; }
+  .gh-hint { display: none; }
+}
+@media (max-width: 640px) {
+  .gh-hole { left: 8px; top: 8px; max-width: 58vw; }
+  .gh-turn { top: auto; bottom: 64px; }
+  .gh-left { left: 8px; bottom: 8px; max-width: 70vw; }
+  .gh-clubs button { min-width: 0; font-size: 12px; padding: 7px 4px; }
+  .gh-clubs button kbd { display: none; }
+  .gh-tools { flex-direction: column; right: 8px; bottom: 8px; }
+  .gh-players { display: none; }
+  .gh-meter { width: 120px; top: 92px; right: 8px; }
+  .gh-marks span { font-size: 9px; }
+}

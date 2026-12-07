@@ -1,0 +1,374 @@
+/**
+ * Paper League Golf — a tiny crumpled-paper golfer.
+ *
+ * ~0.8 units (8 cm) tall. Local +z faces the ball; the target is on the
+ * golfer's left (+x). The arms and club swing about the local z axis through
+ * the shoulders: θ < 0 is the backswing, 0 is address/impact, θ > 0 the
+ * follow-through. Characters never collide with anything.
+ */
+import * as THREE from '/vendor/three.module.js';
+import { patternTexture } from './art.js';
+
+const TAU = Math.PI * 2;
+const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
+
+function crumpledGeometry(radius, seed) {
+  const g = new THREE.IcosahedronGeometry(radius, 3);
+  const pos = g.attributes.pos || g.attributes.position;
+  const v = new THREE.Vector3();
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  // A few random "fold" planes push vertices in and out, which reads as crumpled sheets.
+  const folds = Array.from({ length: 9 }, () => ({ n: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), k: (r() - 0.5) * 0.16 }));
+  for (let i = 0; i < pos.count; i += 1) {
+    v.fromBufferAttribute(pos, i);
+    const n = v.clone().normalize();
+    let d = 0;
+    for (const f of folds) d += Math.abs(n.dot(f.n)) * f.k;
+    v.multiplyScalar(1 + d);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function clubGeometry(id) {
+  // A paperclip shaft (a long thin wire loop) with a stationery head.
+  const shaft = new THREE.Group();
+  const pts = [];
+  const w = 0.03, h = 0.31;
+  pts.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -h, 0), new THREE.Vector3(w, -h - 0.02, 0), new THREE.Vector3(w * 2, -h, 0), new THREE.Vector3(w * 2, -0.06, 0), new THREE.Vector3(w, -0.03, 0));
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1);
+  return { curve, h };
+}
+
+export class PaperGolfer {
+  constructor({ kit, palette, seed = 3 }) {
+    this.palette = palette;
+    this.root = new THREE.Group();
+    this.root.name = `golfer-${palette.label}`;
+    this.body = new THREE.Group();
+    this.root.add(this.body);
+    this.textures = [];
+    this.geos = [];
+    this.mats = [];
+
+    const tex = patternTexture(palette.pattern, '#fbf8ef');
+    this.textures.push(tex);
+    const paper = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, flatShading: true });
+    this.mats.push(paper);
+    const ink = new THREE.MeshStandardMaterial({ color: 0x23242f, roughness: 0.7 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    const accent = new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.7 });
+    const team = new THREE.MeshStandardMaterial({ color: palette.color, roughness: 0.75 });
+    this.mats.push(ink, white, accent, team);
+
+    // Crumpled torso/head (one paper ball, like the game's mascots).
+    const torsoGeo = crumpledGeometry(0.27, seed * 7919 + 11);
+    this.geos.push(torsoGeo);
+    this.torso = new THREE.Mesh(torsoGeo, paper);
+    this.torso.position.y = 0.5;
+    this.torso.scale.set(1, 1.12, 0.95);
+    this.torso.castShadow = true;
+    this.body.add(this.torso);
+
+    // Eyes with pupils that can look around, and lids for blinks.
+    this.eyes = [];
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Group();
+      eye.position.set(sx * 0.085, 0.6, 0.23);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.062, 16, 12), white);
+      ball.scale.set(1, 1.2, 0.6);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), ink);
+      pupil.position.z = 0.032;
+      eye.add(ball, pupil);
+      this.body.add(eye);
+      this.eyes.push({ eye, pupil, ball });
+    }
+    // Brows give the embarrassed / proud reads.
+    this.brows = [-1, 1].map((sx) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.016, 0.02), ink);
+      b.position.set(sx * 0.085, 0.705, 0.25);
+      this.body.add(b);
+      return b;
+    });
+    // A little ink mouth.
+    this.mouth = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 6, 16, Math.PI), ink);
+    this.mouth.position.set(0, 0.5, 0.262);
+    this.mouth.rotation.z = Math.PI;
+    this.body.add(this.mouth);
+
+    // Accessory: P1 wears a necktie, P2 a folded-paper visor. Shape, not just colour.
+    if (palette.accessory === 'tie') {
+      const knot = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.03), accent);
+      knot.position.set(0, 0.41, 0.255);
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 4), accent);
+      blade.position.set(0, 0.33, 0.25); blade.rotation.set(0.25, Math.PI / 4, Math.PI);
+      this.body.add(knot, blade);
+    } else {
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.06, 20, 1, true), accent);
+      band.position.y = 0.77; band.material.side = THREE.DoubleSide;
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.012, 20, 1, false, -Math.PI / 2, Math.PI), accent);
+      brim.position.set(0, 0.745, 0.16); brim.rotation.x = 0.15;
+      this.body.add(band, brim);
+    }
+    // A number tag on the back makes the player readable from behind.
+    const tagCanvas = document.createElement('canvas'); tagCanvas.width = 128; tagCanvas.height = 128;
+    const tctx = tagCanvas.getContext('2d');
+    tctx.fillStyle = `#${palette.color.toString(16).padStart(6, '0')}`; tctx.beginPath(); tctx.arc(64, 64, 60, 0, TAU); tctx.fill();
+    tctx.fillStyle = '#fff'; tctx.font = '900 64px "Baloo 2", system-ui'; tctx.textAlign = 'center'; tctx.textBaseline = 'middle';
+    tctx.fillText(palette.label.replace('P', ''), 64, 68);
+    const tagTex = new THREE.CanvasTexture(tagCanvas); tagTex.colorSpace = THREE.SRGBColorSpace; this.textures.push(tagTex);
+    const tag = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), new THREE.MeshStandardMaterial({ map: tagTex, roughness: 0.8 }));
+    tag.position.set(0, 0.52, -0.262); tag.rotation.y = Math.PI;
+    this.body.add(tag);
+
+    // Folded-strip legs and little feet.
+    this.legs = [-1, 1].map((sx) => {
+      const leg = new THREE.Group();
+      leg.position.set(sx * 0.09, 0.27, 0);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.05), paper);
+      strip.position.y = -0.12;
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 0.14), team);
+      foot.position.set(0, -0.245, 0.03);
+      leg.add(strip, foot);
+      this.body.add(leg);
+      return leg;
+    });
+
+    // Arms + club pivot at the shoulders.
+    this.arms = new THREE.Group();
+    this.arms.position.set(0, 0.5, 0.12);
+    this.body.add(this.arms);
+    this.armMeshes = [-1, 1].map((sx) => {
+      const a = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.04), paper);
+      a.position.set(sx * 0.04, -0.1, 0); a.rotation.set(0, 0, -sx * 0.2);
+      this.arms.add(a);
+      return a;
+    });
+    this.hands = new THREE.Group();
+    this.hands.position.set(0, -0.2, 0);
+    this.arms.add(this.hands);
+    const grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), team);
+    this.hands.add(grip);
+
+    // Four clubs; one visible at a time.
+    this.clubs = {};
+    const wire = new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.3, metalness: 0.7 });
+    this.mats.push(wire);
+    for (const id of ['driver', 'iron', 'wedge', 'putter']) {
+      const grp = new THREE.Group();
+      const { curve, h } = clubGeometry(id);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.007, 5, false), wire);
+      tube.position.x = -0.035;
+      grp.add(tube);
+      // Club heads (stationery): binder clip, blade, bent blade, folded card.
+      const headMat = new THREE.MeshStandardMaterial({ color: { driver: 0x2a2b3d, iron: 0xcfd6dc, wedge: 0xe7a85c, putter: 0x7fb6e8 }[id], roughness: 0.4, metalness: id === 'iron' ? 0.6 : 0.1 });
+      this.mats.push(headMat);
+      let head;
+      if (id === 'driver') {
+        head = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.075), headMat);
+        const handle = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.005, 5, 10, Math.PI), wire);
+        handle.position.set(0, 0.04, 0); head.add(handle);
+      } else if (id === 'putter') {
+        head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.04), headMat);
+      } else {
+        head = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.012), headMat);
+        head.rotation.x = id === 'wedge' ? -0.7 : -0.35;
+      }
+      head.position.set(0.03, -h - 0.01, 0.02);
+      head.castShadow = true;
+      grp.add(head);
+      grp.visible = false;
+      this.hands.add(grp);
+      this.clubs[id] = grp;
+    }
+    this.clubLength = 0.33;
+    this.setClub('iron');
+
+    // Floating label (DOM is handled by the game; this is a small paper flag above the head).
+    this.flagCanvas = document.createElement('canvas');
+    this.flagCanvas.width = 512; this.flagCanvas.height = 128;
+    this.flagTex = new THREE.CanvasTexture(this.flagCanvas);
+    this.flagTex.colorSpace = THREE.SRGBColorSpace;
+    this.textures.push(this.flagTex);
+    this.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flagTex, transparent: true, depthWrite: false, depthTest: false }));
+    this.label.scale.set(0.52, 0.13, 1);
+    this.label.position.y = 1.08;
+    this.label.renderOrder = 20;
+    this.root.add(this.label);
+    this.setLabel(palette.label, palette.name);
+
+    // State.
+    this.theta = 0;
+    this.squash = 1;
+    this.mood = 'idle';
+    this.moodT = 0;
+    this.look = new THREE.Vector2(0, 0);
+    this.lookTarget = new THREE.Vector2(0, 0);
+    this.blinkT = 2 + Math.random() * 2;
+    this.hop = null;
+    this.headTurn = 0;
+    this.headTurnTarget = 0;
+    this.yaw = 0;
+    this.bodyTurn = 0;
+  }
+
+  setClub(id) {
+    for (const [k, g] of Object.entries(this.clubs)) g.visible = k === id;
+    this.club = id;
+  }
+
+  setLabel(main, sub = '', tone = 'normal') {
+    const c = this.flagCanvas, ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    const col = `#${this.palette.color.toString(16).padStart(6, '0')}`;
+    ctx.fillStyle = tone === 'done' ? '#2a2b3d' : '#fffdf6';
+    ctx.strokeStyle = col; ctx.lineWidth = 10;
+    const r = 26;
+    ctx.beginPath();
+    ctx.moveTo(12 + r, 12); ctx.arcTo(500, 12, 500, 116, r); ctx.arcTo(500, 116, 12, 116, r); ctx.arcTo(12, 116, 12, 12, r); ctx.arcTo(12, 12, 500, 12, r);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(70, 64, 36, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '900 46px "Baloo 2", system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(main.replace('P', ''), 70, 68);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = tone === 'done' ? '#fffdf6' : '#2a2b3d';
+    ctx.font = '800 42px "Baloo 2", system-ui';
+    ctx.fillText(sub, 124, 68, 360);
+    this.flagTex.needsUpdate = true;
+  }
+
+  showLabel(on) { this.label.visible = on; }
+
+  /** Place the golfer at the ball's address: standing to the side, facing it. */
+  addressPose(ballPos, aim) {
+    const rx = Math.cos(aim), rz = Math.sin(aim);
+    const reach = 0.42;
+    return { x: ballPos.x - rx * reach, y: ballPos.y - 0.08, z: ballPos.z - rz * reach, yaw: Math.atan2(rx, rz) };
+  }
+
+  placeAt(p) {
+    this.root.position.set(p.x, p.y, p.z);
+    this.root.rotation.y = p.yaw;
+    this.yaw = p.yaw;
+    this.hop = null;
+  }
+
+  /** A short paper hop to a new spot (presentation only, never timed for scoring). */
+  hopTo(p, duration = 0.55, height = 0.35) {
+    const from = { x: this.root.position.x, y: this.root.position.y, z: this.root.position.z, yaw: this.root.rotation.y };
+    let dy = p.yaw - from.yaw;
+    while (dy > Math.PI) dy -= TAU;
+    while (dy < -Math.PI) dy += TAU;
+    const dist = Math.hypot(p.x - from.x, p.z - from.z);
+    this.hop = { from, to: p, dyaw: dy, t: 0, duration: Math.max(0.25, Math.min(1.4, duration + dist * 0.04)), height: Math.min(1.2, height + dist * 0.03) };
+  }
+
+  get hopping() { return Boolean(this.hop); }
+
+  setMood(m) {
+    if (this.mood === m) return;
+    this.mood = m;
+    this.moodT = 0;
+  }
+
+  lookAt(x, y) { this.lookTarget.set(x, y); }
+
+  update(dt, time) {
+    this.moodT += dt;
+    // Hop between spots.
+    if (this.hop) {
+      const h = this.hop;
+      h.t += dt;
+      const u = Math.min(1, h.t / h.duration);
+      const e = ease(u);
+      this.root.position.set(
+        h.from.x + (h.to.x - h.from.x) * e,
+        h.from.y + (h.to.y - h.from.y) * e + Math.sin(u * Math.PI) * h.height,
+        h.from.z + (h.to.z - h.from.z) * e,
+      );
+      this.root.rotation.y = h.from.yaw + h.dyaw * e;
+      this.squash = 1 + Math.sin(u * Math.PI * 2) * 0.12;
+      if (u >= 1) { this.hop = null; this.root.rotation.y = h.to.yaw; this.yaw = h.to.yaw; }
+    }
+
+    // Blink.
+    this.blinkT -= dt;
+    let lid = 1;
+    if (this.blinkT < 0) { lid = Math.max(0.1, Math.abs(this.blinkT + 0.08) / 0.08); if (this.blinkT < -0.16) this.blinkT = 2.2 + Math.random() * 2.8; }
+
+    // Mood poses.
+    let lean = 0, armsUp = 0, sq = this.squash, browTilt = 0, mouthSmile = 1;
+    const breath = 1 + Math.sin(time * 2.4) * 0.015;
+    switch (this.mood) {
+      case 'cheer': {
+        const k = Math.sin(this.moodT * 9);
+        sq = 1 + Math.max(0, k) * 0.12; armsUp = 1; browTilt = 0.25; mouthSmile = 1.4;
+        this.body.position.y = Math.max(0, k) * 0.12;
+        break;
+      }
+      case 'oops':
+        sq = 0.88 + Math.sin(this.moodT * 3) * 0.02; browTilt = -0.35; mouthSmile = -1; lean = 0.15;
+        this.lookTarget.set(0, -0.8);
+        this.body.position.y = 0;
+        break;
+      case 'crumple':
+        sq = 0.78; browTilt = -0.2; mouthSmile = 0.2;
+        this.body.position.y = 0;
+        break;
+      case 'wait':
+        this.body.position.y = 0;
+        if (Math.floor(this.moodT / 2.6) % 2 === 1) this.lookTarget.set(Math.sin(this.moodT) * 0.6, 0.1);
+        break;
+      default:
+        this.body.position.y = 0;
+    }
+    this.squash += (1 - this.squash) * Math.min(1, dt * 6);
+    this.body.scale.set(1 / Math.sqrt(sq * breath), sq * breath, 1 / Math.sqrt(sq * breath));
+    this.body.rotation.x = lean;
+    this.headTurn += (this.headTurnTarget - this.headTurn) * Math.min(1, dt * 7);
+    this.body.rotation.y = this.bodyTurn + this.headTurn;
+
+    this.look.lerp(this.lookTarget, Math.min(1, dt * 10));
+    for (const e of this.eyes) {
+      e.pupil.position.x = this.look.x * 0.022;
+      e.pupil.position.y = this.look.y * 0.022;
+      e.eye.scale.y = lid;
+    }
+    this.brows[0].rotation.z = -browTilt; this.brows[1].rotation.z = browTilt;
+    this.brows[0].position.y = this.brows[1].position.y = 0.705 + Math.abs(browTilt) * 0.02;
+    this.mouth.rotation.z = mouthSmile >= 0 ? Math.PI : 0;
+    this.mouth.scale.setScalar(0.8 + Math.abs(mouthSmile) * 0.25);
+
+    // Arms: a swing angle, or cheering arms up.
+    if (armsUp > 0 && this.mood === 'cheer') {
+      this.arms.rotation.set(0, 0, Math.PI * 0.95 + Math.sin(this.moodT * 9) * 0.1);
+    } else {
+      this.arms.rotation.set(-0.59, 0, this.theta);
+    }
+  }
+
+  /** Swing angle in radians, plus body weight shift that follows it. */
+  setSwing(theta) {
+    this.theta = theta;
+    // The body coils on the backswing and unwinds through the ball toward the target.
+    this.bodyTurn = Math.max(-0.5, Math.min(0.7, theta * 0.22));
+    this.legs[0].rotation.z = Math.max(0, theta) * 0.08;
+    this.legs[1].rotation.z = Math.min(0, theta) * 0.08;
+  }
+
+  /** World position of the club head (for contact effects). */
+  clubHeadWorld(out = new THREE.Vector3()) {
+    const head = this.clubs[this.club];
+    head.updateWorldMatrix(true, true);
+    return out.setFromMatrixPosition(head.children[1].matrixWorld);
+  }
+
+  dispose() {
+    this.root.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); });
+    for (const m of this.mats) m.dispose();
+    for (const t of this.textures) t.dispose();
+    this.label.material.dispose();
+  }
+}

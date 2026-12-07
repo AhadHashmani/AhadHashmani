@@ -105,7 +105,7 @@ function setPaused(on) {
   const target = state.game || state.flight || state.race || state.isles || state.hoops || state.golf || state.hockey;
   target?.setPaused?.(state.paused);
   if (state.paused) {
-    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : state.mode === 'isles' ? 'Paper Isles run' : state.mode === 'hoops' ? 'three-point contest' : state.mode === 'golf' ? 'office putt' : state.mode === 'hockey' ? 'air hockey match' : 'match';
+    const label = state.mode === 'flight' ? 'flight' : state.mode === 'race' ? 'grand prix' : state.mode === 'isles' ? 'Paper Isles run' : state.mode === 'hoops' ? 'three-point contest' : state.mode === 'golf' ? 'golf match' : state.mode === 'hockey' ? 'air hockey match' : 'match';
     $('pause-sub').textContent = `Your ${label} is holding its place.`;
   }
 }
@@ -426,7 +426,7 @@ function renderStats() {
       ['Swishes', hoops ? hoops.hoopsSwishes || 0 : 0],
       ['Best streak', hoops ? `×${hoops.bestHoopsStreak || 0}` : '×0'],
     ]),
-    group('Desk Mini Golf', [
+    group('Paper League Golf', [
       ['Best round', golf && golf.bestGolfStrokes ? `${golf.bestGolfStrokes} strokes` : '—'],
       ['Best to par', golf && golf.golfRounds ? `${golf.bestGolfRelative > 0 ? '+' : ''}${golf.bestGolfRelative || 0}` : '—'],
       ['Birdies', golf ? golf.golfBirdies || 0 : 0],
@@ -958,11 +958,12 @@ function startGolf() {
       socket: state.socket,
       avatar: playerAvatar(),
       onEnd: (summary) => finishGolf(summary),
+      onExit: () => { stopGolf(); show('lobby'); },
     });
   } catch (err) {
     stopGolf();
     show('lobby');
-    toast(`Desk Mini Golf could not start: ${err.message}`);
+    toast(`Paper League Golf could not start: ${err.message}`);
   }
 }
 
@@ -974,52 +975,21 @@ function stopGolf() {
 }
 
 function finishGolf(summary) {
-  // The server credits the logged-in phone in this room, else the screen's
-  // account. The round is one long hole, so par or better is the win.
-  // Desk golf reads motion from seat 0 only (the keyboard is the fallback).
-  // Credit that seat even when it is a guest; the relay then falls back to the
-  // signed-in screen instead of handing the round to an unused slot 1 phone.
-  const slot = 0;
-  const result = {
-    result: summary.relative <= 0 ? 'win' : 'loss',
-    strokes: summary.strokes,
-    par: summary.par,
-    relative: summary.relative,
-    duration: summary.duration,
-    club: summary.club,
-    distance: 63,
-  };
-  state.socket?.emit('match:end', { sport: 'golf', result, seats: [{ slot, result }] });
-
-  const overlay = $('result');
-  overlay.hidden = false;
-  overlay.innerHTML = `
-    <div class="result-card">
-      <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
-      <p class="eyebrow">The long fold · ${summary.strokes} strokes</p>
-      <h2>${summary.scoreName === 'PAR' ? 'A par on the paper' : summary.scoreName === 'HOLE IN ONE' ? 'One sheet, one stroke' : summary.relative < 0 ? 'Under par, over achiever' : 'The cup is in the boardroom'}</h2>
-      <p class="scoreline">${summary.strokes} strokes · par ${summary.par}</p>
-      <div class="result-stats">
-        <div><span>Route</span><strong>${summary.distance}</strong></div>
-        <div><span>Score</span><strong>${summary.scoreName}</strong></div>
-        <div><span>Last club</span><strong>${summary.club}</strong></div>
-        <div><span>Time</span><strong>${Math.floor(summary.duration / 60)}:${String(summary.duration % 60).padStart(2, '0')}</strong></div>
-      </div>
-      <div class="result-actions">
-        <button id="golf-again" class="btn primary">Tee off again</button>
-        <button id="to-locker" class="btn">Locker</button>
-      </div>
-      <p class="fine">${state.profile || state.phones.some((p) => p.handle)
-        ? 'Round saved to the logged-in locker.'
-        : 'Playing as a guest — the office remembers, the locker does not.'}</p>
-    </div>`;
-  paintResultAthlete(state.golf?.avatar || playerAvatar(), summary.relative <= 0);
-  $('golf-again').onclick = () => {
-    overlay.hidden = true;
-    if (state.golf) state.golf.restart();
-    else playGolf();
-  };
-  $('to-locker').onclick = () => { overlay.hidden = true; show('locker'); };
+  // The golf view owns its own final scorecard (rematch / menu). Here we only
+  // credit each seat's locker: slot 0 played P1 and slot 1 played P2. A
+  // signed-in screen falls back to the P1 result, as before.
+  const seats = summary.players.map((p, i) => ({
+    slot: i,
+    result: {
+      result: summary.draw ? 'draw' : (summary.winner === i ? 'win' : 'loss'),
+      strokes: p.strokes,
+      par: summary.par,
+      relative: p.relative,
+      duration: summary.duration,
+      holes: summary.holes,
+    },
+  }));
+  state.socket?.emit('match:end', { sport: 'golf', result: seats[0].result, seats });
 }
 
 function startHockey() {
