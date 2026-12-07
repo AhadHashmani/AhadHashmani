@@ -117,6 +117,13 @@ class Sfx {
     this.tone(520 + Math.random() * 240, 0.16, { type: "triangle", gain: 0.14 * s, slideTo: 220 });
   }
 
+  /** Two paper balls touching: a dry, short cue with no ring to it. */
+  bump(strength = 0.7) {
+    const s = Math.min(1, Math.max(0, strength));
+    this.noise(0.055, 1500, { gain: 0.15 * s, q: 1.3, filter: "bandpass" });
+    this.tone(220, 0.075, { type: "triangle", gain: 0.075 * s, slideTo: 120 });
+  }
+
   crash(strength) {
     this.noise(0.55, 1800, { gain: 0.3 * strength, q: 0.35, slideTo: 400, attack: 0.01 });
     this.tone(140, 0.4, { type: "sawtooth", gain: 0.12 * strength, slideTo: 60 });
