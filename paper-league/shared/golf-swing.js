@@ -77,6 +77,7 @@ export function pointerDown(s, { x, y, t, viewportHeight }) {
 /** Feed a pointer move. Returns { commit } exactly once when the downswing commits. */
 export function pointerMove(s, { x, y, t }) {
   if (s.source !== 'pointer' || !swingActive(s)) return {};
+  const prevT = s.lastT;
   s.lastX = x; s.lastY = y; s.lastT = t;
   const pull = (y - s.y0) / s.H;
   if (s.trail.length < 240) s.trail.push([(x - s.x0) / s.H, pull]);
@@ -87,11 +88,11 @@ export function pointerMove(s, { x, y, t }) {
     }
     s.backswing = Math.max(0, Math.min(SWING.maxPower, pull));
     if (s.peak >= SWING.minBackswing) s.phase = 'backswing';
-    if (s.phase === 'backswing' && (s.peakY - y) / s.H >= SWING.forwardStart) {
-      s.phase = 'downswing';
-      s.forwardAt = t;
-    }
-    return {};
+    if (s.phase !== 'backswing' || (s.peakY - y) / s.H < SWING.forwardStart) return {};
+    // The forward motion began somewhere after the previous sample. Fall through,
+    // so one large sample (a fast flick, or coalesced events) can also commit.
+    s.phase = 'downswing';
+    s.forwardAt = prevT;
   }
   // downswing
   const travelled = (s.peakY - y) / s.H;

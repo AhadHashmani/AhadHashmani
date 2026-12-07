@@ -225,14 +225,23 @@ export class DeskGolfGame {
         this._swingStarted();
       }
     };
-    c.onpointermove = (e) => {
-      if (this.swing.source !== 'pointer' || !S.swingActive(this.swing)) return;
-      const r = S.pointerMove(this.swing, { x: e.clientX, y: e.clientY, t: e.timeStamp });
-      if (r.commit) this._commit(r.commit);
+    // Fast flicks: read every coalesced sample, and treat the release point as
+    // the last move, so a downswing the browser folded into pointerup still counts.
+    const feed = (e) => {
+      if (this.swing.source !== 'pointer' || !S.swingActive(this.swing)) return false;
+      const samples = e.getCoalescedEvents?.() || [];
+      for (const ev of samples.length ? samples : [e]) {
+        const r = S.pointerMove(this.swing, { x: ev.clientX, y: ev.clientY, t: ev.timeStamp || e.timeStamp });
+        if (r.commit) { this._commit(r.commit); return true; }
+      }
+      return false;
     };
+    c.onpointermove = (e) => { feed(e); };
     const end = (reason) => (e) => {
       if (this.swing.source !== 'pointer') return;
-      if (reason === 'released') { const r = S.pointerUp(this.swing); if (r.cancel) this._cancelled(r.cancel); }
+      if (reason === 'released') {
+        if (!feed(e)) { const r = S.pointerUp(this.swing); if (r.cancel) this._cancelled(r.cancel); }
+      }
       else if (S.cancel(this.swing, reason)) this._cancelled(reason);
       try { c.releasePointerCapture(e.pointerId); } catch { /* fine */ }
     };
@@ -1275,7 +1284,9 @@ export class DeskGolfGame {
     } else if (c.mode === 'follow' && this.sim) {
       const s = this.sim;
       const hs = Math.hypot(s.v[0], s.v[2]);
-      if (hs > 1.5) {
+      // A rebound back toward the lens: hold the camera and watch, never spin round with a bounce.
+      if (hs > 1 && (s.v[0] * c.heading.x + s.v[2] * c.heading.y) / hs < 0.25) { c.mode = 'watch'; c.tPos.copy(c.pos); }
+      else if (hs > 1.5) {
         const k = damp(reduced ? 1.2 : 2.2, dt);
         c.heading.x += (s.v[0] / hs - c.heading.x) * k;
         c.heading.y += (s.v[2] / hs - c.heading.y) * k;

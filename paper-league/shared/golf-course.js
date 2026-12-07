@@ -59,12 +59,17 @@ function room(x0, z0, x1, z1, o = {}) {
   return out;
 }
 
-/** A ramp whose top face runs exactly from A (x0,z0,y0) up/down to B (x1,z1,y1). */
+/**
+ * A ramp whose top face runs exactly from A (x0,z0,y0) up/down to B (x1,z1,y1).
+ * Ramps are solid wedges: the slab is at least as thick as the rise, so its
+ * underside sits below the lower floor and no ball can roll in under it.
+ */
 function ramp([x0, z0, y0], [x1, z1, y1], w, { thick = 0.3, surface = 'paper', mat = 'sticky', extend = 0.4 } = {}) {
   const dx = x1 - x0, dz = z1 - z0;
   const L = Math.hypot(dx, dz);
   const rise = y1 - y0;
   const pitch = Math.atan2(rise, L);
+  thick = Math.max(thick, Math.abs(rise) * Math.cos(pitch) + 0.06);
   const yaw = Math.atan2(-dx, -dz);
   const S = Math.hypot(L, rise) + extend;
   // shift the centre back by half the extension so the lower end tucks under the floor
@@ -219,7 +224,7 @@ const HOLE_DEFS = [
       floor(-12, -50, 12, 4, { mat: 'tileCheck', surface: 'tile' }),
       ...room(-12, -50, 12, 4, { mat: 'wallMint' }),
       // The napkin-stack green with a vertical lip, and a folded-paper ramp on the right.
-      stack({ x: 2, z: -41.5, w: 14, d: 11, h: 0.45, mat: 'napkin', surface: 'felt' }),
+      stack({ x: 2, z: -43, w: 14, d: 14, h: 0.45, mat: 'napkin', surface: 'felt' }), // back edge meets the wall: no slot behind the green
       ramp([7.25, -29.8, 0], [7.25, -36, 0.45], 3.5, { mat: 'foldedPaper', surface: 'paper' }),
       prop('folds', [7.25, 0, -33], { w: 3.5, l: 6.2 }),
       // A huge mug, its spill, and a cork coaster.
@@ -229,7 +234,7 @@ const HOLE_DEFS = [
       // Breakroom furniture.
       box([-10.6, 4.5, -2], [1.4, 4.5, 5.6], 'counter', { surface: 'plastic', fade: true, tag: 'counter' }),
       prop('coffeeMachine', [-10.6, 9, -3.5]), prop('donuts', [-10.6, 9, 0.5]),
-      box([10.2, 9, -46.5], [1.8, 9, 2.4], 'fridge', { surface: 'metal', fade: true, tag: 'fridge' }),
+      box([10.6, 9, -46.5], [1.4, 9, 2.4], 'fridge', { surface: 'metal', fade: true, tag: 'fridge' }),
       ...desk({ x: 8.5, z: -9, w: 5, d: 5, h: 7.4, mat: 'woodLight', legMat: 'chrome' }),
       prop('poster', [-11.65, 10, -38], { yaw: Math.PI / 2, text: 'CLEAN UP', sub: 'your own spills', w: 7, h: 3 }),
       prop('plant', [10.5, 0, 2.5], { scale: 2.2 }),
@@ -420,7 +425,8 @@ const HOLE_DEFS = [
       ...room(-14, -106, 14, 4, { mat: 'wallExec' }),
       box([0, 0.02, -40], [9, 0.02, 20], 'rug', { surface: 'rug', cast: false, tag: 'rug' }),
       // Book step and its sticky-note side ramp.
-      box([0, 0.3, -90], [10, 0.3, 12], 'blotter', { surface: 'felt', tag: 'step' }),
+      // The step runs back to the wall, so an overshoot stays on it instead of dropping into a slot behind.
+      box([0, 0.3, -92], [10, 0.3, 14], 'blotter', { surface: 'felt', tag: 'step' }),
       prop('bookSpines', [0, 0, -78], { w: 20, h: 0.6 }),
       ramp([-8.25, -72, 0], [-8.25, -78, 0.6], 3.5, { mat: 'sticky', surface: 'paper' }),
       // The paper-lined inbox: low walls, a beveled lip ramp on the front.

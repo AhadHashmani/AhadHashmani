@@ -123,6 +123,27 @@ test('ramps have no invisible step: a putt rolls from floor up onto the platform
   assert.ok(t);
 });
 
+test('ramps are solid: nothing can roll in underneath one', () => {
+  for (let i = 0; i < 9; i += 1) {
+    const h = buildHole(i);
+    const w = createWorld({ colliders: h.colliders });
+    for (const c of h.colliders.filter((q) => q.type === 'box' && Math.abs(q.pitch || 0) > 0.01)) {
+      const ax = Math.sin(c.yaw), az = Math.cos(c.yaw);
+      const pts = [];
+      for (let k = -0.4; k <= 0.4; k += 0.05) {
+        const x = c.c[0] + ax * c.h[2] * 2 * k, z = c.c[2] + az * c.h[2] * 2 * k;
+        pts.push({ x, z, top: groundHeight(w, x, z, c.c[1] + c.h[2] + 1) });
+      }
+      const low = Math.min(...pts.map((q) => q.top));
+      for (const q of pts) {
+        if (q.top - low < 0.1) continue;
+        // Halfway between the ramp surface and the lower floor must be solid.
+        assert.equal(insideSolid(w, [q.x, (q.top + low) / 2, q.z]), true, `${h.name}: hollow under a ramp at ${q.x.toFixed(1)},${q.z.toFixed(1)}`);
+      }
+    }
+  }
+});
+
 /* ── swing gesture ───────────────────────────────────────────────────────── */
 
 const H = 800; // viewport height
@@ -148,6 +169,17 @@ test('mouse swing: pull down then push up through the address commits exactly on
   assert.equal(s.phase, 'committed');
   assert.equal(drag(s, up, 600), null, 'no second commit');
   assert.deepEqual(S.pointerUp(s), {}, 'release after commit cannot cancel');
+});
+
+test('a fast flick delivered as one sample still commits (and on line)', () => {
+  const s = S.createSwing();
+  S.pointerDown(s, { x: 0, y: 0, t: 0, viewportHeight: H });
+  drag(s, Array.from({ length: 6 }, (_, i) => [0, (i + 1) * pull * 0.15]), 0, 30);
+  const c = S.pointerMove(s, { x: 0, y: -pull * 0.05, t: 300 }).commit;
+  assert.ok(c, 'committed on the single sample');
+  assert.ok(Math.abs(c.power - 0.9) < 0.05, `power ${c.power}`);
+  assert.ok(Math.abs(c.accuracy) < 0.05, `nearly on line (a very fast tempo pulls a touch): ${c.accuracy}`);
+  assert.equal(s.phase, 'committed');
 });
 
 test('release, Esc, pointer-cancel or lost focus before commitment cancel with no shot', () => {
