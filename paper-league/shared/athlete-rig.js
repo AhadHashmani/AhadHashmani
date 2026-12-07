@@ -58,6 +58,28 @@ export const RIG_BODY = {
   shoulderSpread: 0.205,
 };
 
+/**
+ * Props the hand can carry, by radius (metres, rig units). The grip puts the
+ * ball's surface on the palm rather than its centre on the wrist, so the
+ * fingers can wrap the near edge and the hand never floats off the ball.
+ */
+export const RIG_PROPS = {
+  basketball: 0.118,
+  tennis: 0.072,
+};
+
+/** Hand geometry the renderer and the attachments share (rig units). */
+export const RIG_HAND = {
+  /** wrist → palm centre, along the forearm */
+  palm: 0.05,
+  /** wrist → fingertips: where a released ball leaves the hand */
+  fingertips: 0.112,
+  /** how much of the ball's radius the palm sits from its centre (<1 = a firm grip) */
+  grip: 0.9,
+  /** grip → centre of the racket strings */
+  racketFace: 0.35,
+};
+
 export function defaultAthletePose(overrides = {}) {
   return {
     hipY: 0,
@@ -149,12 +171,22 @@ export function solveAthleteSkeleton(input = {}) {
   const handR = from(elbowR, p.armR + p.elbowR, ATHLETE_PARTS.ForearmR.length);
   const wristAngleR = p.armR + p.elbowR + p.wristR;
   const wristAngleL = p.armL + p.elbowL + p.wristL;
-  const palmR = from(handR, wristAngleR, 0.045);
-  const palmL = from(handL, wristAngleL, 0.045);
-  const ball = from(palmR, wristAngleR + Math.PI * 0.5, 0.05);
-  const ballL = from(palmL, wristAngleL + Math.PI * 0.5, 0.05);
+  const palmR = from(handR, wristAngleR, RIG_HAND.palm);
+  const palmL = from(handL, wristAngleL, RIG_HAND.palm);
+  const fingertipsR = from(handR, wristAngleR, RIG_HAND.fingertips);
+  const fingertipsL = from(handL, wristAngleL, RIG_HAND.fingertips);
+  // The ball sits on the palm side of the hand with its surface on the palm:
+  // centre = palm + palm-normal × radius. One attachment for the whole gather,
+  // lift and set, so the hand and the ball move as one piece.
+  const propR = Number(p.ballRadius) > 0 ? Number(p.ballRadius) : RIG_PROPS.basketball;
+  const ball = from(palmR, wristAngleR + Math.PI * 0.5, propR * RIG_HAND.grip);
+  const ballL = from(palmL, wristAngleL + Math.PI * 0.5, propR * RIG_HAND.grip);
   const racket = from(handR, wristAngleR, 0.02);
   const racketL = from(handL, wristAngleL, 0.02);
+  // The centre of the strings: where a struck ball leaves the racket.
+  const face = (grip, angle) => ({ x: grip.x - Math.cos(angle) * RIG_HAND.racketFace, y: grip.y + Math.sin(angle) * RIG_HAND.racketFace });
+  const racketFace = face(racket, wristAngleR);
+  const racketFaceL = face(racketL, wristAngleL);
 
   return {
     pose: p,
@@ -172,6 +204,9 @@ export function solveAthleteSkeleton(input = {}) {
     handR,
     palmL,
     palmR,
+    fingertipsL,
+    fingertipsR,
+    ballRadius: propR,
     wristAngleL,
     wristAngleR,
     hipL: { x: hipX - RIG_BODY.hipSpread, y: hipY },
@@ -182,10 +217,16 @@ export function solveAthleteSkeleton(input = {}) {
     footR,
     ankleL: { x: footL.x, y: footL.y + 0.07 },
     ankleR: { x: footR.x, y: footR.y + 0.07 },
+    // Where each sole meets the floor (y = 0 when planted). The shoe is drawn
+    // down to this line, so a planted foot sits on its contact shadow.
+    soleL: { x: footL.x, y: footL.y - footY },
+    soleR: { x: footR.x, y: footR.y - footY },
     ball,
     ballL,
     racket,
     racketL,
+    racketFace,
+    racketFaceL,
     depth: {
       L: Math.cos(p.yaw) >= 0 ? -0.08 : 0.08,
       R: Math.cos(p.yaw) >= 0 ? 0.08 : -0.08,

@@ -52,7 +52,9 @@ const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter
 /* ── the paper kit ─────────────────────────────────────────────────────── */
 
 const CREAM = '#f7edda';
-const EDGE = '#e3d2b0';
+// The cut edge is a clear step darker than the face, so every card reads as
+// card stock with a visible thickness, not a flat-shaded box.
+const EDGE = '#c9ad82';
 const INK = '#2b2a38';
 const ACCENT = '#ff6a3d';
 
@@ -157,6 +159,11 @@ function buildAthlete() {
   for (let i = -1; i <= 1; i += 1) string(`StringV${i + 2}`, [0.006, 0.282, 0.006], [i * 0.062, -0.385, 0.009]);
   for (let i = -1; i <= 1; i += 1) string(`StringH${i + 2}`, [0.282, 0.006, 0.006], [0, -0.385 + i * 0.062, 0.009]);
 
+  // The ball attachment: an empty on the palm side of the right hand, so a
+  // basketball's surface sits on the palm. Games parent the ball here through
+  // the gather and lift and let go of it on the accepted snap.
+  joint(handR, 'BallSocket', 0, -0.07, 0.106 + 0.0525);
+
   // the legs, toeing out a little in the natural stance
   const leg = (side, x, toe) => {
     const thigh = joint(hips, `Thigh${side}`, x, 0, 0);
@@ -166,6 +173,10 @@ function buildAthlete() {
     const foot = joint(shin, `Foot${side}`, 0, -0.42, 0);
     const shoe = card(foot, `Foot${side}Box`, [0.14, 0.075, 0.26], [0, -0.037, 0.045], m);
     shoe.rotation.y = toe;
+    // A darker sole slab whose underside is the floor: heel and toe both
+    // touch, so the planted foot reads as weight.
+    const sole = card(foot, `Sole${side}Box`, [0.15, 0.018, 0.27], [0, -0.066, 0.045], m, { front: 'ink', side: 'ink' });
+    sole.rotation.y = toe;
   };
   leg('L', 0.115, 0.08);
   leg('R', -0.115, -0.08);
@@ -258,6 +269,17 @@ const FRAMES = {
     [1.0, { Torso: [d(38), 0, 0], Head: [d(-18), 0, 0], ThighL: [d(-30), 0, 0], ThighR: [d(-30), 0, 0], ShinL: [d(41), 0, 0], ShinR: [d(41), 0, 0], FootL: [d(-13), 0, 0], FootR: [d(-13), 0, 0], ArmL: [d(30), 0, d(16)], ArmR: [d(30), 0, d(-16)], ForearmL: [d(27), 0, 0], ForearmR: [d(27), 0, 0] }, [0, -0.3, 0.03]],
     [1.35, { Torso: [d(17), 0, 0], Head: [d(-8), 0, 0], ThighL: [d(-14), 0, 0], ThighR: [d(-14), 0, 0], ShinL: [d(20), 0, 0], ShinR: [d(20), 0, 0], FootL: [d(-7), 0, 0], FootR: [d(-7), 0, 0], ArmL: [d(14), 0, d(8)], ArmR: [d(14), 0, d(-8)], ForearmL: [d(13), 0, 0], ForearmR: [d(13), 0, 0] }, [0, -0.14, 0.01]],
     [1.6, {}, [0, 0, 0]],
+  ],
+  // Hoops: gather → set → snap → follow-through, on the Canvas hoopsShot beats.
+  // Negative X raises an arm forward; a negative forearm X flexes the elbow.
+  shoot: [
+    [0, {}, [0, 0, 0]],
+    [0.28, { Torso: [d(12), 0, 0], Head: [d(-8), 0, 0], ThighL: [d(-25), 0, 0], ThighR: [d(-25), 0, 0], ShinL: [d(38), 0, 0], ShinR: [d(38), 0, 0], FootL: [d(-13), 0, 0], FootR: [d(-13), 0, 0], ArmR: [d(-40), 0, 0], ForearmR: [d(-60), 0, 0], ArmL: [d(-40), 0, d(-10)], ForearmL: [d(-60), 0, 0] }, [0, -0.12, 0.01]],
+    [0.46, { Torso: [d(-2), 0, 0], Head: [d(-14), 0, 0], ThighL: [d(-6), 0, 0], ThighR: [d(-6), 0, 0], ShinL: [d(8), 0, 0], ShinR: [d(8), 0, 0], ArmR: [d(-85), 0, 0], ForearmR: [d(-45), 0, 0], HandR: [d(-25), 0, 0], ArmL: [d(-75), 0, d(-14)], ForearmL: [d(-40), 0, 0] }, [0, -0.02, 0]],
+    [0.51, { Torso: [d(-4), 0, 0], Head: [d(-16), 0, 0], ArmR: [d(-95), 0, 0], ForearmR: [d(-5), 0, 0], HandR: [d(45), 0, 0], ArmL: [d(-70), 0, d(-18)], ForearmL: [d(-30), 0, 0] }, [0, 0.03, 0]],
+    [0.78, { Torso: [d(-3), 0, 0], Head: [d(-14), 0, 0], ArmR: [d(-100), 0, 0], ForearmR: [d(0), 0, 0], HandR: [d(70), 0, 0], ArmL: [d(-55), 0, d(-14)], ForearmL: [d(-20), 0, 0] }, [0, 0.01, 0]],
+    [1.05, { Torso: [d(4), 0, 0], ThighL: [d(-8), 0, 0], ThighR: [d(-8), 0, 0], ShinL: [d(12), 0, 0], ShinR: [d(12), 0, 0], ArmR: [d(-30), 0, 0], ForearmR: [d(-20), 0, 0], HandR: [d(10), 0, 0] }, [0, -0.03, 0]],
+    [1.25, {}, [0, 0, 0]],
   ],
   celebrate: [
     [0, {}, [0, 0, 0]],

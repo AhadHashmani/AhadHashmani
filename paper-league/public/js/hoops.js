@@ -26,6 +26,9 @@ import { FoldFx } from './fold/fx.js';
 import { PaperGrade } from './fold/forge.js';
 import { PaperBoard } from './fold/board.js';
 
+/** How long a released ball's drawing blends from the hand onto its flight. */
+const HANDOFF_SECONDS = 0.16;
+
 const INK = '#2a2b3d';
 const INK_SOFT = 'rgba(42, 43, 61, 0.58)';
 const PAPER = '#fffdf7';
@@ -896,6 +899,11 @@ export class HoopsGame {
 
   beginFlight(event) {
     const shot = event.shot;
+    // The visual hand-off: the last frame's held ball (or the fingertips) is
+    // where the flight is drawn from at t = 0. The world path, the scoring and
+    // the timing are the solver's; only the first ~0.16 s of drawing blends
+    // from the hand onto it.
+    const hand = this.handPoint && this.time - this.handPoint.time < 0.1 ? this.handPoint : null;
     const flight = {
       event,
       shot,
@@ -904,10 +912,12 @@ export class HoopsGame {
       ball: { ...shot.start },
       cheered: false,
       settled: false,
+      handoff: hand ? { ...(hand.ball || hand.fingertips), r: hand.radius } : null,
     };
     this.flights.push(flight);
     this.netRipple = 0.3;
-    const release = this.project(shot.start);
+    // The burst marks where the ball left the hand, not the solver's point.
+    const release = flight.handoff || this.project(shot.start);
     if (release) {
       this.fold.burst('creaseBoom', release.x, release.y, { amount: 0.6, scale: 0.7 });
       this.gradeFx.punch({ flash: 0.08, streaks: 0.35, registration: 0.15 });
@@ -1953,8 +1963,21 @@ export class HoopsGame {
     ctx.save();
     ctx.translate(feet.x, feet.y);
     ctx.scale(s, -s);
-    drawAvatar(ctx, avatar, pose, s, false);
+    const attach = drawAvatar(ctx, avatar, pose, s, false);
     ctx.restore();
+    // Where the held ball and the fingertips were drawn this frame, in the
+    // same court space as the flights. A release hands the ball off from here,
+    // so it leaves the fingers on the accepted snap instead of popping to the
+    // solver's release point.
+    if (attach) {
+      const at = (q) => ({ x: feet.x + q.x * s, y: feet.y - q.y * s });
+      this.handPoint = {
+        ball: attach.ball ? at(attach.ball) : null,
+        fingertips: at(attach.fingertips),
+        radius: attach.ballRadius * s,
+        time: this.time,
+      };
+    }
 
     // Player label, drawn upright so it is readable on both wings.
     ctx.save();
@@ -2205,9 +2228,20 @@ export class HoopsGame {
   drawBall(ctx) {
     for (const flight of this.flights) {
       const world = flight.ball;
-      const p = this.project(world);
-      if (!p) continue;
-      const radius = Math.max(4, HOOPS.ballRadius * p.s * 1.18);
+      const projected = this.project(world);
+      if (!projected) continue;
+      let p = projected;
+      let radius = Math.max(4, HOOPS.ballRadius * projected.s * 1.18);
+      const off = flight.handoff;
+      if (off && flight.t < HANDOFF_SECONDS) {
+        // Leave the fingers at once: the drawn ball starts where the hand held
+        // it and eases onto the true flight, done before the ball clears the
+        // head. Ease-out, so most of the travel happens in the first frames.
+        const k = 1 - Math.pow(1 - clamp(flight.t / HANDOFF_SECONDS, 0, 1), 3);
+        p = { x: off.x + (projected.x - off.x) * k, y: off.y + (projected.y - off.y) * k, s: projected.s };
+        if (off.r > 0) radius = off.r + (radius - off.r) * k;
+      }
+      flight.drawn = { x: p.x, y: p.y, r: radius };
       const shadow = this.project({ x: world.x, y: 0.005, z: world.z });
       if (shadow) {
         ctx.save();

@@ -7,7 +7,8 @@ Run from the project root:
 
 It writes public/assets/blender/paper-athlete.glb. Every part is folded card:
 an empty joint with a cube or cylinder mesh parented to it, four paper
-materials, and five actions (idle, ready, swing, pickup, celebrate) stashed as
+materials, a BallSocket empty on the right palm for a carried ball, and six
+actions (idle, ready, swing, pickup, celebrate, shoot) stashed as
 NLA tracks named after the clip so the glTF exporter writes one animation per
 clip. The names, clip lengths and loop flags mirror shared/paper-athlete.js,
 which the game and the Node exporter read.
@@ -25,7 +26,9 @@ FPS = 24
 OUT = os.path.join(os.getcwd(), "public", "assets", "blender", "paper-athlete.glb")
 
 CREAM = "#f7edda"
-EDGE = "#e3d2b0"
+# The cut edge is a clear step darker than the face, so every card reads as
+# card stock with a visible thickness, not a flat-shaded box.
+EDGE = "#c9ad82"
 INK = "#2b2a38"
 ACCENT = "#ff6a3d"
 
@@ -36,12 +39,13 @@ CLIPS = {
     "swing": (0.8, False),
     "pickup": (1.6, False),
     "celebrate": (1.8, False),
+    "shoot": (1.25, False),
 }
 
 JOINTS = [
     "Hips", "Torso", "Head",
     "ArmL", "ForearmL", "HandL",
-    "ArmR", "ForearmR", "HandR", "Racket",
+    "ArmR", "ForearmR", "HandR", "Racket", "BallSocket",
     "ThighL", "ShinL", "FootL",
     "ThighR", "ShinR", "FootR",
 ]
@@ -172,6 +176,10 @@ def build():
         cube(f"StringV{i + 2}", racket, (0.006, 0.006, 0.282), (i * 0.062, 0.009, -0.385), ink)
         cube(f"StringH{i + 2}", racket, (0.282, 0.006, 0.006), (0.0, 0.009, -0.385 + i * 0.062), ink)
 
+    # The ball attachment: an empty on the palm side of the right hand, so a
+    # basketball's surface sits on the palm (forward is -Y in Blender).
+    empty("BallSocket", arm["R"]["hand"], (0.0, -(0.106 + 0.0525), -0.07))
+
     for side, x, toe in (("L", 0.115, 0.08), ("R", -0.115, -0.08)):
         thigh = empty(f"Thigh{side}", hips, (x, 0.0, 0.0))
         cube(f"Thigh{side}Box", thigh, (0.15, 0.16, 0.44), (0.0, 0.0, -0.22), cream_edge)
@@ -179,6 +187,8 @@ def build():
         cube(f"Shin{side}Box", shin, (0.13, 0.14, 0.42), (0.0, 0.0, -0.21), cream_edge)
         foot = empty(f"Foot{side}", shin, (0.0, 0.0, -0.42))
         cube(f"Foot{side}Box", foot, (0.14, 0.26, 0.075), (0.0, -0.045, -0.037), cream_edge, rotation=(0.0, 0.0, toe))
+        # A darker sole slab whose underside is the floor: heel and toe both touch.
+        cube(f"Sole{side}Box", foot, (0.15, 0.27, 0.018), (0.0, -0.045, -0.066), ink, rotation=(0.0, 0.0, toe))
 
     return {obj.name: obj for obj in bpy.data.objects if obj.name in JOINTS}
 
@@ -252,6 +262,17 @@ FRAMES = {
         (1.0, {"Torso": (D(38), 0.0, 0.0), "Head": (D(-18), 0.0, 0.0), "ThighL": (D(-30), 0.0, 0.0), "ThighR": (D(-30), 0.0, 0.0), "ShinL": (D(41), 0.0, 0.0), "ShinR": (D(41), 0.0, 0.0), "FootL": (D(-13), 0.0, 0.0), "FootR": (D(-13), 0.0, 0.0), "ArmL": (D(30), D(16), 0.0), "ArmR": (D(30), D(-16), 0.0), "ForearmL": (D(27), 0.0, 0.0), "ForearmR": (D(27), 0.0, 0.0)}, (0.0, -0.03, -0.30)),
         (1.35, {"Torso": (D(17), 0.0, 0.0), "Head": (D(-8), 0.0, 0.0), "ThighL": (D(-14), 0.0, 0.0), "ThighR": (D(-14), 0.0, 0.0), "ShinL": (D(20), 0.0, 0.0), "ShinR": (D(20), 0.0, 0.0), "FootL": (D(-7), 0.0, 0.0), "FootR": (D(-7), 0.0, 0.0), "ArmL": (D(14), D(8), 0.0), "ArmR": (D(14), D(-8), 0.0), "ForearmL": (D(13), 0.0, 0.0), "ForearmR": (D(13), 0.0, 0.0)}, (0.0, -0.01, -0.14)),
         (1.6, {}, (0.0, 0.0, 0.0)),
+    ],
+    # Hoops: gather -> set -> snap -> follow-through, on the Canvas hoopsShot beats.
+    # Negative X raises an arm forward; a negative forearm X flexes the elbow.
+    "shoot": [
+        (0.0, {}, (0.0, 0.0, 0.0)),
+        (0.28, {"Torso": (D(12), 0.0, 0.0), "Head": (D(-8), 0.0, 0.0), "ThighL": (D(-25), 0.0, 0.0), "ThighR": (D(-25), 0.0, 0.0), "ShinL": (D(38), 0.0, 0.0), "ShinR": (D(38), 0.0, 0.0), "FootL": (D(-13), 0.0, 0.0), "FootR": (D(-13), 0.0, 0.0), "ArmR": (D(-40), 0.0, 0.0), "ForearmR": (D(-60), 0.0, 0.0), "ArmL": (D(-40), D(10), 0.0), "ForearmL": (D(-60), 0.0, 0.0)}, (0.0, -0.01, -0.12)),
+        (0.46, {"Torso": (D(-2), 0.0, 0.0), "Head": (D(-14), 0.0, 0.0), "ThighL": (D(-6), 0.0, 0.0), "ThighR": (D(-6), 0.0, 0.0), "ShinL": (D(8), 0.0, 0.0), "ShinR": (D(8), 0.0, 0.0), "ArmR": (D(-85), 0.0, 0.0), "ForearmR": (D(-45), 0.0, 0.0), "HandR": (D(-25), 0.0, 0.0), "ArmL": (D(-75), D(14), 0.0), "ForearmL": (D(-40), 0.0, 0.0)}, (0.0, 0.0, -0.02)),
+        (0.51, {"Torso": (D(-4), 0.0, 0.0), "Head": (D(-16), 0.0, 0.0), "ArmR": (D(-95), 0.0, 0.0), "ForearmR": (D(-5), 0.0, 0.0), "HandR": (D(45), 0.0, 0.0), "ArmL": (D(-70), D(18), 0.0), "ForearmL": (D(-30), 0.0, 0.0)}, (0.0, 0.0, 0.03)),
+        (0.78, {"Torso": (D(-3), 0.0, 0.0), "Head": (D(-14), 0.0, 0.0), "ArmR": (D(-100), 0.0, 0.0), "ForearmR": (0.0, 0.0, 0.0), "HandR": (D(70), 0.0, 0.0), "ArmL": (D(-55), D(14), 0.0), "ForearmL": (D(-20), 0.0, 0.0)}, (0.0, 0.0, 0.01)),
+        (1.05, {"Torso": (D(4), 0.0, 0.0), "ThighL": (D(-8), 0.0, 0.0), "ThighR": (D(-8), 0.0, 0.0), "ShinL": (D(12), 0.0, 0.0), "ShinR": (D(12), 0.0, 0.0), "ArmR": (D(-30), 0.0, 0.0), "ForearmR": (D(-20), 0.0, 0.0), "HandR": (D(10), 0.0, 0.0)}, (0.0, 0.0, -0.03)),
+        (1.25, {}, (0.0, 0.0, 0.0)),
     ],
     "celebrate": [
         (0.0, {}, (0.0, 0.0, 0.0)),

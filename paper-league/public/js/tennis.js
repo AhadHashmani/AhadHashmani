@@ -9,6 +9,9 @@
 import { TennisMatch, COURT, SHOTS, SHOT_ORDER, POWERUPS } from '/shared/tennis.js';
 import { MotionReader, strokeFromSwing, shotFromGesture } from '/shared/motion.js';
 import { drawAvatar, idlePose, swingPose, actionPose, paletteOf } from './avatar.js';
+
+/** How long a struck ball's drawing blends from the strings onto its flight. */
+const HIT_HANDOFF_SECONDS = 0.12;
 import { glow } from './paper.js';
 import { Camera, Clock, Debris, Floaters, Sfx, clamp, easeOutBack, rand } from './juice.js';
 import { FoldFx } from './fold/fx.js';
@@ -359,6 +362,10 @@ export class TennisGame {
     const perfect = e.type === 'hit' && e.grade === 'perfect';
 
     if (e.type === 'hit') {
+      // The struck ball is drawn leaving the hitter's strings and eases onto
+      // its real flight; the match's ball, timing and scoring are untouched.
+      const face = this.racketFaces?.get(e.seat) || this.racketFaces?.get(e.by === 0 ? 'near' : 'far');
+      this.hitHandoff = face && this.time - face.time < 0.1 ? { x: face.x, y: face.y, at: this.time } : null;
       const grade = perfect ? 'PERFECT' : 'GOOD';
       const stroke = e.stroke === 'backhand' ? 'BACKHAND' : 'FOREHAND';
       const shot = SHOTS[e.kind]?.label.toUpperCase() || 'DRIVE';
@@ -1289,8 +1296,17 @@ export class TennisGame {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(scale, -scale);
-    drawAvatar(ctx, avatar, pose, scale, far);
+    const attach = drawAvatar(ctx, avatar, pose, scale, far);
     ctx.restore();
+    // Where this player's strings were drawn, for the hit hand-off.
+    if (attach?.racketFace) {
+      if (!this.racketFaces) this.racketFaces = new Map();
+      this.racketFaces.set(seat ? seat.slot : (far ? 'far' : 'near'), {
+        x: p.x + attach.racketFace.x * scale,
+        y: p.y - attach.racketFace.y * scale,
+        time: this.time,
+      });
+    }
 
     if (swinging) this.drawSwingArc(p, scale, seat);
 
@@ -1581,8 +1597,13 @@ export class TennisGame {
       ctx.fill();
     }
 
-    const p = this.project(b.x, b.y, b.z);
+    let p = this.project(b.x, b.y, b.z);
     if (!p || !b.live) return;
+    const off = this.hitHandoff;
+    if (off && this.time - off.at < HIT_HANDOFF_SECONDS) {
+      const k = 1 - Math.pow(1 - clamp((this.time - off.at) / HIT_HANDOFF_SECONDS, 0, 1), 3);
+      p = { x: off.x + (p.x - off.x) * k, y: off.y + (p.y - off.y) * k, s: p.s };
+    }
     // The ball flattens for a moment on contact, then springs back.
     const squash = 1 + this.ballSquash * 0.35;
     const r = Math.max(5, p.s * 0.058);

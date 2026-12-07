@@ -42,6 +42,17 @@ function clubGeometry(id) {
   return { curve, h };
 }
 
+/**
+ * Cardstock edges, the same rule as the Canvas athlete: every cut card part
+ * carries a thin ink outline on its edges, so it reads as card, not plastic.
+ */
+function cardEdges(mesh, material) {
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 20), material);
+  lines.name = `${mesh.name || 'part'}-edge`;
+  mesh.add(lines);
+  return lines;
+}
+
 export class PaperGolfer {
   constructor({ kit, palette, seed = 3 }) {
     this.palette = palette;
@@ -62,6 +73,9 @@ export class PaperGolfer {
     const accent = new THREE.MeshStandardMaterial({ color: palette.accent, roughness: 0.7 });
     const team = new THREE.MeshStandardMaterial({ color: palette.color, roughness: 0.75 });
     this.mats.push(ink, white, accent, team);
+    const edgeInk = new THREE.LineBasicMaterial({ color: 0x23242f, transparent: true, opacity: 0.55 });
+    const sole = new THREE.MeshStandardMaterial({ color: 0x23242f, roughness: 0.85 });
+    this.mats.push(edgeInk, sole);
 
     // Crumpled torso/head (one paper ball, like the game's mascots).
     const torsoGeo = crumpledGeometry(0.27, seed * 7919 + 11);
@@ -123,16 +137,26 @@ export class PaperGolfer {
     tag.position.set(0, 0.52, -0.262); tag.rotation.y = Math.PI;
     this.body.add(tag);
 
-    // Folded-strip legs and little feet.
+    // Folded-strip legs and little feet. Each foot carries a dark sole slab
+    // whose underside is the floor, and is counter-rotated against its leg in
+    // setSwing(), so the feet stay planted while the hips turn.
+    this.feet = [];
     this.legs = [-1, 1].map((sx) => {
       const leg = new THREE.Group();
       leg.position.set(sx * 0.09, 0.27, 0);
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.05), paper);
       strip.position.y = -0.12;
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 0.14), team);
+      cardEdges(strip, edgeInk);
+      const foot = new THREE.Group();
       foot.position.set(0, -0.245, 0.03);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 0.14), team);
+      cardEdges(shoe, edgeInk);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.01, 0.146), sole);
+      slab.position.y = -0.0175 + 0.005;
+      foot.add(shoe, slab);
       leg.add(strip, foot);
       this.body.add(leg);
+      this.feet.push(foot);
       return leg;
     });
 
@@ -143,6 +167,7 @@ export class PaperGolfer {
     this.armMeshes = [-1, 1].map((sx) => {
       const a = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.04), paper);
       a.position.set(sx * 0.04, -0.1, 0); a.rotation.set(0, 0, -sx * 0.2);
+      cardEdges(a, edgeInk);
       this.arms.add(a);
       return a;
     });
@@ -178,6 +203,7 @@ export class PaperGolfer {
       }
       head.position.set(0.03, -h - 0.01, 0.02);
       head.castShadow = true;
+      if (id === 'putter') cardEdges(head, edgeInk);
       grp.add(head);
       grp.visible = false;
       this.hands.add(grp);
@@ -352,10 +378,18 @@ export class PaperGolfer {
   /** Swing angle in radians, plus body weight shift that follows it. */
   setSwing(theta) {
     this.theta = theta;
-    // The body coils on the backswing and unwinds through the ball toward the target.
-    this.bodyTurn = Math.max(-0.5, Math.min(0.7, theta * 0.22));
-    this.legs[0].rotation.z = Math.max(0, theta) * 0.08;
-    this.legs[1].rotation.z = Math.min(0, theta) * 0.08;
+    // The body coils on the backswing and unwinds through the ball toward the
+    // target. A putt is a shoulder rock: the hips barely turn and the legs stay
+    // still, so only the arms and putter pendulum.
+    const putt = this.club === 'putter';
+    const turn = putt ? 0.06 : 0.22;
+    const shift = putt ? 0.015 : 0.08;
+    this.bodyTurn = Math.max(-0.5, Math.min(0.7, theta * turn));
+    this.legs[0].rotation.z = Math.max(0, theta) * shift;
+    this.legs[1].rotation.z = Math.min(0, theta) * shift;
+    // Planted feet: undo the leg's tilt so each sole stays flat on the floor.
+    this.feet[0].rotation.z = -this.legs[0].rotation.z;
+    this.feet[1].rotation.z = -this.legs[1].rotation.z;
   }
 
   /** World position of the club head (for contact effects). */
@@ -366,7 +400,7 @@ export class PaperGolfer {
   }
 
   dispose() {
-    this.root.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); });
+    this.root.traverse((o) => { if (o.isMesh || o.isLineSegments) o.geometry?.dispose?.(); });
     for (const m of this.mats) m.dispose();
     for (const t of this.textures) t.dispose();
     this.label.material.dispose();

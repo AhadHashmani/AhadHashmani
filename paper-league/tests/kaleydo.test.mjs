@@ -175,7 +175,7 @@ test('the copied controller page is served literally, with no Paper League edits
 });
 
 test('the splash athlete is one of the Blender clips and every sport maps to one', () => {
-  assert.deepEqual(PAPER_ATHLETE.clips, ['idle', 'ready', 'swing', 'pickup', 'celebrate']);
+  assert.deepEqual(PAPER_ATHLETE.clips, ['idle', 'ready', 'swing', 'pickup', 'celebrate', 'shoot']);
   for (const id of SPORT_IDS) {
     assert.ok(PAPER_ATHLETE.clips.includes(paperSportClip(id)), `${id} needs a clip`);
   }

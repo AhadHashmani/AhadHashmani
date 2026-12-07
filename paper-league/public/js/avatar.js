@@ -16,10 +16,10 @@ import {
   ATHLETE_LOOKS, BASIC_AVATARS, resolveLook, printedName,
 } from '../shared/athlete-looks.js';
 import {
-  defaultAthletePose, solveAthleteSkeleton,
+  defaultAthletePose, solveAthleteSkeleton, RIG_PROPS,
 } from '../shared/athlete-rig.js';
 import {
-  ATHLETE_ACTIONS, sampleAction, sampleActionProgress,
+  ATHLETE_ACTIONS, sampleAction, sampleActionProgress, hoopsShotProgress,
 } from '../shared/athlete-motion.js';
 
 export const PALETTES = [
@@ -54,6 +54,34 @@ const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 
 /* ── paper primitives ───────────────────────────────────────────────────── */
 
+/**
+ * Cardstock thickness. Every faceted part is cut from card with a visible edge:
+ * the same outline, offset down and away from the light, filled a shade darker
+ * and inked, then the face is laid on top. What shows is a thin wall along the
+ * lower edges — the sheet reads as card, and the doubled ink is a bolder
+ * silhouette at gameplay size. drawAvatar() sets the thickness for the scale it
+ * is drawn at, so the wall stays about 1.5 px at range and ~2.5 px up close.
+ */
+const CARD = { edge: 0.016, dx: 0.55, dy: -1, on: true };
+
+function cardEdge(ctx, points, fill, ink, width) {
+  if (!CARD.on || !points || points.length < 3) return;
+  const ox = CARD.dx * CARD.edge;
+  const oy = CARD.dy * CARD.edge;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0] + ox, points[0][1] + oy);
+  for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i][0] + ox, points[i][1] + oy);
+  ctx.closePath();
+  ctx.fillStyle = shade(fill, 0.66);
+  ctx.fill();
+  if (ink) {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = width * 1.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+}
+
 function pathPoints(ctx, points) {
   if (!points || points.length < 3) return false;
   ctx.beginPath();
@@ -66,6 +94,8 @@ function pathPoints(ctx, points) {
 function poly(ctx, points, fill, ink, width = 0.012, opts = {}) {
   if (!points || points.length < 3) return;
   if (fill && fill[0] === '#' && opts.flat !== true) {
+    // The card's cut edge first, so the face covers all of it but the wall.
+    if (opts.edge !== false) cardEdge(ctx, points, fill, ink, width);
     facet(ctx, points, {
       fill,
       ink,
@@ -154,6 +184,33 @@ function strip(ctx, x1, y1, x2, y2, w1, w2, fill, ink, width = 0.012, opts = {})
     [x1 - nx * w1, y1 - ny * w1],
   ];
   poly(ctx, points, fill, ink, width, opts);
+  return points;
+}
+
+/**
+ * A limb folded lengthwise: one strip of card with a valley fold down its
+ * middle, so the far half turns away from the light. Two planes per limb is
+ * what makes the figure read as folded paper rather than flat cut-outs.
+ */
+function foldStrip(ctx, x1, y1, x2, y2, w1, w2, fill, ink, width = 0.012) {
+  const points = strip(ctx, x1, y1, x2, y2, w1, w2, fill, ink, width);
+  const half = [
+    [(points[0][0] + points[3][0]) / 2, (points[0][1] + points[3][1]) / 2],
+    [(points[1][0] + points[2][0]) / 2, (points[1][1] + points[2][1]) / 2],
+    points[2],
+    points[3],
+  ];
+  pathPoints(ctx, half);
+  ctx.fillStyle = 'rgba(28,24,40,0.14)';
+  ctx.fill();
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,246,222,0.55)';
+  ctx.lineWidth = Math.max(0.003, width * 0.45);
+  ctx.beginPath();
+  ctx.moveTo(half[0][0], half[0][1]);
+  ctx.lineTo(half[1][0], half[1][1]);
+  ctx.stroke();
+  ctx.restore();
   return points;
 }
 
@@ -269,8 +326,12 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
   const back = Math.cos(view) < -0.22;
   const side = Math.sin(view);
   const widthScale = 0.78 + 0.22 * Math.abs(Math.cos(view));
-  const sk = solveAthleteSkeleton({ ...animated, yaw: view });
+  const ballR = animated.ball?.type === 'tennis' ? RIG_PROPS.tennis : RIG_PROPS.basketball;
+  const sk = solveAthleteSkeleton({ ...animated, yaw: view, ballRadius: ballR });
   const detail = scale;
+  // ~1.5 px of card wall at range, a little more up close (rig units are metres).
+  CARD.edge = clamp(1.6 / Math.max(1, Number(scale) || 110), 0.009, 0.02);
+  CARD.on = pose.cardEdge !== false;
 
   const ink = p.ink;
   const paper = p.paper;
@@ -349,32 +410,45 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
     drawRacket(ctx, racket.x, racket.y, angle, accent, ink, paper);
   }
 
-  // The shooting hand's ball follows the wrist attachment. The guide hand is
-  // painted over the ball so contact reads as two palms, not a floating prop.
+  // The shooting hand's ball follows the palm attachment: its surface sits on
+  // the palm, the fingers are painted over its near edge, and the guide hand
+  // is painted over the side, so contact reads as a grip, not a floating prop.
+  let ballAt = null;
   if (animated.ball) {
-    const ballR = animated.ball.type === 'tennis' ? 0.072 : 0.118;
     let b = leftHanded ? sk.ballL : sk.ball;
     // A reference clip can pin the ball to the strings instead of the palm.
     // Games keep the palm attachment so the ball leaves the hand on release.
-    if (animated.ballAtRacket && animated.racket) {
-      const racket = leftHanded ? sk.racketL : sk.racket;
-      const angle = leftHanded ? sk.wristAngleL : sk.wristAngleR;
-      b = { x: racket.x - Math.cos(angle) * 0.35, y: racket.y + Math.sin(angle) * 0.35 };
-    }
+    if (animated.ballAtRacket && animated.racket) b = leftHanded ? sk.racketFaceL : sk.racketFace;
     if (typeof animated.ballPainter === 'function') {
       animated.ballPainter(ctx, b.x, b.y, ballR, animated.ball.type || 'orange', animated.ball.spin || 0);
     } else {
       drawSimpleBall(ctx, b.x, b.y, ballR, accent, paper, ink, animated.ball.spin || 0);
     }
-    if (animated.guide !== false) {
+    ballAt = b;
+    if (!(animated.ballAtRacket && animated.racket)) {
+      drawGripFingers(ctx, sk, leftHanded, b, ballR, p);
+    }
+    // The guide palm only joins once the ball is up near it (the lift and set);
+    // the gather is one-handed, so a far support arm is not stretched across.
+    const guideAt = leftHanded ? sk.handR : sk.handL;
+    if (animated.guide !== false && Math.hypot(guideAt.x - b.x, guideAt.y - b.y) <= ballR * 2.8) {
       // Bound to the left wrist so the support hand does not float away from
       // the ball when the arm pose changes. When that arm is on the far side,
       // its forearm is painted over the jersey so the two-hand contact reads.
       const guideHand = leftHanded ? sk.handR : sk.handL;
       const guideElbow = leftHanded ? sk.elbowR : sk.elbowL;
-      const gx = guideHand.x + 0.018;
-      const gy = guideHand.y - 0.006;
-      if (leftHanded ? rightFar : leftFar) strip(ctx, guideElbow.x, guideElbow.y, gx, gy, 0.048, 0.042, paperShade, ink, 0.009);
+      // The support palm sits on the side of the ball nearest its own wrist,
+      // so it stays in contact through the gather and the lift.
+      let ox = guideHand.x - b.x;
+      let oy = guideHand.y - b.y;
+      const od = Math.hypot(ox, oy) || 1;
+      ox /= od;
+      oy /= od;
+      const gx = b.x + ox * ballR * 1.02;
+      const gy = b.y + oy * ballR * 1.02;
+      if ((leftHanded ? rightFar : leftFar) || od > ballR * 1.4) {
+        strip(ctx, guideElbow.x, guideElbow.y, gx, gy, 0.046, 0.04, paperShade, ink, 0.009, { edge: false });
+      }
       circle(ctx, gx, gy, 0.032, paper, ink, 0.009);
       ctx.strokeStyle = ink;
       ctx.lineWidth = 0.006;
@@ -396,6 +470,57 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
 
   if (u < 0.999) ctx.restore();
   ctx.restore();
+
+  // The attachments, in the caller's frame (the same one the figure was drawn
+  // in): a game hands a released ball off from exactly where it was drawn.
+  const lift = -(animated.squash || 0) * 0.025;
+  const mx = flip ? -1 : 1;
+  const tips = leftHanded ? sk.fingertipsL : sk.fingertipsR;
+  const face = leftHanded ? sk.racketFaceL : sk.racketFace;
+  return {
+    racketFace: animated.racket ? { x: face.x * mx, y: face.y + lift } : null,
+    ball: ballAt ? { x: ballAt.x * mx, y: ballAt.y + lift } : null,
+    ballRadius: ballR,
+    fingertips: { x: tips.x * mx, y: tips.y + lift },
+    soleL: { x: sk.soleL.x * mx, y: sk.soleL.y + lift },
+    soleR: { x: sk.soleR.x * mx, y: sk.soleR.y + lift },
+  };
+}
+
+/**
+ * The shooting fingers over the ball's near edge: three spread fingers and a
+ * thumb, folded paper like the mitt, ending on the ball's surface. They are
+ * attached to the same palm the ball hangs from, so they cannot drift apart.
+ */
+function drawGripFingers(ctx, sk, leftHanded, b, r, p) {
+  const palm = leftHanded ? sk.palmL : sk.palmR;
+  const angle = leftHanded ? sk.wristAngleL : sk.wristAngleR;
+  const ink = p.ink;
+  // Unit vector palm → ball centre, and its perpendicular.
+  let ux = b.x - palm.x;
+  let uy = b.y - palm.y;
+  const d = Math.hypot(ux, uy) || 1;
+  ux /= d;
+  uy /= d;
+  const vx = -uy;
+  const vy = ux;
+  // Fingers reach along the wrist direction, wrapping round the ball.
+  const fx = Math.sin(angle);
+  const fy = -Math.cos(angle);
+  const side = fx * vx + fy * vy >= 0 ? 1 : -1;
+  for (let i = -1; i <= 1; i += 1) {
+    const a0x = palm.x + vx * side * 0.012 * i;
+    const a0y = palm.y + vy * side * 0.012 * i;
+    // The fingertip lands on the surface, a little round the curve.
+    const t = 0.5 + i * 0.21;
+    const ex = b.x + (-ux * Math.cos(t) + vx * side * Math.sin(t)) * r * 0.98;
+    const ey = b.y + (-uy * Math.cos(t) + vy * side * Math.sin(t)) * r * 0.98;
+    strip(ctx, a0x, a0y, ex, ey, 0.016, 0.012, p.paper, ink, 0.007, { edge: false, cut: false });
+  }
+  // Thumb on the other side of the palm.
+  const tx = b.x + (-ux * 0.7 - vx * side * 0.71) * r;
+  const ty = b.y + (-uy * 0.7 - vy * side * 0.71) * r;
+  strip(ctx, palm.x, palm.y, tx, ty, 0.017, 0.013, p.paper, ink, 0.007, { edge: false, cut: false });
 }
 
 function drawUnfoldCard(ctx, look, p, u, number, flip, playerName) {
@@ -624,12 +749,12 @@ function drawLeg(ctx, sk, side, far, look, p, detail) {
   const fill = far ? p.shade : p.paper;
   const sock = far ? shade(look.palette === undefined ? '#fdf8e9' : '#fdf8e9', 0.86) : '#fdf8e9';
   const width = look.id === 'frog' ? 0.074 : look.id === 'tortoise' ? 0.088 : 0.074;
-  strip(ctx, hip.x, hip.y, knee.x, knee.y, width, width * 0.86, fill, p.ink, 0.011);
-  strip(ctx, knee.x, knee.y, foot.x, foot.y + 0.075, width * 0.82, width * 0.62, fill, p.ink, 0.011);
+  foldStrip(ctx, hip.x, hip.y, knee.x, knee.y, width, width * 0.86, fill, p.ink, 0.011);
+  foldStrip(ctx, knee.x, knee.y, foot.x, foot.y + 0.075, width * 0.82, width * 0.62, fill, p.ink, 0.011);
   crease(ctx, knee.x, knee.y, foot.x - knee.x, foot.y - knee.y, width, 0.25 + (sk.pose.crouch || 0) * 1.1, p.ink, fill);
   // Sock band and the species shoe silhouette.
   strip(ctx, foot.x, foot.y + 0.1, foot.x, foot.y + 0.045, width * 0.62, width * 0.66, sock, p.ink, 0.008);
-  drawShoe(ctx, foot, look, p, far);
+  drawShoe(ctx, side < 0 ? sk.soleL : sk.soleR, look, p, far);
   inkGrain(ctx, [
     [hip.x - width, hip.y],
     [knee.x + width, knee.y],
@@ -638,11 +763,27 @@ function drawLeg(ctx, sk, side, far, look, p, detail) {
   ], detail * 0.7, side + 11);
 }
 
-function drawShoe(ctx, foot, look, p, far) {
+function drawShoe(ctx, sole, look, p, far) {
   const ink = p.ink;
   const fill = far ? p.shade : p.paper;
-  const x = foot.x;
-  const y = foot.y;
+  const x = sole.x;
+  // The shoe is built up from the sole line, which is the floor when planted.
+  const y = sole.y + 0.016;
+  // Sole slab: a darker card wedge with a flat bottom on the floor. Heel and
+  // toe both touch, so a planted foot reads as weight, not a tiptoe.
+  poly(ctx, [[x - 0.105, sole.y + 0.022], [x - 0.112, sole.y], [x + 0.2, sole.y], [x + 0.208, sole.y + 0.02]],
+    shade(far ? p.shade : '#e9dcc0', 0.78), ink, 0.01, { flat: true, cut: false });
+  if (sole.y < 0.012) {
+    // Floor contact: the card presses a short dark line into the floor.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30,26,38,0.45)';
+    ctx.lineWidth = 0.012;
+    ctx.beginPath();
+    ctx.moveTo(x - 0.12, sole.y - 0.004);
+    ctx.lineTo(x + 0.215, sole.y - 0.004);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (look.foot === 'long') {
     poly(ctx, [[x - 0.075, y + 0.085], [x - 0.11, y + 0.02], [x + 0.19, y], [x + 0.22, y + 0.052], [x + 0.11, y + 0.1]], fill, ink, 0.012);
     poly(ctx, [[x - 0.03, y + 0.06], [x + 0.2, y + 0.045], [x + 0.21, y + 0.018], [x - 0.015, y + 0.03]], p.accent, null, 0, { flat: true, cut: false });
@@ -684,8 +825,8 @@ function drawArm(ctx, sk, side, far, look, p, detail, flip) {
   const hand = side < 0 ? sk.handL : sk.handR;
   const fill = far ? p.shade : p.paper;
   const width = 0.055;
-  strip(ctx, shoulder.x, shoulder.y, elbow.x, elbow.y, width, width * 0.88, fill, p.ink, 0.01);
-  strip(ctx, elbow.x, elbow.y, hand.x, hand.y, width * 0.84, width * 0.7, fill, p.ink, 0.01);
+  foldStrip(ctx, shoulder.x, shoulder.y, elbow.x, elbow.y, width, width * 0.88, fill, p.ink, 0.01);
+  foldStrip(ctx, elbow.x, elbow.y, hand.x, hand.y, width * 0.84, width * 0.7, fill, p.ink, 0.01);
   crease(ctx, elbow.x, elbow.y, hand.x - elbow.x, hand.y - elbow.y, width, 0.45, p.ink, fill);
   // A jersey sleeve cap on the upper arm. It ends above the elbow so the pale
   // paper forearm stays visible and the arm reads as a limb, not another box.
@@ -942,6 +1083,14 @@ function drawRacket(ctx, x, y, angle, accent, ink, paper) {
   ctx.translate(x, y);
   ctx.rotate(-angle + Math.PI / 2);
   poly(ctx, [[-0.022, 0], [0.022, 0], [0.022, 0.17], [-0.022, 0.17]], accent, ink, 0.01);
+  // The frame is card too: a darker rim offset under it reads as its edge.
+  if (CARD.on) {
+    ctx.beginPath();
+    ctx.ellipse(CARD.edge * 0.6, 0.35 - CARD.edge * 0.8, 0.118, 0.163, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = shade(accent, 0.62);
+    ctx.lineWidth = 0.03;
+    ctx.stroke();
+  }
   ctx.beginPath();
   ctx.ellipse(0, 0.35, 0.115, 0.16, 0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255,255,255,0.58)';
@@ -1027,12 +1176,10 @@ export function hoopsPose({
   ballPainter = null,
   slot = 0,
 } = {}) {
-  let p;
-  if (held && lift <= 0) p = 0.08 + Math.min(1, Math.max(0, gather / 0.2)) * 0.2;
-  else if (held) p = 0.3 + Math.min(1, Math.max(0, lift / 0.42)) * 0.31;
-  else if (follow < 0.82) p = 0.64 + Math.min(1, follow / 0.32) * 0.3;
-  else p = 0.96;
-  const clip = sampleActionProgress('hoopsShot', p);
+  // A held ball never plays past the set point, and the follow-through starts
+  // at the snap on the frame the session accepts the release (see
+  // hoopsShotProgress in shared/athlete-motion.js).
+  const clip = sampleActionProgress('hoopsShot', hoopsShotProgress({ held, gather, lift, follow }));
   const pose = {
     ...defaultPose(),
     ...clip,

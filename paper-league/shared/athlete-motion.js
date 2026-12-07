@@ -235,6 +235,32 @@ export function sampleActionProgress(name, progress) {
   return sampleAction(name, clamp(Number(progress) || 0, 0, 1) * action.duration);
 }
 
+/**
+ * Where the Hoops shot clip should be, as normalized progress, for the game's
+ * own gesture clock. The beats come from the clip: the gather plays up to the
+ * load, the lift eases to the set point just before the snap and holds there
+ * however long the player keeps the ball, and the follow-through starts at the
+ * snap on the frame the release is accepted. Pure, so tests can pin it.
+ *
+ *   held   the ball is in the hand
+ *   gather seconds since the grab (held, not yet lifting)
+ *   lift   seconds since the lift began (0 = not lifting)
+ *   follow seconds since the accepted release
+ */
+export function hoopsShotProgress({ held = false, gather = 0, lift = 0, follow = 99 } = {}) {
+  const { beats, duration } = ATHLETE_ACTIONS.hoopsShot;
+  const LOAD = beats.load / duration;
+  const SET = (beats.snap - 0.05) / duration;
+  const SNAP = beats.snap / duration;
+  const SETTLE = beats.settle / duration;
+  const ease = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  if (held && lift <= 0) return 0.06 + clamp(gather / 0.2, 0, 1) * (LOAD - 0.06);
+  if (held) return LOAD + ease(lift / 0.42) * (SET - LOAD);
+  // Linear, so the gooseneck holds high for the first ~0.2 s before the arm folds.
+  if (follow < 0.82) return SNAP + clamp(follow / 0.82, 0, 1) * (SETTLE - SNAP);
+  return SETTLE + clamp((follow - 0.82) / 0.4, 0, 1) * (1 - SETTLE);
+}
+
 /** Blend two sampled poses, useful for split-step → swing hand-offs. */
 export function blendPose(a = {}, b = {}, t = 0.5) {
   const k = clamp(Number(t) || 0, 0, 1);

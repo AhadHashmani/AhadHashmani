@@ -33,6 +33,7 @@ export const PAPER_ATHLETE = {
     'ForearmR',
     'HandR',
     'Racket',
+    'BallSocket',
     'ThighL',
     'ShinL',
     'FootL',
@@ -41,11 +42,20 @@ export const PAPER_ATHLETE = {
     'FootR',
   ],
   /** the glTF animation clips, named after paper-motion's 2D poses */
-  clips: ['idle', 'ready', 'swing', 'pickup', 'celebrate'],
+  clips: ['idle', 'ready', 'swing', 'pickup', 'celebrate', 'shoot'],
   /** how long each clip runs, seconds (the exporter bakes these lengths) */
-  durations: { idle: 2, ready: 1.2, swing: 0.8, pickup: 1.6, celebrate: 1.8 },
+  durations: { idle: 2, ready: 1.2, swing: 0.8, pickup: 1.6, celebrate: 1.8, shoot: 1.25 },
   /** loops are the resting states; the rest play once and settle */
-  loop: { idle: true, ready: true, swing: false, pickup: false, celebrate: false },
+  loop: { idle: true, ready: true, swing: false, pickup: false, celebrate: false, shoot: false },
+  /**
+   * Where a carried prop hangs. BallSocket is an empty under HandR placed so a
+   * 0.118 m ball's surface sits on the palm (the Canvas rig's RIG_HAND.grip):
+   * parent the ball to it through the gather and lift, unparent it on the
+   * accepted release. The `shoot` clip's beats match the Canvas hoopsShot clip
+   * (load 0.28 s, snap 0.51 s, settle 1.05 s), so both renderers agree.
+   */
+  attachments: { ball: 'BallSocket', ballRadius: 0.118 },
+  beats: { shoot: { load: 0.28, set: 0.46, snap: 0.51, settle: 1.05 } },
   /** which resting pose a sport's loading stage starts in */
   sportClip: { tennis: 'ready', bowling: 'ready', duel: 'swing', archery: 'ready', baseball: 'swing' },
 };
