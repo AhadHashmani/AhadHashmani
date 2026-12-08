@@ -298,3 +298,264 @@ test('a doubles partner can bail the side out and count a revive', () => {
   assert.equal(m.stats.revives, 1, 'the next point from the same side is a bail-out');
   assert.equal(m.summary().revives, 1);
 });
+
+/* ── 2v2 doubles with per-player split screen ───────────────────────────────
+ * Ported from Kaleydo's own e2e checks (scripts/e2e/split-test.mjs and
+ * doubles-net-e2e.mjs): one view per person at the screen, a net player who
+ * swings at a ball they can reach takes it and the partner does not also hit
+ * it, a ball they cannot reach is left to the partner, and a far-side player's
+ * controls read from their own end of the court.
+ */
+
+import {
+  DOUBLES, REACH, GRACE, SWING_WINDOW, PERFECT_WINDOW, LATE_WINDOW,
+  viewLayout, viewSign, worldTilt, toView, seatTeam, seatRole,
+} from '../shared/tennis.js';
+
+const ALL_BOTS = [{}, {}, {}, {}];
+const humansAt = (...slots) => [0, 1, 2, 3].map((i) => ({ human: slots.includes(i), name: `P${i + 1}` }));
+
+function doubles(players = ALL_BOTS, onEvent = () => {}) {
+  return new TennisMatch({ doubles: true, rng: () => 0.5, aiSkill: 0.9, players, onEvent });
+}
+
+/** A far-side shot from their baseline to a spot on the near half. */
+function feedNear(m, target, { kind = 'flat', speed = 22, fromX = 0 } = {}) {
+  m.state = 'rally';
+  m.launch({ x: fromX, y: 1, z: DOUBLES.back.depth }, target, {
+    speed, by: 1, kind, arc: SHOTS[kind].arc, clearance: SHOTS[kind].clearance,
+  });
+}
+
+test('split screen: one forward view per human, in seat order, far seats flipped', () => {
+  const one = viewLayout([0], 1920, 1080);
+  assert.equal(one.views.length, 1);
+  assert.deepEqual([one.views[0].x, one.views[0].y, one.views[0].w, one.views[0].h], [0, 0, 1920, 1080]);
+  assert.equal(one.views[0].flip, false);
+  assert.equal(one.score, null);
+  assert.equal(viewLayout([2], 1920, 1080).views[0].flip, true, 'a lone far-side human looks from the far end');
+
+  // Two humans on opposite sides of the net: side by side, the far one flipped.
+  const two = viewLayout([2, 0], 1920, 1080);
+  assert.deepEqual(two.views.map((v) => v.slot), [0, 2]);
+  assert.deepEqual(two.views.map((v) => [v.x, v.w, v.h]), [[0, 960, 1080], [960, 960, 1080]]);
+  assert.deepEqual(two.views.map((v) => v.flip), [false, true]);
+  assert.deepEqual(viewLayout([0, 1], 1080, 1920).views.map((v) => [v.y, v.h]), [[0, 960], [960, 960]], 'a tall screen stacks two views');
+
+  // Three: 2×2 with the fourth tile kept for the score.
+  const three = viewLayout([0, 1, 3], 1280, 720);
+  assert.equal(three.grid, 4);
+  assert.deepEqual(three.views.map((v) => [v.slot, v.x, v.y, v.w, v.h]), [[0, 0, 0, 640, 360], [1, 640, 0, 640, 360], [3, 0, 360, 640, 360]]);
+  assert.deepEqual(three.score, { x: 640, y: 360, w: 640, h: 360 });
+
+  // Four: 2×2, every seat its own tile, teams and roles as seated.
+  const four = viewLayout([3, 2, 1, 0], 1280, 720);
+  assert.deepEqual(four.views.map((v) => v.slot), [0, 1, 2, 3]);
+  assert.deepEqual(four.views.map((v) => v.team), [0, 0, 1, 1]);
+  assert.deepEqual(four.views.map((v) => v.role), ['back', 'net', 'back', 'net']);
+  assert.deepEqual(four.views.map((v) => v.flip), [false, false, true, true]);
+  assert.equal(four.score, null);
+
+  assert.deepEqual(viewLayout([1, 1, 9, -1], 800, 600).views.map((v) => v.slot), [1], 'duplicates and bad slots are dropped');
+  assert.deepEqual(viewLayout([], 800, 600).views.map((v) => v.slot), [0], 'nobody seated still shows seat 0');
+});
+
+test('far-side input is mirrored: a lean to your own right moves you right on your own screen', () => {
+  for (const slot of [0, 1, 2, 3]) {
+    assert.equal(seatTeam(slot), slot < 2 ? 0 : 1);
+    assert.equal(viewSign(slot), slot < 2 ? 1 : -1);
+    const moved = toView(seatTeam(slot), worldTilt(slot, 1), 0);
+    assert.ok(moved.x > 0, `slot ${slot}: a right lean must read as screen-right in its own view`);
+  }
+  assert.equal(seatRole(0), 'back');
+  assert.equal(seatRole(3), 'net');
+
+  const m = doubles(humansAt(0, 1, 2, 3));
+  m.ball.live = false; // hold the serve: only the feet move
+  for (const slot of [0, 1, 2, 3]) m.setTilt(1, slot);
+  advance(m, 1.5);
+  assert.ok(m.seats[0].x > m.seats[0].homeX + 2, 'the near baseline player ran to world +x');
+  assert.ok(m.seats[2].x < m.seats[2].homeX - 2, 'the far baseline player ran to world -x...');
+  assert.ok(toView(1, m.seats[2].x, 0).x > toView(1, m.seats[2].homeX, 0).x, '...which is right on their own screen');
+
+  // Aim reads the same way: a far player leaning right hits to their right, toward the near court.
+  const far = m.seats[2];
+  far.tilt = 1;
+  far.swingKind = 'flat';
+  const aimFar = m.aimTarget({ side: 'forehand', power: 0.8, perfect: true }, far, 1);
+  assert.ok(aimFar.x < 0 && aimFar.z < 0, `far aim should be world -x and -z, got ${aimFar.x.toFixed(1)}, ${aimFar.z.toFixed(1)}`);
+  const near = m.seats[0];
+  near.tilt = 1;
+  near.swingKind = 'flat';
+  const aimNear = m.aimTarget({ side: 'forehand', power: 0.8, perfect: true }, near, 0);
+  assert.ok(aimNear.x > 0 && aimNear.z > 0);
+
+  // A far right-hander's forehand side is their own right (world -x).
+  const events = [];
+  const f = doubles(humansAt(2), (e) => events.push(e));
+  const seat = f.seats[2];
+  seat.x = 0;
+  seat.swingAt = f.t;
+  f.ball = { x: -1.2, y: 1, z: 13.2, vx: 0, vy: 0, vz: 10, live: true, bounces: 1, curve: 0, dip: 0, owner: 0, kind: 'flat' };
+  f.resolveSeat(seat, 1);
+  assert.equal(events.find((e) => e.type === 'hit')?.stroke, 'forehand');
+});
+
+test('the teammate cue picks the partner best placed to return the ball', () => {
+  // A low drive at the net player: theirs to volley.
+  let m = doubles();
+  feedNear(m, { x: 1.9, z: -10 });
+  assert.equal(m.cueFor(0), 1, 'net player takes a ball hit at them');
+  assert.equal(m.cueFor(1), null, 'nobody on the hitting side is cued');
+
+  // A lob over the net player: the baseline partner's.
+  m = doubles();
+  feedNear(m, { x: 1.7, z: -13.5 }, { kind: 'lob', speed: 17 });
+  assert.equal(m.flightPlan().contact[1], undefined, 'the lob clears the net player\'s reach');
+  assert.equal(m.cueFor(0), 0, 'the baseline partner takes the lob');
+
+  // A bot at the net keeps a ball hit straight at it, but steps aside for a
+  // human partner who can make a ball it would have to stretch for.
+  m = doubles(humansAt(0));
+  feedNear(m, { x: 1.9, z: -10 });
+  assert.equal(m.cueFor(0), 1, 'a ball right at the bot is still the bot\'s');
+  m = doubles(humansAt(0));
+  feedNear(m, { x: -1.4, z: -10 });
+  assert.equal(m.cueFor(0), 0, 'a stretch for the bot is the human\'s ball');
+  m = doubles();
+  feedNear(m, { x: -1.4, z: -10 });
+  assert.equal(m.cueFor(0), 1, 'two bots: the first in line who can reach it');
+
+  // A ball sailing wide: nobody is cued, the bots leave it, and the line calls it.
+  const events = [];
+  m = doubles(ALL_BOTS, (e) => events.push(e));
+  feedNear(m, { x: COURT.doublesHalf + 2.5, z: -10 });
+  assert.equal(m.flightPlan().out, true);
+  assert.equal(m.cueFor(0), null);
+  advance(m, 2);
+  assert.equal(events.filter((e) => e.type === 'hit' && e.by === 0).length, 0, 'nobody plays a ball going out');
+  assert.equal(m.lastPoint.side, 0);
+  assert.equal(m.lastPoint.reason, 'out');
+});
+
+test('overlapping swings resolve to exactly one contact', () => {
+  const events = [];
+  const m = doubles(humansAt(0, 1), (e) => events.push(e));
+  feedNear(m, { x: 1.0, z: -10.5 });
+  // Both partners swing at the same ball as it reaches the net player.
+  for (let i = 0; i < 600 && m.ball.z > -3.4; i += 1) m.step(DT);
+  m.swing({ slot: 0, tilt: 0, power: 0.8 });
+  m.swing({ slot: 1, tilt: 0, power: 0.8 });
+  for (let i = 0; i < 120 && !events.some((e) => e.type === 'hit'); i += 1) m.step(DT);
+  advance(m, 0.3);
+  const hits = events.filter((e) => e.type === 'hit' && e.by === 0);
+  assert.equal(hits.length, 1, 'one clear contact, not two');
+  assert.equal(hits[0].seat, 1, 'the first in line (the net player) makes it');
+  assert.ok(hits[0].volley, 'met before the bounce: a volley');
+  assert.ok(events.some((e) => e.type === 'yield' && e.seat === 0 && e.to === 1), 'the partner\'s swing is spent, not replayed');
+  assert.equal(m.seats[0].swingAt, -9);
+  assert.equal(m.seats[1].swingAt, -9);
+  assert.ok(m.ball.vz > 0, 'the ball is going back over the net');
+});
+
+test('a net player cannot take a lob over their head; the partner behind them plays it', () => {
+  const events = [];
+  const m = doubles(humansAt(1), (e) => events.push(e));
+  feedNear(m, { x: 1.7, z: -13.5 }, { kind: 'lob', speed: 17 });
+  // A blind swing as the lob sails over the net player.
+  for (let i = 0; i < 900 && m.ball.z > -4.9; i += 1) m.step(DT);
+  m.swing({ slot: 1, tilt: 0, power: 0.8 });
+  for (let i = 0; i < 400 && !events.some((e) => e.type === 'hit' || e.type === 'point'); i += 1) m.step(DT);
+  const hits = events.filter((e) => e.type === 'hit');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].seat, 0, 'the baseline partner made the return');
+  assert.equal(hits.filter((h) => h.seat === 1).length, 0, 'the swing at an unreachable lob takes nothing');
+});
+
+test('the court is a little bigger and doubles plays the alley', () => {
+  assert.ok(COURT.length >= 16, `baseline-to-net ${COURT.length}`);
+  assert.ok(COURT.doublesHalf - COURT.half >= 0.9, 'a doubles alley each side');
+  assert.ok(DOUBLES.back.depth - DOUBLES.net.depth >= 7, 'room between the net player and the baseline player');
+  assert.ok(DOUBLES.back.depth + DOUBLES.back.band > COURT.length, 'the baseline player can drop back past the line');
+
+  const bounceAt = (doublesMode, x) => {
+    const events = [];
+    const m = new TennisMatch({ doubles: doublesMode, rng: () => 0.5, onEvent: (e) => events.push(e) });
+    m.state = 'rally';
+    // A ball dropping onto the far half from just above the court.
+    m.ball = { x, y: 0.05, z: 9, vx: 0, vy: -3, vz: 8, live: true, bounces: 0, curve: 0, dip: 0, owner: 0, kind: 'flat' };
+    for (let i = 0; i < 10 && !events.some((e) => e.type === 'bounce'); i += 1) m.step(DT);
+    return { bounce: events.find((e) => e.type === 'bounce'), point: m.lastPoint };
+  };
+  const alley = (COURT.half + COURT.doublesHalf) / 2;
+  const inAlley = bounceAt(true, alley);
+  assert.ok(inAlley.bounce.inCourt && inAlley.bounce.alley, 'an alley bounce is in for doubles');
+  assert.equal(inAlley.point, null);
+  const wide = bounceAt(true, COURT.doublesHalf + 0.15);
+  assert.equal(wide.bounce.inCourt, false);
+  assert.deepEqual([wide.point.side, wide.point.reason], [1, 'out'], 'just past the doubles line is out');
+  const solo = bounceAt(false, alley);
+  assert.equal(solo.point.reason, 'out', 'the alley is still out in the solo game');
+});
+
+test('swing timing and reach are a little more generous', () => {
+  assert.ok(REACH + GRACE >= 3.4, `reach ${REACH + GRACE} (was 3.15)`);
+  assert.ok(SWING_WINDOW >= 0.4, 'swing window (was 0.34 s)');
+  assert.ok(PERFECT_WINDOW >= 0.21, 'perfect window (was 0.19 s)');
+  assert.ok(LATE_WINDOW >= 0.15, 'a phone swing that lands just after the ball still connects');
+
+  // Late: the ball reaches the baseline player before the swing does.
+  const late = [];
+  let m = doubles(humansAt(0), (e) => late.push(e));
+  feedNear(m, { x: -1.6, z: -14 }, { kind: 'lob', speed: 17 });
+  for (let i = 0; i < 900 && !m.flightPlan().offers.get(0)?.firstAt; i += 1) m.step(DT);
+  assert.ok(m.flightPlan().offers.get(0)?.firstAt, 'the ball came into reach');
+  advance(m, 0.1);
+  m.swing({ slot: 0, tilt: 0, power: 0.8 });
+  m.step(DT);
+  const lateHit = late.find((e) => e.type === 'hit' && e.seat === 0);
+  assert.ok(lateHit, 'a swing 0.1 s late still connects');
+  assert.equal(lateHit.late, true);
+
+  // Early: a swing 0.38 s ahead of the ball (outside the old 0.34 s window).
+  const early = [];
+  m = doubles(humansAt(0), (e) => early.push(e));
+  feedNear(m, { x: -1.6, z: -14 }, { kind: 'lob', speed: 17 });
+  const arrive = m.flightPlan().contact[0].t;
+  for (let i = 0; i < 900 && m.t < arrive - 0.38; i += 1) m.step(DT);
+  m.swing({ slot: 0, tilt: 0, power: 0.8 });
+  for (let i = 0; i < 120 && !early.some((e) => e.type === 'hit'); i += 1) m.step(DT);
+  assert.ok(early.some((e) => e.type === 'hit' && e.seat === 0), 'an early swing inside the wider window connects');
+});
+
+test('a dropped phone hands its seat to a bot until it reconnects', () => {
+  const events = [];
+  const m = doubles(humansAt(0), (e) => events.push(e));
+  assert.equal(m.setAuto(0, true), true);
+  assert.ok(events.some((e) => e.type === 'auto' && e.seat === 0 && e.on));
+  assert.equal(m.setAuto(1, true), false, 'a bot seat has nothing to hand over');
+  feedNear(m, { x: 1.7, z: -13.5 }, { kind: 'lob', speed: 17 });
+  for (let i = 0; i < 600 && !events.some((e) => e.type === 'hit'); i += 1) m.step(DT);
+  assert.equal(events.find((e) => e.type === 'hit')?.seat, 0, 'the bot covers the empty seat');
+
+  m.setAuto(0, false);
+  events.length = 0;
+  feedNear(m, { x: 1.7, z: -13.5 }, { kind: 'lob', speed: 17 });
+  for (let i = 0; i < 600 && !m.lastPoint; i += 1) m.step(DT);
+  assert.equal(events.filter((e) => e.type === 'hit' && e.by === 0).length, 0, 'back in human hands: no swing, no return');
+});
+
+test('an all-bot doubles match plays out with volleys, lobs and both partners hitting', () => {
+  let seed = 7;
+  const rng = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const events = [];
+  const m = new TennisMatch({ doubles: true, rng, aiSkill: 0.58, onEvent: (e) => events.push(e) });
+  for (let i = 0; i < 60 * 900 && m.state !== 'over'; i += 1) m.step(1 / 60);
+  assert.equal(m.state, 'over');
+  const hits = events.filter((e) => e.type === 'hit');
+  for (const slot of [0, 1, 2, 3]) assert.ok(hits.some((h) => h.seat === slot), `seat ${slot} hit the ball`);
+  assert.ok(hits.some((h) => h.volley && h.role === 'net'), 'net players volley');
+  assert.ok(hits.some((h) => h.kind === 'lob'), 'someone lobs');
+  assert.ok(m.longestRally >= 6, `rallies happen (longest ${m.longestRally})`);
+  assert.ok(events.some((e) => e.type === 'bounce' && e.alley), 'the alley gets used');
+});
