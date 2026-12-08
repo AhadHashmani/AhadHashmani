@@ -14,6 +14,7 @@
  */
 import {
   HoopsSession, STATIONS, RACKS, HOOPS, stationFor, boardChipPoint, ballAt,
+  HOOPS_DIFFICULTIES, normalizeDifficulty,
 } from '/shared/hoops.js';
 import { HoopsMotion } from '/shared/hoops-motion.js';
 import { drawAvatar, idlePose, hoopsPose } from './avatar.js';
@@ -28,6 +29,43 @@ import { PaperBoard } from './fold/board.js';
 
 /** How long a released ball's drawing blends from the hand onto its flight. */
 const HANDOFF_SECONDS = 0.16;
+
+/**
+ * The visible pickup, in seconds. Drawing only: the rules hand the ball over
+ * at once, and a lift at any point blends straight into the shot.
+ *   Easy: follow-through, reach to the rack, contact, carry to the pocket.
+ *   Hard: the reach follows the phone's dip; contact is the confirmed grab.
+ */
+const PICKUP = { follow: 0.2, reach: 0.16, hold: 0.05, carry: 0.24, liftBlend: 0.1, attachMax: 0.12 };
+
+/**
+ * The camera and rack staging. The rig sits just above and behind the
+ * shooting shoulder; the rack stands at the shooting hand, at true scale, so
+ * the hand can really reach it. Wide = TV/desktop, tall = portrait.
+ */
+const RIG = {
+  wide: { back: 3.0, side: 0.8, y: 2.3, targetY: 2.0, focal: 0.8, cy: 0.5 },
+  tall: { back: 4.2, side: 0.55, y: 2.4, targetY: 1.9, focal: 0.95, cy: 0.52 },
+  rackOffset: 0.52,
+  rackPitch: 0.23,
+};
+
+/** The last difficulty picked on this screen; a rebuilt game keeps it. */
+const DIFFICULTY_KEY = 'paperLeague.hoopsDifficulty';
+let lastDifficulty = null;
+function rememberedDifficulty() {
+  if (lastDifficulty) return lastDifficulty;
+  try {
+    const saved = globalThis.localStorage?.getItem(DIFFICULTY_KEY);
+    if (saved) return normalizeDifficulty(saved);
+  } catch { /* storage can be blocked */ }
+  // A first game on this screen starts on Easy: a beginner scores sooner.
+  return 'easy';
+}
+function rememberDifficulty(value) {
+  lastDifficulty = normalizeDifficulty(value);
+  try { globalThis.localStorage?.setItem(DIFFICULTY_KEY, lastDifficulty); } catch { /* ignore */ }
+}
 
 const INK = '#2a2b3d';
 const INK_SOFT = 'rgba(42, 43, 61, 0.58)';
@@ -102,12 +140,12 @@ function makeProjection(w, h, camX, camY, camZ, targetY, shakeX = 0, shakeY = 0)
   const forward = norm(sub(target, camera));
   const right = norm(cross(forward, { x: 0, y: 1, z: 0 }));
   const up = cross(right, forward);
-  // A TV gets a tight, close camera so the iron fills the paper. A portrait
-  // frame has to pull back to keep both the athlete and the rim in shot; the
-  // remote player's figure is then scaled up a little to stay readable.
-  const focal = w > 700 ? h * 1.34 : h * 1.15;
+  // A wide lens from close behind the shoulder: the hand, the rack, the whole
+  // release arc and the rim all stay in frame at every station.
+  const rig = w > 700 ? RIG.wide : RIG.tall;
+  const focal = h * rig.focal;
   const cx = w / 2 + shakeX;
-  const cy = h * (w > 700 ? 0.44 : 0.5) + shakeY;
+  const cy = h * rig.cy + shakeY;
   return (x, y, z = 0) => {
     const dx = x - camera.x;
     const dy = y - camera.y;
@@ -231,9 +269,12 @@ export class HoopsGame {
     avatar = null,
     avatars = null,
     hasPhone = true,
+    difficulty = null,
     onEnd = () => {},
   } = {}) {
     this.canvas = canvas;
+    // Easy (shoot only) or Hard (grab and shoot), picked on the start card.
+    this.difficulty = normalizeDifficulty(difficulty || rememberedDifficulty());
     this.ctx = canvas.getContext('2d');
     this.socket = socket;
     this.onEnd = onEnd;
@@ -262,6 +303,7 @@ export class HoopsGame {
       players: this.players,
       duration: HOOPS.duration,
       moneyRack: this.moneyRack,
+      difficulty: this.difficulty,
       onEvent: (event) => this.onSessionEvent(event),
     });
 
@@ -304,12 +346,18 @@ export class HoopsGame {
     this.grabAt = 0;
     this.liftAt = 0;
     this.shotAt = 0;
+    // The visible pickup: which rack ball the hand is going for, and when the
+    // hand closes on it. `reachLevel` is Hard's live dip toward the rack.
+    this.pickup = null;
+    this.reachLevel = 0;
+    this.reachShown = 0;
     this.lastPacketT = new Map();
     this.celebration = null;
     this.missReaction = null;
     this.sidestep = null;
     this.ballSpin = 0;
     this.netRipple = 0;
+    this.netSnap = null;
     this.rimPulse = 0;
     this.rimShake = 0;
     this.screenFlash = 0;
@@ -341,15 +389,19 @@ export class HoopsGame {
       ball: document.getElementById('hoops-ball'),
       phase: document.getElementById('hoops-phase'),
       grip: document.getElementById('hoops-grip-note'),
+      difficulty: document.getElementById('hoops-difficulty'),
+      level: document.getElementById('hoops-level'),
     };
 
     this.trackDots = [];
     this.buildTrack();
     this.buildRoster();
     this.buildMoneyRacks();
+    this.buildDifficulty();
     this.refreshStartGate();
     this.bind();
     this.resize();
+    this.tellPhones();
 
     if (this.el.start) this.el.start.hidden = false;
     if (this.el.hud) this.el.hud.hidden = true;
@@ -390,7 +442,7 @@ export class HoopsGame {
   }
 
   cameraDistance() {
-    return this.w > 700 ? 4.45 : 6.5;
+    return (this.w > 700 ? RIG.wide : RIG.tall).back;
   }
 
   /**
@@ -420,16 +472,17 @@ export class HoopsGame {
     // Cross(toward-hoop, up): the athlete's right, in world XZ.
     const rx = -uz;
     const rz = ux;
-    const back = this.cameraDistance();
-    const side = this.w > 700 ? 0.68 : 0.62;
+    const rig = this.w > 700 ? RIG.wide : RIG.tall;
+    const back = rig.back;
+    const side = rig.side;
     return {
       x: station.x - ux * back + rx * side,
-      // A TV camera sits lower and closer than the portrait rig. Keeping the
-      // aim level with the lens is what holds the shoes in frame while the
-      // shorter distance lifts the iron into the upper third.
-      y: this.w > 700 ? 1.74 : 1.92,
+      // Just above the athlete's head and looking slightly down the line to
+      // the rim: the shooting hand and the rack sit in the lower half, the
+      // arc's apex stays below the HUD.
+      y: rig.y,
       z: station.z - uz * back + rz * side,
-      targetY: this.w > 700 ? 1.74 : 1.22,
+      targetY: rig.targetY,
     };
   }
 
@@ -444,15 +497,19 @@ export class HoopsGame {
     this.flights = [];
     this.heldBall = null;
     this.travel = null;
+    this.pickup = null;
+    this.reachLevel = 0;
     if (preserveGrip && this.motions.size) {
-      // Keep the comfortable grip. reset() puts the gesture back in READY but
+      // Keep the comfortable grip. reset() puts the gesture back at rest but
       // leaves the calibrated baseline intact.
-      this.motions.forEach((motion) => motion.reset());
+      this.motions.forEach((motion) => { motion.setMode(this.difficulty); motion.reset(); });
     } else {
       this.motions.clear();
       this.lastPacketT.clear();
     }
     this.session.moneyRack = this.moneyRack;
+    this.session.setDifficulty(this.difficulty);
+    this.tellPhones();
     this.session.start({ practice: true });
     if (this.el.start) this.el.start.hidden = true;
     if (this.el.hud) this.el.hud.hidden = false;
@@ -467,11 +524,14 @@ export class HoopsGame {
   /** Instant rematch: the same game object, every rack full again. */
   rematch() {
     if (this.dead) return;
+    // The session keeps its difficulty through a rematch; so does the card.
     this.session.rematch();
     this.session.moneyRack = this.moneyRack;
     this.flights = [];
     this.heldBall = null;
     this.travel = null;
+    this.pickup = null;
+    this.reachLevel = 0;
     // Clear the follow-through and shot feedback too; a rematch should stand
     // at the rack ready to dip, not freeze on the last release pose.
     this.shotAt = 0;
@@ -480,6 +540,7 @@ export class HoopsGame {
     this.missReaction = null;
     this.sidestep = null;
     this.netRipple = 0;
+    this.netSnap = null;
     this.rimPulse = 0;
     this.rimShake = 0;
     // Rematch is instant: keep the comfortable grip the player already
@@ -491,6 +552,7 @@ export class HoopsGame {
     if (this.el.start) this.el.start.hidden = false;
     if (this.el.hud) this.el.hud.hidden = true;
     this.buildMoneyRacks();
+    this.buildDifficulty();
   }
 
   setPaused(on) {
@@ -519,6 +581,71 @@ export class HoopsGame {
       this.fold.burst('paperFirework', this.w * 0.32, this.h * 0.3, { amount: 1.2 });
       this.fold.burst('paperFirework', this.w * 0.7, this.h * 0.24, { amount: 1.2 });
       this.gradeFx.punch({ flash: 0.32, color: '#fff2cf', streaks: 1, ink: 0.25, registration: 0.6 });
+      return;
+    }
+    // The ball's own beats. They are handled here, not after session.input()
+    // returns, because Easy's next pickup fires inside the release itself.
+    if (event.type === 'grab') {
+      this.heldBall = event.ball;
+      this.grabAt = this.time;
+      this.liftAt = 0;
+      // Which socket the hand is going for: the rack keeps drawing that ball
+      // until the hand closes on it.
+      const slotIndex = Math.max(0, (event.ballNumber || 1) - 1);
+      const sinceShot = this.shotAt ? this.time - this.shotAt : 99;
+      let reachStart = this.time;
+      let reachFrom = 0;
+      let reachDur = PICKUP.reach;
+      if (event.auto) {
+        // Easy reaches once the follow-through has played and the feet have
+        // arrived at the new mark.
+        reachStart += Math.max(0, PICKUP.follow - sinceShot);
+        if (this.travel) reachStart = Math.max(reachStart, this.travel.at + this.travel.dur);
+      } else {
+        // Hard already reached with the dip; the hand finishes the last bit.
+        reachFrom = clamp(this.reachShown, 0, 1);
+        reachDur = 0.09 * (1 - reachFrom);
+      }
+      this.pickup = {
+        auto: Boolean(event.auto),
+        stationIndex: event.stationIndex,
+        slotIndex,
+        ball: event.ball,
+        at: this.time,
+        reachStart,
+        reachFrom,
+        reachDur,
+        contactAt: reachStart + reachDur + (event.auto ? PICKUP.hold : 0),
+        contact: false,
+        contactTime: 0,
+        target: null,
+      };
+      if (!event.auto) this.sfx.pickup?.();
+      this.sfx.chime([360, 520], { dur: 0.08, vol: event.auto ? 0.03 : 0.05 });
+      return;
+    }
+    if (event.type === 'drop') {
+      this.heldBall = null;
+      this.liftAt = 0;
+      this.pickup = null;
+      this.reachLevel = 0;
+      return;
+    }
+    if (event.type === 'lift') {
+      this.liftAt = this.time;
+      return;
+    }
+    if (event.type === 'shot') {
+      this.heldBall = null;
+      this.liftAt = 0;
+      this.shotAt = this.time;
+      this.pickup = null;
+      this.reachLevel = 0;
+      // The prompt has done its job; the floating CLEAN/EARLY/LATE verdict is
+      // the feedback now, not a stale "release in the window" line.
+      if (this.el.message) this.el.message.hidden = true;
+      this.beginFlight(event);
+      this.showTiming(event);
       return;
     }
     if (event.type === 'practice') {
@@ -551,6 +678,7 @@ export class HoopsGame {
       // copy too, or a paper ball would hang in the player's hand forever.
       this.heldBall = null;
       this.liftAt = 0;
+      this.pickup = null;
       this.motions.forEach((motion) => motion.reset());
       return;
     }
@@ -575,6 +703,8 @@ export class HoopsGame {
   setPhoneAvailable(on) {
     this.hasPhone = Boolean(on);
     this.refreshStartGate();
+    // A phone that joined after the card opened still needs its copy.
+    if (this.hasPhone) this.tellPhones();
   }
 
   refreshStartGate() {
@@ -673,7 +803,14 @@ export class HoopsGame {
   onKey(event, down) {
     if (this.dead || !down) return;
     const code = event.code;
+    if (this.session.state === 'ready' && this.el.start && !this.el.start.hidden) {
+      // Keyboard path for the difficulty: E / 1 for Easy, H / 2 for Hard.
+      if (code === 'KeyE' || code === 'Digit1' || code === 'Numpad1') { event.preventDefault(); this.setDifficulty('easy'); return; }
+      if (code === 'KeyH' || code === 'Digit2' || code === 'Numpad2') { event.preventDefault(); this.setDifficulty('hard'); return; }
+    }
     if ((code === 'Space' || code === 'Enter') && this.session.state === 'ready') {
+      // Enter on a focused picker button presses that button, not START.
+      if (event.target?.closest?.('#hoops-difficulty, #hoops-money-racks')) return;
       event.preventDefault();
       this.start();
       return;
@@ -699,13 +836,11 @@ export class HoopsGame {
     const existing = this.motions.get(slot);
     if (existing?.isStale(now, 420)) {
       // A long gap followed by buffered packets is stale input. Drop the
-      // gathered ball and return the gesture to READY rather than letting a
-      // delayed flick decide a shot.
+      // gathered ball and return the gesture to rest rather than letting a
+      // delayed flick decide a shot. (Easy is handed the ball straight back.)
       if (this.session.heldBall) {
         this.session.dropHeld(slot);
-        this.heldBall = null;
-        this.liftAt = 0;
-            this.showMessage('CONNECTION STALL · BALL RETURNED', false);
+        if (!this.session.autoPickupOn) this.showMessage('CONNECTION STALL · BALL RETURNED', false);
       }
       existing.reset();
       // The packet that follows this gap gets a clean arrival watermark.
@@ -718,9 +853,7 @@ export class HoopsGame {
       // the old motion instead of rejecting every future packet forever; if
       // a ball was gathered, put it back so the next packet can start clean.
       this.session.dropHeld(slot);
-      this.heldBall = null;
-      this.liftAt = 0;
-        this.lastPacketT.delete(slot);
+      this.lastPacketT.delete(slot);
       this.motions.delete(slot);
     } else if (Number.isFinite(lastT) && t <= lastT) {
       return; // stale, duplicate or out-of-order packet
@@ -729,7 +862,7 @@ export class HoopsGame {
 
     let motion = this.motions.get(slot);
     if (!motion) {
-      motion = new HoopsMotion();
+      motion = new HoopsMotion({ mode: this.difficulty });
       this.motions.set(slot, motion);
     }
 
@@ -748,60 +881,21 @@ export class HoopsGame {
     // used arrival time, so a jittery network could turn a clean snap late.
     const reading = motion.update(sample, now);
     if (!reading) return;
-    // The first dip is the end of the idle wait and the start of the grab
-    // gesture; record it before the 40 ms hold confirms the gather.
-    if (reading.arming) this.session.gesture(slot);
-    if (reading.grab) {
-      const grabbed = this.session.grab(slot);
-      if (!grabbed) return;
-      this.heldBall = grabbed.ball;
-      this.grabAt = this.time;
-      this.liftAt = 0;
-        this.sfx.pickup?.();
-      this.sfx.chime([360, 520], { dur: 0.08, vol: 0.05 });
-      // The compact phase pill is the only gesture cue, in practice too. A
-      // floating card would cover the ball at the exact beat it matters.
+    // Hard draws the reach from the live dip, so the hand is already at the
+    // rack when the grab confirms.
+    if (!this.session.heldBall) this.reachLevel = Number(reading.reach) || 0;
+    // The session applies the reading; the visuals follow its events. A packet
+    // can arrive between frames, so the horn is judged on the wall clock.
+    const result = this.session.input(slot, reading, { clockLeft: this.clockLeft(now) });
+    if (result?.type === 'reject') {
+      // A refused release never strands an invisible ball, and the reader
+      // goes back to rest so the next gesture starts clean.
+      motion.reset();
       return;
     }
-    if (reading.lift) {
-      this.session.lift(slot);
-      this.liftAt = this.time;
-      return;
-    }
-    if (reading.release) {
-      // The packet can arrive between frames. If the wall clock is already at
-      // or past zero, the shot is after the horn even though the last frame's
-      // timeLeft is a sliver above it. Reject it here, before the session opens
-      // a flight; the next frame fires the buzzer and retires the held ball.
-      if (this.session.state === 'running' && this.clockLeft(now) <= 0) {
-        this.rejectHeld(slot);
-        return;
-      }
-      const event = this.session.release(slot, {
-        timing: reading.release.timing,
-        // Strength is only a small hand wobble; timing is the skill.
-        power: 0.66,
-      });
-      if (!event) {
-        // A rejected release must not strand the session holding an invisible
-        // ball. Put it back on the rack and let the player gather again.
-        this.rejectHeld(slot);
-        return;
-      }
-      this.heldBall = null;
+    if (result?.type === 'lower') {
       this.liftAt = 0;
-      this.shotAt = this.time;
-      // The prompt has done its job; the floating CLEAN/EARLY/LATE verdict is
-      // the feedback now, not a stale "release in the window" line.
-      if (this.el.message) this.el.message.hidden = true;
-      this.beginFlight(event);
-      this.showTiming(event);
-      return;
-    }
-    if (reading.reset) {
-      this.session.lower(slot);
-      this.liftAt = 0;
-      if (this.session.state === 'running') this.showMessage('SETTLE · LIFT AGAIN', false);
+      if (this.session.state === 'running' && !reading.cancelled) this.showMessage('SETTLE · LIFT AGAIN', false);
     }
   }
 
@@ -809,9 +903,49 @@ export class HoopsGame {
    *  release and a release refused at the horn must leave the same clean state. */
   rejectHeld(slot) {
     this.session.dropHeld(slot);
-    this.heldBall = null;
-    this.liftAt = 0;
     this.motions.get(slot)?.reset();
+  }
+
+  /* ── difficulty ──────────────────────────────────────────────────────── */
+
+  /** Easy or Hard, chosen on the start card. Locked once practice starts. */
+  setDifficulty(value) {
+    const next = normalizeDifficulty(value);
+    if (this.dead || !this.session.setDifficulty(next)) return false;
+    this.difficulty = next;
+    rememberDifficulty(next);
+    this.motions.forEach((motion) => motion.setMode(next));
+    this.buildDifficulty();
+    this.tellPhones();
+    this.sfx?.chime(next === 'easy' ? [520, 720] : [440, 660, 880], { dur: 0.08, vol: 0.04 });
+    return true;
+  }
+
+  buildDifficulty() {
+    const box = this.el.difficulty;
+    if (box) {
+      box.textContent = '';
+      for (const mode of ['easy', 'hard']) {
+        const info = HOOPS_DIFFICULTIES[mode];
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'hoops-level-btn';
+        button.dataset.difficulty = mode;
+        button.setAttribute('aria-pressed', String(mode === this.difficulty));
+        button.classList.toggle('on', mode === this.difficulty);
+        button.innerHTML = `<b>${info.label}</b><span>${info.name}</span><em>${info.cue}</em>`;
+        button.title = `${info.blurb} (key ${mode === 'easy' ? 'E' : 'H'})`;
+        button.addEventListener('click', () => this.setDifficulty(mode));
+        box.appendChild(button);
+      }
+    }
+    if (this.el.level) this.el.level.textContent = HOOPS_DIFFICULTIES[this.difficulty].blurb;
+    if (this.el.start) this.el.start.dataset.difficulty = this.difficulty;
+  }
+
+  /** The phone's own copy says what to do in this difficulty. */
+  tellPhones() {
+    this.socket?.emit?.('command', { type: 'hoops-difficulty', difficulty: this.difficulty });
   }
 
   showTiming(event) {
@@ -847,20 +981,24 @@ export class HoopsGame {
   recentre() {
     const active = this.session.active;
     if (!active) return;
-    if (this.heldBall) {
-      // RECALIBRATE must never leave the player holding an orphaned ball.
-      // Put it back on the cardboard before opening the grip window again.
-      this.session.dropHeld(active.slot);
-      this.heldBall = null;
+    let returned = false;
+    if (this.session.heldBall) {
+      // RECALIBRATE must never leave the player holding an orphaned ball or a
+      // half-made lift. Hard puts it back on the cardboard; Easy keeps it in
+      // hand, out of the lift, while the grip resets.
+      if (this.session.autoPickupOn) this.session.lower(active.slot);
+      else {
+        this.session.dropHeld(active.slot);
+        returned = true;
+      }
       this.liftAt = 0;
-      this.showMessage('BALL RETURNED · HOLD STILL', true);
     }
     const motion = this.motions.get(active.slot);
     if (motion) motion.beginCalibration();
     // A reloaded phone restarts performance.now() near zero. Drop the old
     // arrival watermark so the next packet is not rejected as stale.
     this.lastPacketT.delete(active.slot);
-    this.showMessage('HOLD STILL · GRIP', true);
+    this.showMessage(returned ? 'BALL RETURNED · HOLD STILL' : 'HOLD STILL · GRIP', true);
   }
 
   resize() {
@@ -976,6 +1114,12 @@ export class HoopsGame {
 
     if (this.flights.length) this.updateFlights(dt);
 
+    // Hard's live reach toward the rack, eased so sensor noise cannot jitter
+    // the arm; a ball in hand lets it fall back for the next pickup.
+    const reachGoal = this.heldBall ? 0 : this.reachLevel;
+    this.reachShown += (reachGoal - this.reachShown) * (1 - Math.exp(-dt * 16));
+    if (this.pickup?.contact && this.time - this.pickup.contactTime > PICKUP.carry + 0.05) this.pickup = null;
+
     this.netRipple = Math.max(0, this.netRipple - dt * 2.8);
     this.rimPulse = Math.max(0, this.rimPulse - dt * 1.9);
     this.rimShake = Math.max(0, this.rimShake - dt * 6);
@@ -1012,6 +1156,16 @@ export class HoopsGame {
         // hard; a dry rim rattles the iron and barely stirs the mesh.
         this.netRipple = shot.swish ? 1.35 : shot.rim ? 0.9 : 0.32;
         this.rimShake = shot.made ? 0 : (shot.rim || shot.board ? 0.9 : 0);
+        if (shot.made) {
+          // The net snaps: it whips down and pinches around the ball, then
+          // flicks back up. A clean release through the middle snaps hardest.
+          const clean = Boolean(flight.event.clean);
+          this.netSnap = {
+            at: this.time,
+            power: (clean ? 0.75 : 0.42) + (shot.swish ? 0.25 : 0.08),
+            clean,
+          };
+        }
         this.celebrate(flight.event);
       }
       if (!flight.settled && flight.t >= shot.duration + 0.34) {
@@ -1184,15 +1338,15 @@ export class HoopsGame {
     }
     const gripLocked = this.gripLockedFor(active?.slot);
     if (this.el.phase) {
+      const easy = session.autoPickupOn;
+      const level = HOOPS_DIFFICULTIES[session.difficulty].label;
       this.el.phase.textContent = session.buzzer ? 'BUZZER · SETTLE'
-        : practice
-          ? (!gripLocked ? 'HOLD STILL'
-            : session.phase === 'held' ? 'RAISE'
-              : session.phase === 'lifting' ? 'SNAP'
-                : 'DIP TO GRAB')
-          : session.phase === 'held' ? 'BALL HELD'
-            : session.phase === 'lifting' ? 'LIFT · SNAP' : 'READY';
+        : !gripLocked ? `${level} · HOLD STILL`
+          : session.phase === 'lifting' ? `${level} · SNAP`
+            : session.phase === 'held' ? `${level} · ${easy ? 'RAISE & SNAP' : 'RAISE'}`
+              : `${level} · ${easy ? 'NEXT BALL' : 'DIP TO GRAB'}`;
       this.el.phase.dataset.phase = session.phase;
+      this.el.phase.dataset.difficulty = session.difficulty;
     }
     if (this.el.grip) {
       this.el.grip.textContent = gripLocked ? 'GRIP LOCKED' : 'HOLD STILL';
@@ -1803,15 +1957,20 @@ export class HoopsGame {
     const netBottom = [];
     const segments = 20;
     const ripple = this.netRipple || 0;
+    // The snap: a damped spring on the net's length. Positive is the whip
+    // down (longer, pinched); the rebound flicks it up and flares the hem.
+    const snapAge = this.netSnap ? this.time - this.netSnap.at : 99;
+    const snap = snapAge < 1.2 ? this.netSnap.power * Math.exp(-snapAge * 5.2) * Math.cos(snapAge * 19) : 0;
     for (let i = 0; i < segments; i += 1) {
       const a = (i / segments) * Math.PI * 2;
       rim.push(this.project({ x: Math.cos(a) * rimR, y: rimY, z: Math.sin(a) * rimR }));
       netTop.push(this.project({ x: Math.cos(a) * rimR * 0.96, y: rimY - 0.02, z: Math.sin(a) * rimR * 0.96 }));
-      const sag = 0.42 + Math.sin(a * 4 + this.time * 9) * 0.015 * ripple;
+      const sag = 0.42 + Math.sin(a * 4 + this.time * 9) * 0.015 * ripple + snap * 0.16;
+      const hem = 0.56 - Math.max(0, snap) * 0.16 + Math.max(0, -snap) * 0.12;
       netBottom.push(this.project({
-        x: Math.cos(a) * rimR * 0.56,
+        x: Math.cos(a) * rimR * hem,
         y: rimY - sag,
-        z: Math.sin(a) * rimR * 0.56,
+        z: Math.sin(a) * rimR * hem,
       }));
     }
     if (rim.some((p) => !p)) return;
@@ -1891,19 +2050,85 @@ export class HoopsGame {
    * proper shooting form: knees loaded on the gather, the shooting elbow under
    * the ball on the lift, the fingers spread and the wrist snapped on release.
    */
+  /**
+   * The visible pickup for this frame: how far the shooting hand has reached
+   * toward its rack ball (0..1), that ball in rig units, and whether the ball
+   * is in the hand yet. Drawing only — the session already holds the ball, so
+   * a lift at any point closes the hand at once and blends into the shot.
+   */
+  pickupPose(feet, s, liftT) {
+    const now = this.time;
+    const out = { reach: 0, target: null, inHand: Boolean(this.heldBall), gatherFrom: this.grabAt };
+    const toRig = (p) => ({ x: (p.x - feet.x) / s, y: (feet.y - p.y) / s });
+    const rack = this.rackSockets;
+    const pickup = this.heldBall ? this.pickup : null;
+    if (pickup) {
+      const socket = rack?.index === pickup.stationIndex
+        ? rack.sockets.find((k) => k.slot === pickup.slotIndex)
+        : null;
+      if (socket) out.target = toRig(socket.bp);
+      const lifting = this.liftAt > 0 && liftT >= 0 && this.liftAt >= pickup.at;
+      const reachNow = () => {
+        const t = now - pickup.reachStart;
+        if (t < 0) return 0;
+        return pickup.reachFrom + (1 - pickup.reachFrom) * clamp(t / Math.max(0.001, pickup.reachDur), 0, 1);
+      };
+      if (!pickup.contact) {
+        // Contact when the drawn hand is on the ball, or a beat later at most.
+        const due = now >= pickup.contactAt;
+        const g = this.handPoint?.grip;
+        const near = g && socket
+          && Math.hypot(g.x - socket.bp.x, g.y - socket.bp.y) <= Math.max(3, socket.r * 0.8);
+        if (lifting || !socket || (due && (near || now >= pickup.contactAt + PICKUP.attachMax))) {
+          pickup.contact = true;
+          pickup.contactTime = now;
+          pickup.reachAtContact = socket ? reachNow() : 0;
+          if (!lifting) {
+            this.sfx.chime([300, 420], { dur: 0.05, vol: 0.035 });
+            this.pickupFlash = { at: now, x: socket?.bp.x, y: socket?.bp.y, r: socket?.r || 6 };
+          }
+        }
+      }
+      let reach;
+      if (!pickup.contact) {
+        reach = reachNow();
+        out.inHand = false;
+      } else {
+        reach = pickup.reachAtContact * (1 - clamp((now - pickup.contactTime) / PICKUP.carry, 0, 1));
+        out.gatherFrom = pickup.contactTime;
+      }
+      // A lift blends straight into the shooting pose.
+      if (lifting) reach *= 1 - clamp(liftT / PICKUP.liftBlend, 0, 1);
+      out.reach = out.target ? reach : 0;
+      return out;
+    }
+    // Hard, empty hand: the reach follows the dip toward the next rack ball.
+    const live = this.session.state === 'running' || this.session.state === 'practice';
+    if (!this.heldBall && live && !this.session.autoPickupOn && rack && this.reachShown > 0.01) {
+      const next = rack.sockets.find((k) => k.slot === rack.taken);
+      if (next) {
+        out.target = toRig(next.bp);
+        out.reach = this.reachShown;
+      }
+    }
+    return out;
+  }
+
   drawShooter(ctx) {
     const active = this.session.active;
     if (!active) return;
     const station = this.visualStation();
     const feet = this.project({ x: station.x, y: 0, z: station.z });
     if (!feet) return;
-    const s = feet.s * (this.w > 700 ? (this.players.length > 1 ? 0.62 : 0.68) : 0.92);
+    // True scale, like the rack beside it: the reach is real, not staged.
+    const s = feet.s;
     if (!Number.isFinite(s) || s <= 0) return;
 
-    const held = this.heldBall;
-    const gatherT = held ? Math.max(0, this.time - this.grabAt) : 0;
     const liftT = this.liftAt ? Math.max(0, this.time - this.liftAt) : 0;
     const followT = this.shotAt ? Math.max(0, this.time - this.shotAt) : 99;
+    const grip = this.pickupPose(feet, s, liftT);
+    const held = grip.inHand ? this.heldBall : null;
+    const gatherT = held ? Math.max(0, this.time - grip.gatherFrom) : 0;
     const celebrate = this.celebration?.slot === active.slot
       ? clamp((this.time - this.celebration.at) / 0.42, 0, 1)
       : 0;
@@ -1922,6 +2147,9 @@ export class HoopsGame {
       sidestep,
       ball: held,
       slot: active.slot,
+      reach: grip.reach,
+      reachTarget: grip.target,
+      hand: avatar?.hand === 'left' ? 'left' : 'right',
       ballPainter: (c, x, y, r, type, spin) => drawPaperBall(c, x, y, r, type, spin),
     });
 
@@ -1974,9 +2202,34 @@ export class HoopsGame {
       this.handPoint = {
         ball: attach.ball ? at(attach.ball) : null,
         fingertips: at(attach.fingertips),
+        grip: attach.grip ? at(attach.grip) : null,
         radius: attach.ballRadius * s,
         time: this.time,
       };
+      // The readable moment of contact: the fingers close with a small paper
+      // pinch around the ball as it leaves the socket.
+      const flashAge = this.pickupFlash ? this.time - this.pickupFlash.at : 99;
+      const ball = this.handPoint.ball;
+      if (flashAge < 0.22 && ball) {
+        const k = flashAge / 0.22;
+        const r = this.handPoint.radius * (1.05 + k * 0.55);
+        ctx.save();
+        ctx.globalAlpha = (1 - k) * 0.85;
+        ctx.strokeStyle = PAPER;
+        ctx.lineWidth = Math.max(1.2, s * 0.012) * (1 - k * 0.5);
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = GOLD;
+        for (let i = 0; i < 4; i += 1) {
+          const a = -0.6 + i * 0.55;
+          ctx.beginPath();
+          ctx.moveTo(ball.x + Math.cos(a) * r * 1.08, ball.y - Math.sin(a) * r * 1.08);
+          ctx.lineTo(ball.x + Math.cos(a) * r * 1.32, ball.y - Math.sin(a) * r * 1.32);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // Player label, drawn upright so it is readable on both wings.
@@ -1995,6 +2248,7 @@ export class HoopsGame {
    * the next rack while the last ball is still in the air.
    */
   drawRacks(ctx) {
+    this.rackSockets = null;
     const view = this.session.rackView();
     // Stage each rack on the shooting-hand side of its station's hoop line.
     // The old left/right-by-screen rule put the corner rack behind the ball
@@ -2006,8 +2260,9 @@ export class HoopsGame {
       const len = Math.hypot(toX, toZ) || 1;
       const rightX = -toZ / len;
       const rightZ = toX / len;
-      const baseX = station.x + rightX * 0.82;
-      const baseZ = station.z + rightZ * 0.82;
+      // At the shooting hand, close enough for a real reach.
+      const baseX = station.x + rightX * RIG.rackOffset;
+      const baseZ = station.z + rightZ * RIG.rackOffset;
       return {
         rack, index, baseX, baseZ, rightX, rightZ,
         p: this.project({ x: baseX, y: 0, z: baseZ }),
@@ -2031,20 +2286,14 @@ export class HoopsGame {
       const current = index === this.session.station;
       const empty = rack.remaining === 0;
       const total = rack.total;
-      const pitch = 0.34;
+      const pitch = RIG.rackPitch;
       const frontCount = Math.min(3, total);
       const topCount = total - frontCount;
-      // The rack is staged on the camera side of the athlete, so a TV camera
-      // makes it loom. Scale it around its own base on the wide frame; the
-      // portrait rack already sits at the shooting hand.
-      const rackScale = this.w > 700 ? 0.64 : 1;
+      // True scale: the drawn sockets are where the hand actually reaches.
       // The active rack is the one the hand can use. The other four stay
       // readable as furniture but recede while a shot is live.
       ctx.save();
       ctx.globalAlpha *= current ? 1 : (this.session.state === 'running' ? 0.48 : 0.64);
-      ctx.translate(p.x, p.y);
-      ctx.scale(rackScale, rackScale);
-      ctx.translate(-p.x, -p.y);
 
       ctx.save();
       // Shadow under the cardboard stand, with a dark contact edge.
@@ -2152,12 +2401,19 @@ export class HoopsGame {
       }
 
       // The balls, one per physical socket. A gathered ball leaves a visible
-      // dark well behind instead of being replaced by a flat dimple.
+      // dark well behind instead of being replaced by a flat dimple. The ball
+      // the hand is still reaching for stays in its socket until contact.
+      const pickup = this.pickup && !this.pickup.contact && this.pickup.stationIndex === index ? this.pickup : null;
       for (const { slot, bp, r } of sockets) {
+        if (pickup && slot === pickup.slotIndex) {
+          drawPaperBall(ctx, bp.x, bp.y, r, pickup.ball?.id || 'orange', 0);
+          continue;
+        }
         if (slot < rack.taken) continue;
         const ball = rack.balls[slot - rack.taken];
         drawPaperBall(ctx, bp.x, bp.y, r, ball?.id || 'orange', 0);
       }
+      if (current) this.rackSockets = { index, taken: rack.taken, sockets };
 
       // Empty racks keep a little folded flag so the player can track them.
       if (empty) {

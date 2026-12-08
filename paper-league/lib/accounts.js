@@ -48,7 +48,7 @@ function migrateAccount(acc) {
       changed = true;
       continue;
     }
-    for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials', 'landings', 'bestLanding', 'islesRings', 'bestIslesScore', 'hoopsMakes', 'hoopsAttempts', 'hoopsSwishes', 'bestHoopsScore', 'bestHoopsStreak', 'golfRounds', 'golfStrokes', 'bestGolfStrokes', 'bestGolfRelative', 'golfBirdies', 'hockeyGoalsFor', 'hockeyGoalsAgainst', 'bestHockeyScore', 'hockeyShutouts']) {
+    for (const key of ['eliminations', 'bestMultiKill', 'waterFalls', 'revives', 'seconds', 'fastLosses', 'holySheetWins', 'tutorials', 'landings', 'bestLanding', 'islesRings', 'bestIslesScore', 'hoopsMakes', 'hoopsAttempts', 'hoopsSwishes', 'bestHoopsScore', 'bestHoopsScoreEasy', 'bestHoopsScoreHard', 'bestHoopsStreak', 'golfRounds', 'golfStrokes', 'bestGolfStrokes', 'bestGolfRelative', 'golfBirdies', 'hockeyGoalsFor', 'hockeyGoalsAgainst', 'bestHockeyScore', 'hockeyShutouts']) {
       if (!Number.isFinite(Number(s[key]))) { s[key] = 0; changed = true; }
     }
     // Before tutorials existed, a played mode was the only proof a player had
@@ -118,6 +118,8 @@ export function emptyStats() {
     islesRings: 0, landings: 0, bestLanding: 0, bestIslesScore: 0,
     // hoops: makes, attempts, swishes and the best shootout score
     hoopsMakes: 0, hoopsAttempts: 0, hoopsSwishes: 0, bestHoopsScore: 0, bestHoopsStreak: 0,
+    // the best contest per difficulty; an Easy run never touches the Hard best
+    bestHoopsScoreEasy: 0, bestHoopsScoreHard: 0,
     // golf: one long office hole
     golfRounds: 0, golfStrokes: 0, bestGolfStrokes: 0, bestGolfRelative: 0, golfBirdies: 0,
     // hockey: exact table sport
@@ -398,7 +400,15 @@ export async function recordMatch(acc, sport, result) {
     s.hoopsMakes += makes;
     s.hoopsAttempts += attempts;
     s.hoopsSwishes += swishes;
-    s.bestHoopsScore = Math.max(s.bestHoopsScore, score);
+    // Easy (shoot only) and Hard (grab and shoot) keep separate bests. The
+    // legacy best predates Easy: the old contest was grab-and-shoot, so it
+    // stays a Hard number. A result without a difficulty is Hard.
+    if (result.difficulty === 'easy') {
+      s.bestHoopsScoreEasy = Math.max(s.bestHoopsScoreEasy || 0, score);
+    } else {
+      s.bestHoopsScoreHard = Math.max(s.bestHoopsScoreHard || 0, score);
+      s.bestHoopsScore = Math.max(s.bestHoopsScore, score);
+    }
     s.bestHoopsStreak = Math.max(s.bestHoopsStreak, bestStreak);
     s.pointsWon += score;
     s.wins += won ? 1 : 0;
@@ -493,6 +503,11 @@ export async function recordMatch(acc, sport, result) {
   };
 }
 
+/** A Hard best, including the grab-and-shoot best recorded before Easy existed. */
+function hoopsHard(s) {
+  return Math.max(s.bestHoopsScoreHard || 0, s.bestHoopsScore || 0);
+}
+
 export async function leaderboard(sport = 'tennis', limit = 10) {
   const data = await db();
   // Tennis ranks on games won; flight ranks on the best run, which is the only
@@ -507,8 +522,11 @@ export async function leaderboard(sport = 'tennis', limit = 10) {
         played: s.played,
         bestStreak: s.bestStreak,
         bestScore: sport === 'isles' ? (s.bestIslesScore || 0)
-          : sport === 'hoops' ? (s.bestHoopsScore || 0)
+          : sport === 'hoops' ? hoopsHard(s)
             : (s.bestScore || 0),
+        // Hoops ranks on Hard; Easy is shown beside it, never mixed into it.
+        bestHard: sport === 'hoops' ? hoopsHard(s) : undefined,
+        bestEasy: sport === 'hoops' ? (s.bestHoopsScoreEasy || 0) : undefined,
         rings: sport === 'isles' ? (s.islesRings || 0)
           : sport === 'hoops' ? (s.hoopsSwishes || 0)
             : (s.rings || 0),
@@ -520,14 +538,14 @@ export async function leaderboard(sport = 'tennis', limit = 10) {
           : sport === 'isles'
             ? (s.bestIslesScore || 0)
             : sport === 'hoops'
-              ? (s.bestHoopsScore || 0)
+              ? hoopsHard(s)
               : sport === 'race'
                 ? (s.wins || 0) * 10 + (s.podiums || 0) * 3
                 : s.wins,
       };
     })
     .filter((r) => r.played > 0)
-    .sort((a, b) => b.rank - a.rank || b.bestStreak - a.bestStreak)
+    .sort((a, b) => b.rank - a.rank || (b.bestEasy || 0) - (a.bestEasy || 0) || b.bestStreak - a.bestStreak)
     .slice(0, Math.max(1, Math.min(25, limit)));
   return rows;
 }

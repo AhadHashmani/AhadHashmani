@@ -421,7 +421,8 @@ function renderStats() {
       ['Best landing', isles && isles.bestLanding ? `${isles.bestLanding}%` : '—'],
     ]),
     group('Paper Hoops', [
-      ['Best 3-point contest', hoops ? hoops.bestHoopsScore || 0 : 0],
+      ['Best contest · Easy', hoops ? hoops.bestHoopsScoreEasy || 0 : 0],
+      ['Best contest · Hard', hoops ? Math.max(hoops.bestHoopsScoreHard || 0, hoops.bestHoopsScore || 0) : 0],
       ['Makes', hoops ? hoops.hoopsMakes || 0 : 0],
       ['Swishes', hoops ? hoops.hoopsSwishes || 0 : 0],
       ['Best streak', hoops ? `×${hoops.bestHoopsStreak || 0}` : '×0'],
@@ -497,7 +498,7 @@ async function loadTable(sport = tableSport) {
     el.innerHTML = rows.map((r, i) => `<li>
         <b>${i + 1}</b>
         <span class="pt-name">${r.handle}</span>
-        <span class="pt-val">${tableSport === 'flight' || tableSport === 'isles' || tableSport === 'hoops' ? `${r.bestScore} pts` : tableSport === 'race' ? `${r.wins}W · ${r.podiums}P` : `${r.wins}W`}</span>
+        <span class="pt-val">${tableSport === 'hoops' ? `Hard ${r.bestHard ?? r.bestScore} · Easy ${r.bestEasy ?? 0}` : tableSport === 'flight' || tableSport === 'isles' ? `${r.bestScore} pts` : tableSport === 'race' ? `${r.wins}W · ${r.podiums}P` : `${r.wins}W`}</span>
       </li>`).join('');
   } catch {
     /* the table is decoration: a failed fetch must never break the lobby */
@@ -1042,6 +1043,9 @@ function stopHockey() {
 function finishHoops(summary) {
   const players = summary.players || [];
   const two = players.length > 1;
+  // Easy and Hard bests are kept apart; every result names its difficulty.
+  const difficulty = summary.difficulty === 'easy' ? 'easy' : 'hard';
+  const levelLabel = difficulty === 'easy' ? 'Easy · Shoot only' : 'Hard · Grab and shoot';
   const winner = players[summary.winner] || players[0];
   const seats = players.map((player, index) => {
     const draw = Boolean(summary.tie);
@@ -1057,6 +1061,7 @@ function finishHoops(summary) {
         bestStreak: player.bestStreak,
         pointsWon: player.score,
         duration: summary.duration,
+        difficulty,
       },
     };
   });
@@ -1068,8 +1073,9 @@ function finishHoops(summary) {
     swishes: summary.swishes,
     bestStreak: summary.bestStreak,
     duration: summary.duration,
+    difficulty,
   };
-  state.socket?.emit('match:end', { sport: 'hoops', result: base, seats });
+  state.socket?.emit('match:end', { sport: 'hoops', result: base, seats, difficulty });
 
   const saved = state.profile || state.phones.some((p) => p.handle)
     ? 'Contest saved to the logged-in locker.'
@@ -1130,6 +1136,7 @@ function finishHoops(summary) {
       <div class="result-athlete"><canvas id="result-avatar" aria-hidden="true"></canvas></div>
       <p class="eyebrow">${eyebrow}</p>
       <h2>${headline}</h2>
+      <p class="hoops-result-level" data-difficulty="${difficulty}">${levelLabel}</p>
       <p class="scoreline">${scoreline}</p>
       ${expired
         ? `<p class="hoops-end-reason"><b>Time expired</b><span>${clockLeft.toFixed(1)}s on the clock</span></p>`

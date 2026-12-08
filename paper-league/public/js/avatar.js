@@ -19,7 +19,7 @@ import {
   defaultAthletePose, solveAthleteSkeleton, RIG_PROPS,
 } from '../shared/athlete-rig.js';
 import {
-  ATHLETE_ACTIONS, sampleAction, sampleActionProgress, hoopsShotProgress,
+  ATHLETE_ACTIONS, sampleAction, sampleActionProgress, hoopsShotProgress, hoopsReachPose, blendPose,
 } from '../shared/athlete-motion.js';
 
 export const PALETTES = [
@@ -480,6 +480,8 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
   return {
     racketFace: animated.racket ? { x: face.x * mx, y: face.y + lift } : null,
     ball: ballAt ? { x: ballAt.x * mx, y: ballAt.y + lift } : null,
+    // Where a ball would sit on the shooting palm, held or not (a pickup reach).
+    grip: { x: (leftHanded ? sk.ballL : sk.ball).x * mx, y: (leftHanded ? sk.ballL : sk.ball).y + lift },
     ballRadius: ballR,
     fingertips: { x: tips.x * mx, y: tips.y + lift },
     soleL: { x: sk.soleL.x * mx, y: sk.soleL.y + lift },
@@ -1175,11 +1177,20 @@ export function hoopsPose({
   ball = null,
   ballPainter = null,
   slot = 0,
+  reach = 0,
+  reachTarget = null,
+  hand = 'right',
+  settle = 0,
 } = {}) {
   // A held ball never plays past the set point, and the follow-through starts
   // at the snap on the frame the session accepts the release (see
-  // hoopsShotProgress in shared/athlete-motion.js).
-  const clip = sampleActionProgress('hoopsShot', hoopsShotProgress({ held, gather, lift, follow }));
+  // hoopsShotProgress in shared/athlete-motion.js). `settle` blends a fresh
+  // follow-through into the held gather pose, so a pickup that lands while the
+  // arm is still up does not pop it down.
+  let clip = sampleActionProgress('hoopsShot', hoopsShotProgress({ held, gather, lift, follow }));
+  if (settle > 0 && settle < 1) {
+    clip = blendPose(sampleActionProgress('hoopsShot', hoopsShotProgress({ follow })), clip, settle);
+  }
   const pose = {
     ...defaultPose(),
     ...clip,
@@ -1200,6 +1211,9 @@ export function hoopsPose({
     pose.elbowL = 1.85;
     pose.wristL = -0.16;
   }
+  // A rack pickup: the shooting hand travels to the rack ball (rig units).
+  const reaching = reach > 0 && reachTarget;
+  if (reaching) Object.assign(pose, hoopsReachPose(pose, reachTarget, reach, { side: hand === 'left' ? -1 : 1 }));
   if (sidestep > 0) {
     const side = sampleActionProgress('sidestep', sidestep);
     pose.hipSway = (pose.hipSway || 0) + (side.hipSway || 0);
@@ -1207,18 +1221,25 @@ export function hoopsPose({
     pose.liftL = Math.max(pose.liftL || 0, side.liftL || 0);
     pose.crouch = Math.max(pose.crouch || 0, side.crouch || 0);
   }
+  // A reaction to the last ball never takes the arms off the next one: with a
+  // ball in hand (or a pickup under way) only the head and knees react.
+  const armsFree = !held && !reaching;
   if (miss > 0) {
     const reaction = sampleActionProgress('miss', miss);
-    pose.armR = reaction.armR;
-    pose.armL = reaction.armL;
-    pose.lean = reaction.lean;
+    if (armsFree) {
+      pose.armR = reaction.armR;
+      pose.armL = reaction.armL;
+      pose.lean = reaction.lean;
+    }
     pose.head = reaction.head;
     pose.crouch = Math.max(pose.crouch, reaction.crouch || 0);
   }
   if (celebrate > 0) {
     const cheer = sampleActionProgress('swish', celebrate);
-    pose.armR = cheer.armR;
-    pose.armL = cheer.armL;
+    if (armsFree) {
+      pose.armR = cheer.armR;
+      pose.armL = cheer.armL;
+    }
     pose.head = cheer.head;
     pose.crouch = Math.max(pose.crouch, cheer.crouch || 0);
   }

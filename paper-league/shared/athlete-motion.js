@@ -10,6 +10,8 @@
  * after import. No DOM, no timers: the renderer asks for a pose at time t.
  */
 
+import { ATHLETE_PARTS, RIG_BODY, RIG_HAND, RIG_PROPS } from './athlete-rig.js';
+
 const track = (points) => points.map(([time, value]) => [Number(time), Number(value)]);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -63,12 +65,16 @@ export const ATHLETE_ACTIONS = {
     loop: false,
     beats: { load: 0.28, snap: 0.51, settle: 1.05 },
     tracks: {
-      crouch: track([[0, 0.16], [0.28, 0.42], [0.44, 0.12], [0.55, 0.02], [0.78, 0.08], [1.05, 0.2], [1.25, 0.2]]),
-      jump: track([[0, 0], [0.32, 0], [0.46, 0.09], [0.58, 0.13], [0.78, 0.05], [1.05, 0], [1.25, 0]]),
+      // The knees stay loaded through the raise (load → set) and only drive on
+      // the snap, so the legs and the release read as one motion.
+      crouch: track([[0, 0.16], [0.28, 0.42], [0.46, 0.4], [0.51, 0.32], [0.56, 0.02], [0.78, 0.08], [1.05, 0.2], [1.25, 0.2]]),
+      jump: track([[0, 0], [0.51, 0], [0.57, 0.1], [0.64, 0.13], [0.8, 0.05], [1.05, 0], [1.25, 0]]),
       lean: track([[0, 0.1], [0.28, 0.2], [0.51, -0.02], [0.72, 0.05], [1.05, 0.1], [1.25, 0.1]]),
-      armR: track([[0, 0.05], [0.28, 0.24], [0.4, -0.16], [0.51, -0.2], [0.66, -0.28], [1.05, -0.18], [1.25, -0.18]]),
-      elbowR: track([[0, 0.72], [0.28, 1.08], [0.4, 2.35], [0.51, 2.7], [0.6, 2.9], [0.78, 1.1], [1.05, 0.42], [1.25, 0.42]]),
-      wristR: track([[0, -0.12], [0.4, 0.45], [0.55, -0.55], [0.68, -0.2], [1.25, 0]]),
+      // Follow-through: the elbow rises past the head and the arm finishes
+      // straight up toward the rim with the wrist flexed, then drops outside.
+      armR: track([[0, 0.05], [0.28, 0.24], [0.4, -0.16], [0.51, -0.2], [0.555, 2.5], [0.8, 2.56], [1.05, -0.18], [1.25, -0.18]]),
+      elbowR: track([[0, 0.72], [0.28, 1.08], [0.4, 2.35], [0.51, 2.7], [0.555, 0.5], [0.8, 0.42], [1.05, 0.42], [1.25, 0.42]]),
+      wristR: track([[0, -0.12], [0.4, 0.45], [0.51, 0.4], [0.56, -1.05], [0.8, -0.95], [1.05, -0.2], [1.25, 0]]),
       armL: track([[0, 0.5], [0.28, 0.7], [0.4, 0.1], [0.55, -0.02], [0.78, 0.35], [1.25, 0.35]]),
       elbowL: track([[0, 0.8], [0.28, 1.1], [0.4, 2.2], [0.55, 2.5], [0.78, 0.6], [1.25, 0.4]]),
       head: track([[0, 0], [0.4, -0.02], [0.55, -0.08], [0.8, 0], [1.25, 0]]),
@@ -259,6 +265,79 @@ export function hoopsShotProgress({ held = false, gather = 0, lift = 0, follow =
   // Linear, so the gooseneck holds high for the first ~0.2 s before the arm folds.
   if (follow < 0.82) return SNAP + clamp(follow / 0.82, 0, 1) * (SETTLE - SNAP);
   return SETTLE + clamp((follow - 0.82) / 0.4, 0, 1) * (1 - SETTLE);
+}
+
+/**
+ * Two-bone reach for the shooting arm, in rig units (metres, +y up). Returns
+ * the arm, elbow and wrist channels that put the ball's centre — palm plus the
+ * palm normal × grip, exactly as solveAthleteSkeleton attaches it — on
+ * `target`. The elbow bends up and out; the hand comes in palm-first with the
+ * fingers down, so the contact reads from behind. A target out of reach gets
+ * the straightest arm pointing at it.
+ */
+export function reachArmChannels(shoulder, target, { ballRadius = RIG_PROPS.basketball } = {}) {
+  const dir = (a) => ({ x: Math.sin(a), y: -Math.cos(a) });
+  const L1 = ATHLETE_PARTS.UpperArmR.length;
+  const L2 = ATHLETE_PARTS.ForearmR.length;
+  // Fingers mostly down, slightly out: the ball sits on the palm side (+90°).
+  const wrist = 0.15;
+  const toBall = dir(wrist + Math.PI * 0.5);
+  const toPalm = dir(wrist);
+  const hand = {
+    x: target.x - toBall.x * ballRadius * RIG_HAND.grip - toPalm.x * RIG_HAND.palm,
+    y: target.y - toBall.y * ballRadius * RIG_HAND.grip - toPalm.y * RIG_HAND.palm,
+  };
+  const dx = hand.x - shoulder.x;
+  const dy = hand.y - shoulder.y;
+  const d = clamp(Math.hypot(dx, dy), Math.abs(L1 - L2) + 0.01, L1 + L2 - 0.002);
+  const towards = Math.atan2(dx, -dy);
+  const atShoulder = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+  const atHand = Math.acos(clamp((L2 * L2 + d * d - L1 * L1) / (2 * L2 * d), -1, 1));
+  // Elbow up and out for a low ball; a ball near shoulder height would put
+  // that elbow over the head, so it drops under the reach instead.
+  const up = Math.cos(towards + atShoulder) > -0.18;
+  const armR = up ? towards + atShoulder : towards - atShoulder;
+  const forearm = up ? towards - atHand : towards + atHand;
+  return { armR, elbowR: forearm - armR, wristR: wrist - forearm, hand };
+}
+
+/** Where solveAthleteSkeleton puts the shooting shoulder for a pose. */
+export function shootingShoulder(pose = {}, side = 1) {
+  const lean = Number(pose.lean) || 0;
+  const hipX = (Number(pose.hipSway) || 0) + lean * 0.05;
+  const hipY = RIG_BODY.hipHeight - (Number(pose.crouch ?? 0.08)) * 0.22 + (Number(pose.hipY) || 0) + (Number(pose.jump) || 0);
+  return {
+    x: hipX + lean * 0.12 + (Number(pose.twist) || 0) * 0.025 + side * RIG_BODY.shoulderSpread,
+    y: hipY + 0.47 + 0.015,
+  };
+}
+
+/**
+ * Layer a rack pickup over a Hoops pose. `amount` 0..1 is how far the reach
+ * has gone: the knees bend, the chest leans to the rack and the shooting hand
+ * travels to the ball. At 1 the ball centre the rig draws is the rack ball.
+ */
+export function hoopsReachPose(pose, target, amount, { side = 1 } = {}) {
+  const k = clamp(Number(amount) || 0, 0, 1);
+  if (!target || k <= 0) return pose;
+  const e = k * k * (3 - 2 * k);
+  // Lean toward the ball, whichever hand is reaching for it.
+  const toward = target.x >= 0 ? 1 : -1;
+  const body = {
+    ...pose,
+    crouch: lerp(pose.crouch ?? 0.08, Math.max(pose.crouch ?? 0.08, 0.5), e),
+    lean: lerp(pose.lean ?? 0.02, 0.22 * toward, e),
+    hipSway: (pose.hipSway || 0) + 0.03 * toward * e,
+    jump: lerp(pose.jump || 0, 0, e),
+  };
+  const arm = reachArmChannels(shootingShoulder(body, side), target);
+  return {
+    ...body,
+    armR: lerp(pose.armR ?? -0.16, arm.armR, e),
+    elbowR: lerp(pose.elbowR ?? 0.36, arm.elbowR, e),
+    wristR: lerp(pose.wristR ?? 0, arm.wristR, e),
+    head: lerp(pose.head || 0, 0.12, e),
+  };
 }
 
 /** Blend two sampled poses, useful for split-step → swing hand-offs. */

@@ -292,7 +292,7 @@
 
   <!-- ── paper hoops ───────────────────────────────────────────────────── -->
   <section id="view-hoops" class="view hoops" hidden>
-    <canvas id="hoops-canvas" role="img" tabindex="0" aria-label="Paper Hoops basketball court. Calibrate your phone grip, dip to grab a ball, raise the phone and snap your wrist in the release window.">Paper Hoops: a phone-motion three-point contest. Five racks, two deep Splash Shots, twenty-seven attempts and sixty seconds.</canvas>
+    <canvas id="hoops-canvas" role="img" tabindex="0" aria-label="Paper Hoops basketball court. Calibrate your phone grip; on Hard dip to grab a ball. Raise the phone and snap your wrist in the release window.">Paper Hoops: a phone-motion three-point contest. Five racks, two deep Splash Shots, twenty-seven attempts and sixty seconds.</canvas>
     <div class="hoops-grade" aria-hidden="true"></div>
     <div class="hoops-grain" aria-hidden="true"></div>
 
@@ -327,7 +327,7 @@
       <div class="hoops-start-card">
         <p class="eyebrow">The three-point contest</p>
         <h2 id="hoops-title">Five racks. <br /><em>Twenty-seven balls.</em></h2>
-        <p class="fine">A phone-motion three-point contest. Calibrate your grip, then dip toward the rack to grab. Raise the phone and snap your wrist in the clean window. No aim cursor, no fire button.</p>
+        <p class="fine">A phone-motion three-point contest. Calibrate your grip, pick Easy or Hard, then raise the phone and snap your wrist in the clean window. No aim cursor, no fire button.</p>
         <div class="hoops-rules">
           <span><b>27</b> attempts</span>
           <span><b>5</b> racks + <b>2</b> splash</span>
@@ -402,15 +402,21 @@
               </g>
               <g opacity=".86">
                 <rect x="222" y="140" width="112" height="22" rx="7" fill="#22263c" opacity=".9" />
-                <text x="278" y="155" fill="#ffc94d" font-family="Baloo 2, sans-serif" font-size="8" font-weight="900" text-anchor="middle">DIP · RAISE · SNAP</text>
+                <text class="hard-only" x="278" y="155" fill="#ffc94d" font-family="Baloo 2, sans-serif" font-size="8" font-weight="900" text-anchor="middle">DIP · RAISE · SNAP</text>
+                <text class="easy-only" x="278" y="155" fill="#ffc94d" font-family="Baloo 2, sans-serif" font-size="8" font-weight="900" text-anchor="middle">RAISE · SNAP</text>
               </g>
             </svg>
           </div>
           <div class="hoops-tut-steps">
             <span><b>1</b> Hold still; the comfortable grip locks</span>
-            <span><b>2</b> Dip down and out, then lift the ball</span>
+            <span><b>2</b> <i class="hard-only">Dip down and out to grab, then lift</i><i class="easy-only">Your athlete picks up each ball; just raise the phone</i></span>
             <span><b>3</b> Snap the wrist through the gold window</span>
           </div>
+        </div>
+        <div class="hoops-level">
+          <p class="eyebrow">Difficulty <span class="hoops-level-keys">E · H</span></p>
+          <div id="hoops-difficulty" class="hoops-level-picker" role="group" aria-label="Difficulty"></div>
+          <p class="fine" id="hoops-level"></p>
         </div>
         <div class="hoops-money">
           <p class="eyebrow">Choose your Money Rack</p>
@@ -419,7 +425,7 @@
         </div>
         <div id="hoops-roster" class="hoops-roster"></div>
         <button id="hoops-start-btn" class="hoops-start-btn">START PRACTICE</button>
-        <p class="fine hoops-keys">Connect a phone from the lobby's controller link to enable START. Three untimed practice shots, then GO. Phone only during the round: dip to grab, raise, snap. RESET on the phone recalibrates your grip. Keyboard starts only — it cannot shoot.</p>
+        <p class="fine hoops-keys">Connect a phone from the lobby's controller link to enable START. Three untimed practice shots, then GO. Phone only during the round: Easy raises and snaps; Hard dips to grab, raises, snaps. E or H picks the difficulty; RESET on the phone recalibrates your grip. Keyboard picks and starts only — it cannot shoot.</p>
       </div>
     </div>
   </section>

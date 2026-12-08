@@ -84,6 +84,30 @@ export const BALL_TYPES = {
   },
 };
 
+/**
+ * Two ways to play the same contest. The clock, racks, Splash stations, ball
+ * values and the release judgement are identical; only the pickup differs.
+ * Each keeps its own best score, so the two are never compared.
+ */
+export const HOOPS_DIFFICULTIES = {
+  easy: {
+    id: 'easy', label: 'EASY', name: 'Shoot only',
+    cue: 'RAISE · SNAP',
+    blurb: 'Your athlete picks up every ball. Raise the phone and snap.',
+    autoPickup: true,
+  },
+  hard: {
+    id: 'hard', label: 'HARD', name: 'Grab and shoot',
+    cue: 'DIP · RAISE · SNAP',
+    blurb: 'Dip to grab from the rack, then raise and snap in one motion.',
+    autoPickup: false,
+  },
+};
+
+export function normalizeDifficulty(value) {
+  return value === 'easy' ? 'easy' : 'hard';
+}
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -281,7 +305,10 @@ export class HoopsSession {
     practiceShots = HOOPS.practiceShots,
     onEvent = () => {},
     practice = true,
+    difficulty = 'hard',
   } = {}) {
+    // Chosen on the start card before the round; a rematch keeps it.
+    this.difficulty = normalizeDifficulty(difficulty);
     const list = (Array.isArray(players) ? players : []).slice(0, 2);
     this.players = (list.length ? list : [{ slot: 0, name: 'You' }]).map((p, i) => ({
       slot: Number.isInteger(p.slot) ? p.slot : i,
@@ -401,7 +428,9 @@ export class HoopsSession {
       active: this.active,
       practice: this.practiceLeft,
       moneyRack: this.moneyRack,
+      difficulty: this.difficulty,
     });
+    this.autoPickup();
   }
 
   /**
@@ -425,7 +454,70 @@ export class HoopsSession {
     this.pacing.roundStart = this.clock;
     if (this.active?.stations?.[0]) this.active.stations[0].reached = true;
     this.onEvent({ type: 'go', active: this.active, timeLeft: this.timeLeft });
+    this.autoPickup();
     return this;
+  }
+
+  get autoPickupOn() {
+    return HOOPS_DIFFICULTIES[this.difficulty].autoPickup;
+  }
+
+  /**
+   * Easy: the athlete picks the next ball up by itself, the instant one is
+   * legal. The ball is in the hand in the rules straight away; the renderer's
+   * reach-and-carry is drawing only, so it can never hold up a valid shot.
+   */
+  autoPickup() {
+    if (!this.autoPickupOn || !this.canGrab) return null;
+    return this.grab(this.active.slot, { auto: true });
+  }
+
+  /** Easy or Hard. Locked once practice starts; a rematch reopens it. */
+  setDifficulty(value) {
+    if (this.state !== 'ready') return false;
+    this.difficulty = normalizeDifficulty(value);
+    this.onEvent({ type: 'difficulty', difficulty: this.difficulty });
+    return true;
+  }
+
+  /**
+   * Apply one HoopsMotion reading for a seat. This is the whole gesture →
+   * rules hand-off, shared by the screen and the headless gesture study:
+   * arming marks the end of the idle wait, a grab takes a rack ball (Hard
+   * only; Easy is handed one), a lift opens the window, a release fires.
+   * `clockLeft` is the host clock at the packet's arrival, which can be past
+   * the horn before the next frame's update() notices.
+   */
+  input(slot, reading, { clockLeft = this.timeLeft } = {}) {
+    if (!reading || slot !== this.active?.slot) return null;
+    if (reading.arming) this.gesture(slot);
+    if (reading.grab) {
+      if (this.autoPickupOn) return null;
+      const grabbed = this.grab(slot);
+      return grabbed ? { type: 'grab', event: grabbed } : null;
+    }
+    if (reading.lift) {
+      const lifted = this.lift(slot);
+      return lifted ? { type: 'lift', event: lifted } : null;
+    }
+    if (reading.release) {
+      // A packet that lands after the horn is refused before it can open a
+      // flight; a refused release never strands an invisible ball either.
+      if (this.state === 'running' && clockLeft <= 0) {
+        this.dropHeld(slot);
+        return { type: 'reject', reason: 'horn' };
+      }
+      const event = this.release(slot, { timing: reading.release.timing, power: 0.66 });
+      if (!event) {
+        this.dropHeld(slot);
+        return { type: 'reject', reason: 'not-lifting' };
+      }
+      return { type: 'shot', event };
+    }
+    if (reading.reset) {
+      return this.lower(slot) ? { type: 'lower' } : null;
+    }
+    return null;
   }
 
   get active() {
@@ -479,6 +571,8 @@ export class HoopsSession {
     this.phaseUntil = 0;
     this.takenAtStation[this.station] = Math.max(0, this.takenAtStation[this.station] - 1);
     this.onEvent({ type: 'drop', slot: this.active.slot, station, ball });
+    // Easy never stands empty-handed: the same rack ball comes straight back.
+    this.autoPickup();
     return ball;
   }
 
@@ -520,7 +614,7 @@ export class HoopsSession {
   }
 
   /** Pick a ball off the rack. The rack visibly loses it now, not at release. */
-  grab(slot = this.active?.slot) {
+  grab(slot = this.active?.slot, { auto = false } = {}) {
     if (!this.canGrab) return null;
     if (slot !== this.active?.slot) return null;
     // Read the real wait at the one instant the next ball is in hand. The
@@ -579,6 +673,7 @@ export class HoopsSession {
       practice,
       phase: 'held',
       timeLeft: this.timeLeft,
+      auto,
     };
     this.onEvent(event);
     return event;
@@ -693,7 +788,9 @@ export class HoopsSession {
       pending: this.pending.length,
     };
     this.onEvent(event);
+    // The next pickup is legal at once, while this ball is still flying.
     if (practice && this.practiceLeft <= 0) this.beginContest();
+    else this.autoPickup();
     return event;
   }
 
@@ -881,6 +978,7 @@ export class HoopsSession {
       timeLeft: Math.round(this.timeLeft * 10) / 10,
       accuracy: this.totalAttempts ? this.totalMakes / this.totalAttempts : 0,
       moneyRack: this.moneyRack,
+      difficulty: this.difficulty,
       maxPoints: this.maxPoints,
       maxShots: this.maxShots,
       stations: this.players[0]?.stations || [],
@@ -922,8 +1020,9 @@ export class HoopsSession {
         ? `PRACTICE · ${Math.max(0, this.practiceLeft)} SHOTS LEFT`
         : `${Math.ceil(this.timeLeft)}s · ${this.stationData.label}`,
       detail: practice
-        ? 'DIP TO GRAB'
+        ? (this.autoPickupOn ? 'RAISE & SNAP' : 'DIP TO GRAB')
         : `${this.shotsLeft}/${this.maxShots} balls · ${this.active?.makes ?? 0}/${this.active?.attempts ?? 0} makes${ball ? ` · ${ball.label} HELD` : ''}`,
+      difficulty: this.difficulty,
       progress: practice ? 1 : this.timeLeft / this.duration,
       turn: this.active?.slot ?? 0,
       players: this.players.length,

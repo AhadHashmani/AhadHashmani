@@ -16,6 +16,15 @@
  * Contact:    docs/captures/hoops-<label>-<viewport>.jpg    (one sheet per viewport)
  * Hand probe: shots/hoops/<label>/hand-probe.json (palm vs ball distance per beat)
  *
+ *   node tools/capture-hoops-sequence.mjs <label> --stations
+ *
+ * sweeps the camera instead: all seven stations, each framed at the set point
+ * (hand, ball and rack) and mid-flight (release arc and rim), one sheet per
+ * viewport at docs/captures/hoops-<label>-stations-<viewport>.jpg.
+ *
+ * --difficulty=easy|hard picks the mode (default hard: the hand visibly goes
+ * to the rack on the grab beat). Easy is handed each ball by the rules.
+ *
  * Uses the installed Microsoft Edge (channel "msedge"); set PW_CHANNEL=chrome
  * or PW_EXECUTABLE=/path/to/chromium to use another browser.
  */
@@ -26,7 +35,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LABEL = (process.argv[2] || 'current').replace(/[^a-z0-9_-]/gi, '');
+const LABEL = (process.argv.slice(2).find((a) => !a.startsWith('--')) || 'current').replace(/[^a-z0-9_-]/gi, '');
+const STATIONS_SWEEP = process.argv.includes('--stations');
+const DIFFICULTY = (process.argv.find((a) => a.startsWith('--difficulty='))?.split('=')[1]) === 'easy' ? 'easy' : 'hard';
 const PORT = Number(process.env.CAPTURE_PORT) || 3931;
 
 const VIEWPORTS = {
@@ -71,12 +82,12 @@ function startServer() {
 
 /** Runs in the page: build the game, freeze its loop, expose a stepper. */
 async function setupPage(page) {
-  await page.evaluate(async () => {
+  await page.evaluate(async (difficulty) => {
     const { HoopsGame } = await import('/js/hoops.js');
     document.querySelectorAll('.view').forEach((v) => { v.hidden = true; });
     document.getElementById('view-hoops').hidden = false;
     const canvas = document.getElementById('hoops-canvas');
-    const game = new HoopsGame({ canvas, socket: null, hasPhone: true, onEnd() {} });
+    const game = new HoopsGame({ canvas, socket: null, hasPhone: true, difficulty, onEnd() {} });
     cancelAnimationFrame(game.frame);
     game.loop = () => {};
     game.sfx = new Proxy({}, { get: () => () => {} });
@@ -97,7 +108,7 @@ async function setupPage(page) {
       const station = this.visualStation();
       const feet = this.project({ x: station.x, y: 0, z: station.z });
       if (feet) {
-        const s = feet.s * (this.w > 700 ? (this.players.length > 1 ? 0.62 : 0.68) : 0.92);
+        const s = feet.s;
         const dpr = this.dpr || 1;
         const map = (x, y) => ({ x: (m.a * x + m.c * y + m.e) / dpr, y: (m.b * x + m.d * y + m.f) / dpr });
         const a = map(feet.x - s * 1.0, feet.y - s * 2.3);
@@ -124,28 +135,57 @@ async function setupPage(page) {
           game.render();
         }
       },
+      // The session's own events drive the renderer (grab, lift, shot), the
+      // same path a phone's reading takes through session.input().
       act(name) {
         const s = game.session;
         const slot = s.active?.slot ?? 0;
         if (name === 'grab') {
+          if (s.heldBall) return; // Easy: the rules already handed it over
           s.gesture(slot);
-          const grabbed = s.grab(slot);
-          if (!grabbed) throw new Error('grab refused');
-          game.heldBall = grabbed.ball;
-          game.grabAt = game.time;
-          game.liftAt = 0;
+          if (!s.grab(slot)) throw new Error('grab refused');
         } else if (name === 'lift') {
-          s.lift(slot);
-          game.liftAt = game.time;
+          if (!s.lift(slot)) throw new Error('lift refused');
         } else if (name === 'release') {
-          // The accepted snap, exactly as onMotion() applies it.
-          const event = s.release(slot, { timing: 0, power: 0.66 });
-          if (!event) throw new Error('release refused');
-          game.heldBall = null;
-          game.liftAt = 0;
-          game.shotAt = game.time;
-          game.beginFlight(event);
+          if (!s.release(slot, { timing: 0, power: 0.66 })) throw new Error('release refused');
         }
+      },
+      /** Stand at a station with a fresh rack and a settled camera. */
+      goto(index) {
+        const s = game.session;
+        // A live round with a mid-round clock; one release per station never
+        // empties a rack, so the station only changes here.
+        s.state = 'running';
+        s.practiceLeft = 0;
+        s.timeLeft = 42;
+        s.shotsThisRound = 0;
+        s.station = index;
+        s.shotsAtStation = 0;
+        s.takenAtStation = s.takenAtStation.map(() => 0);
+        s.heldBall = null;
+        s.phase = 'ready';
+        s.pending = [];
+        game.flights = [];
+        game.heldBall = null;
+        game.travel = null;
+        game.sidestep = null;
+        game.celebration = null;
+        game.missReaction = null;
+        game.shotAt = 0;
+        game.liftAt = 0;
+        game.pickup = null;
+        game.reachLevel = 0;
+        game.reachShown = 0;
+        game.netSnap = null;
+        s.autoPickup();
+        const pose = game.cameraPose(game.station());
+        game.camX = pose.x;
+        game.camY = pose.y;
+        game.camZ = pose.z;
+        game.camVX = 0;
+        game.camVZ = 0;
+        game.camTargetY = pose.targetY;
+        game.introT = 0;
       },
       probe() {
         // Where the rig says the palm is, and where the ball is drawn this frame.
@@ -163,7 +203,7 @@ async function setupPage(page) {
         };
       },
     };
-  });
+  }, DIFFICULTY);
 }
 
 async function main() {
@@ -194,6 +234,43 @@ async function main() {
       await page.waitForTimeout(1500);
       const files = [];
       probes[name] = [];
+      if (STATIONS_SWEEP) {
+        // Two frames per station: the set point (hand, ball, rack) and the
+        // ball near the top of its arc (release arc and rim).
+        for (let index = 0; index < 7; index += 1) {
+          for (const beat of ['set', 'arc']) {
+            const label = await page.evaluate(({ index, beat }) => {
+              const c = window.__capture;
+              if (beat === 'set') {
+                c.goto(index);
+                c.step(0.5);
+                c.act('grab');
+                c.step(0.3);
+                c.act('lift');
+                c.step(0.3);
+              } else {
+                c.act('release');
+                c.step(0.42);
+              }
+              return c.game.station().short;
+            }, { index, beat });
+            const id = `${index + 1}-${label}-${beat}`;
+            const file = path.join(dir, `station-${id}.png`);
+            await page.locator('#hoops-canvas').screenshot({ path: file });
+            files.push({ id, file });
+          }
+        }
+        if (errors.length) throw new Error(`page errors in ${name}:\n${errors.join('\n')}`);
+        await context.close();
+        // Portrait: one row of set points over one row of arcs. Desktop: one
+        // station per row, set point beside its arc.
+        const sheet = name === 'portrait'
+          ? [...files.filter((f) => f.id.endsWith('set')), ...files.filter((f) => f.id.endsWith('arc'))]
+          : files;
+        await contactSheet(browser, `stations-${name}`, vp, sheet, name === 'portrait' ? 7 : 2, name === 'portrait' ? 190 : 440);
+        console.log(`${name}: ${files.length} station frames → ${path.relative(ROOT, dir)}`);
+        continue;
+      }
       for (const beat of BEATS) {
         await page.evaluate(({ act, at }) => {
           if (act && act !== 'ready') window.__capture.act(act);
@@ -213,7 +290,7 @@ async function main() {
       await contactSheet(browser, `${name}-athlete`, { width: 2, height: 2.7 }, files.map((f) => ({ id: f.id, file: f.crop || f.file })), 9);
       console.log(`${name}: ${files.length} frames → ${path.relative(ROOT, dir)}`);
     }
-    fs.writeFileSync(path.join(ROOT, 'shots', 'hoops', LABEL, 'hand-probe.json'), `${JSON.stringify(probes, null, 2)}\n`);
+    if (!STATIONS_SWEEP) fs.writeFileSync(path.join(ROOT, 'shots', 'hoops', LABEL, 'hand-probe.json'), `${JSON.stringify(probes, null, 2)}\n`);
   } finally {
     await browser.close();
     server.kill();
@@ -221,9 +298,9 @@ async function main() {
 }
 
 /** One labelled sheet per viewport, so before/after compare at a glance. */
-async function contactSheet(browser, name, vp, files, columns = null) {
+async function contactSheet(browser, name, vp, files, columns = null, width = null) {
   const cols = columns || (name === 'portrait' ? 5 : 3);
-  const cellW = columns ? 150 : name === 'portrait' ? 260 : 420;
+  const cellW = width || (columns ? 150 : name === 'portrait' ? 260 : 420);
   const cellH = Math.round(cellW * (vp.height / vp.width));
   const cells = files.map(({ id, file }) => {
     const data = fs.readFileSync(file).toString('base64');

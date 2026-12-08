@@ -36,6 +36,8 @@ let calOffset = 0;
 let profileCache = null;
 let formLabel = 'DART';
 let heldItem = null;
+// Paper Hoops difficulty, as the TV's start card last announced it.
+let hoopsLevel = 'easy';
 let dragTilt = null;
 let shot = localStorage.getItem('paper-league-shot') || 'auto';
 let precision = Number(localStorage.getItem('paper-league-gyro')) || 1;
@@ -91,6 +93,10 @@ socket.on('command', (cmd) => {
     if (mode === 'isles' && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
     paintAction();
     pulse($('chip'), 220);
+  } else if (cmd.type === 'hoops-difficulty') {
+    // The TV's start card picks Easy or Hard; the copy here follows it.
+    hoopsLevel = cmd.difficulty === 'easy' ? 'easy' : 'hard';
+    if (mode === 'hoops') setMode('hoops');
   } else if (cmd.type === 'item' && (cmd.target === undefined || cmd.target === slot)) {
     heldItem = cmd.item || null;
     paintAction();
@@ -380,7 +386,7 @@ function paintHand() {
       : mode === 'isles'
         ? `${which} hand · swing to flap`
         : mode === 'hoops'
-          ? `${which} hand · dip to grab · snap to shoot`
+          ? (hoopsLevel === 'easy' ? `EASY · ${which} hand · raise & snap to shoot` : `HARD · ${which} hand · dip to grab · snap to shoot`)
           : mode === 'golf'
             ? `${which} hand · swing to hit when you are up`
             : mode === 'hockey'
@@ -426,7 +432,9 @@ function setMode(next) {
   $('rail-note').innerHTML = isles
     ? 'Tilt to bank <b>·</b> hold THROW, swing, release <b>·</b> BOOST flaps'
     : hoops
-      ? 'Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
+      ? (hoopsLevel === 'easy'
+        ? '<b>EASY</b> Hold still to lock your grip <b>·</b> your athlete picks up each ball <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
+        : '<b>HARD</b> Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates')
       : golf
         ? 'When you are up: tilt to aim <b>·</b> swing to hit <b>·</b> CLUB cycles driver, iron, wedge, putter <b>·</b> A is a gentle putt'
         : hockey
@@ -471,7 +479,9 @@ function setMode(next) {
   }
   if ($('gate-copy')) {
     $('gate-copy').textContent = hoops
-      ? 'Hold still to calibrate your grip, dip down and out to grab, then raise and snap. No fire button — the phone is the shot.'
+      ? (hoopsLevel === 'easy'
+        ? 'Easy: hold still to calibrate your grip. Your athlete picks up every ball — raise the phone and snap. No fire button — the phone is the shot.'
+        : 'Hard: hold still to calibrate your grip, dip down and out to grab, then raise and snap. No fire button — the phone is the shot.')
       : golf
         ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
         : hockey
@@ -745,7 +755,8 @@ function renderCareer(profile) {
       ['Record', `${h.wins || 0}W – ${h.losses || 0}L`],
       ['Makes', `${h.hoopsMakes || 0}/${h.hoopsAttempts || 0}`],
       ['Swishes', h.hoopsSwishes || 0],
-      ['Best shootout', `${h.bestHoopsScore || 0} pts`],
+      ['Best · Easy', `${h.bestHoopsScoreEasy || 0} pts`],
+      ['Best · Hard', `${Math.max(h.bestHoopsScoreHard || 0, h.bestHoopsScore || 0)} pts`],
     ]),
     mode('Paper League Golf', [
       ['Rounds', g.golfRounds || 0],
