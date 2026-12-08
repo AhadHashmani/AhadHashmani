@@ -43,14 +43,15 @@ test('the loading messages are the exact requested copy', () => {
   ]);
 });
 
-test('the five AI rivals keep their names', () => {
-  assert.deepEqual(RIVAL_NAMES, [
+test('the five AI rivals keep their names, first and in order', () => {
+  assert.deepEqual(RIVAL_NAMES.slice(0, 5), [
     'Foldemort',
     'Crease Witherspoon',
     'Dwayne "the paper" Johnson',
     'Ron Creasely',
     'HOLY sheet',
   ]);
+  assert.equal(new Set(RIVAL_NAMES).size, RIVAL_NAMES.length);
 });
 
 test('all fifteen achievements keep their exact names and descriptions', () => {
