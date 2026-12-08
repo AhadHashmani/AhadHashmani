@@ -13,7 +13,7 @@ import { startArt } from './hero.js';
 import { pun, nextPun, rotatePun } from './puns.js';
 import { TennisGame } from './tennis.js';
 import { FlightGame } from './flight.js';
-import { RaceGame } from './race.js';
+import { CreaseGame } from './crease/game.js';
 import { IslesGame } from './isles.js';
 import { HoopsGame } from './hoops.js';
 import { DeskGolfGame } from './desk-golf.js';
@@ -43,7 +43,7 @@ const state = {
   mode: 'tennis',
   draft: null,
   rival: null,
-  track: 'harbour',
+  track: 'long-crease',
 };
 
 /* ── api ────────────────────────────────────────────────────────────────── */
@@ -240,6 +240,8 @@ function setPresence(phones) {
   state.phones = phones || [];
   // A phone that joins mid-run still needs to know which game it is holding.
   if (arriving) announceMode(state.mode);
+  // A race seat whose phone dropped is driven by a bot until it rejoins.
+  state.race?.setPresence?.(state.phones);
   const el = $('presence');
   if (el) {
     if (!state.phones.length) {
@@ -816,35 +818,22 @@ function stopFlight() {
 }
 
 /**
- * Four seats, filled by whoever is holding a phone and topped up with paper
- * rivals. Every phone's slot is its seat, so four people on four phones each get
- * their own viewport and their own controls.
+ * Up to four humans, one per phone (or the keyboard when no phone is in), and
+ * the race fills the other seats to eight with paper rivals. A phone seat is
+ * marked so it can hand over to a bot if that phone drops.
  */
 function raceRoster() {
-  const roster = phoneSeats(4);
-
-  let bot = 0;
-  for (const slot of [0, 1, 2, 3]) {
-    if (roster.some((r) => r.slot === slot)) continue;
-    const species = SPECIES[slot % SPECIES.length];
-    roster.push({
-      slot,
-      name: RIVAL_NAMES[bot++ % RIVAL_NAMES.length],
-      avatar: { species: species.id, palette: (slot + 2) % PALETTES.length, number: 3 + slot, hand: 'right', name: RIVAL_NAMES[0] },
-      human: false,
-    });
-  }
-  return roster;
+  const phones = new Set(state.phones.filter((p) => Number.isInteger(p.slot)).map((p) => p.slot));
+  return phoneSeats(4).map((seat) => ({ ...seat, phone: phones.has(seat.slot) }));
 }
 
 function startRace() {
   stopRace();
-  const roster = raceRoster();
-  state.race = new RaceGame({
+  state.race = new CreaseGame({
     canvas: $('race'),
     socket: state.socket,
-    players: roster,
-    track: state.track,
+    players: raceRoster(),
+    course: state.track,
     onEnd: (summary) => finishRace(summary),
   });
 }
@@ -872,14 +861,14 @@ function finishRace(summary) {
       <h2>${pun(summary.place === 1 ? 'race' : 'raceLoss', Math.floor(Math.random() * 6))}</h2>
       <p class="scoreline">${summary.place}${['st', 'nd', 'rd', 'th'][Math.min(3, summary.place - 1)]} place</p>
       <ol class="race-order">
-        ${rows.map((r) => `<li class="${r.human ? 'me' : ''}"><b>${r.place}</b> ${r.name}${r.human && !/^you$/i.test(r.name) ? ' <i>you</i>' : ''}</li>`).join('')}
+        ${rows.map((r) => `<li class="${r.human ? 'me' : ''}"><b>${r.place}</b> <span class="race-chip" style="background:${r.color || '#ccc'}"></span>${r.name}${r.human ? ' <i>player</i>' : ''}</li>`).join('')}
       </ol>
       <div class="result-stats">
         <div><span>Track</span><strong>${summary.trackName}</strong></div>
-        <div><span>Powerups</span><strong>${summary.items}</strong></div>
-        <div><span>Wrecked</span><strong>${summary.knockouts}</strong></div>
-        <div><span>Eliminated</span><strong>${summary.eliminations || 0}</strong></div>
-        <div><span>Sheets left</span><strong>${summary.hp ?? 3}/3</strong></div>
+        <div><span>Items used</span><strong>${summary.items}</strong></div>
+        <div><span>Hits landed</span><strong>${summary.knockouts}</strong></div>
+        <div><span>Time</span><strong>${summary.time}s</strong></div>
+        <div><span>Top speed</span><strong>${summary.topSpeed} km/h</strong></div>
       </div>
       <div class="result-actions">
         <button id="race-again" class="btn primary">Race again</button>
@@ -1350,7 +1339,7 @@ function boot() {
     }
     const track = e.target.closest('[data-track]');
     if (track) {
-      state.track = ['harbour', 'rainbow', 'volcano', 'candy'].includes(track.dataset.track) ? track.dataset.track : 'harbour';
+      state.track = ['long-crease', 'mailroom'].includes(track.dataset.track) ? track.dataset.track : 'long-crease';
       for (const btn of document.querySelectorAll('[data-track]')) {
         btn.classList.toggle('sel', btn.dataset.track === state.track);
       }

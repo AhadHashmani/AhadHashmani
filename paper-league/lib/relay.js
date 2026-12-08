@@ -18,6 +18,8 @@ const rooms = new Map();
 const slotOf = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 4;
+// A dropped phone keeps its slot this long, so it rejoins the same seat.
+export const SEAT_HOLD_MS = 120000;
 
 export function createRoom() {
   let code = '';
@@ -49,7 +51,26 @@ function presenceFor(room) {
       connected: true,
     }))
     .sort((a, b) => a.slot - b.slot);
-  return { room, phones, screens: screensIn(room).length };
+  // Slots held for a dropped phone: the screen lets a bot drive them meanwhile.
+  const away = [...(rooms.get(room)?.held?.keys() || [])].sort((a, b) => a - b);
+  return { room, phones, away, screens: screensIn(room).length };
+}
+
+/** An account changed its look: tell every room it is in, so the TV repaints. */
+export function refreshAccount(id) {
+  const rooms = new Set();
+  for (const s of sockets) if (s.data.account?.id === id && s.data.room) rooms.add(s.data.room);
+  for (const room of rooms) broadcastPresence(room);
+}
+
+/** Forget holds that ran out. */
+function heldFor(room) {
+  const entry = rooms.get(room);
+  if (!entry) return new Map();
+  entry.held ||= new Map();
+  const now = Date.now();
+  for (const [slot, hold] of entry.held) if (hold.until < now) entry.held.delete(slot);
+  return entry.held;
 }
 
 export function broadcastPresence(room) {
@@ -91,13 +112,21 @@ export function attachRelay(io) {
           socket.emit('room-missing', { room });
           return;
         }
-        const taken = new Set(phonesIn(room).map((s) => s.data.slot));
-        const slot = [0, 1, 2, 3].find((n) => !taken.has(n));
+        const taken = new Set(phonesIn(room).filter((s) => s !== socket).map((s) => s.data.slot));
+        const held = heldFor(room);
+        // A returning phone (same seat key) gets its old slot back; a new phone
+        // skips held slots unless nothing else is free.
+        const key = typeof payload.seat === 'string' && payload.seat ? payload.seat.slice(0, 48) : null;
+        let slot = key ? [...held].find(([n, h]) => h.key === key && !taken.has(n))?.[0] : undefined;
+        if (slot === undefined) slot = [0, 1, 2, 3].find((n) => !taken.has(n) && !held.has(n));
+        if (slot === undefined) slot = [0, 1, 2, 3].find((n) => !taken.has(n));
         if (slot === undefined) {
           socket.emit('slot-denied', { reason: 'All four player slots are full.' });
           return;
         }
+        held.delete(slot);
         socket.data.slot = slot;
+        socket.data.seat = key;
       }
 
       socket.data.role = role;
@@ -206,6 +235,9 @@ export function attachRelay(io) {
     socket.on('disconnect', () => {
       sockets.delete(socket);
       slotOf.delete(socket.id);
+      if (socket.data.role === 'phone' && socket.data.seat && rooms.has(socket.data.room)) {
+        heldFor(socket.data.room).set(socket.data.slot, { key: socket.data.seat, until: Date.now() + SEAT_HOLD_MS });
+      }
       broadcastPresence(socket.data.room);
     });
   });

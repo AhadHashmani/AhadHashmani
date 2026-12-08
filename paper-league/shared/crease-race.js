@@ -257,8 +257,9 @@ export class CreaseRace {
       taken.add(name);
       order[i] = { slot: 100 + i, name, human: false, skill: given?.skill ?? 0.86 + (i % 4) * 0.035, avatar: given?.avatar || null };
     }
-    // Colours: each human keeps a distinct starting colour.
-    for (const s of order) {
+    // Colours: humans pick first (their own or the next free), then the bots.
+    const byHumanFirst = [...order].sort((a, b) => Number(Boolean(b.human)) - Number(Boolean(a.human)) || (a.slot ?? 0) - (b.slot ?? 0));
+    for (const s of byHumanFirst) {
       if (s.color && !used.has(s.color)) { used.add(s.color); continue; }
       s.color = RACER_COLORS.find((col) => !used.has(col)) || RACER_COLORS[0];
       used.add(s.color);
@@ -531,8 +532,9 @@ export class CreaseRace {
       const over = Math.abs(r.x) - hw;
       if (over > 0) {
         const side = Math.sign(r.x);
-        r.x -= side * over * 2.4 * h;
-        r.psi -= side * 1.6 * h;
+        r.x -= side * over * 1.6 * h;
+        // Firm, not absolute: a player who keeps steering out can still fly wide and miss a gate.
+        r.psi -= side * 0.9 * h;
         r.v *= 1 - 0.5 * h;
         if (over > 5) {
           r.x = side * (hw + 5);

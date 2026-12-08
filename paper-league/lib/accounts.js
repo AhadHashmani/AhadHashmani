@@ -13,6 +13,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { achievementsFor, careerFrom, MAX_LEVEL, LEGENDARY_LEVEL, LEGENDARY_PALETTE, unlockedIds } from '../shared/achievements.js';
 import { JsonStore } from './store.js';
+import { normalizeKit, lockedIn, lockerShelf } from '../shared/locker.js';
 
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), 'data');
 const store = new JsonStore(join(DATA_DIR, 'store.json'), { accounts: [] });
@@ -100,6 +101,8 @@ export function normalizeAvatar(input = {}) {
     number: Number.isInteger(num) ? Math.max(0, Math.min(99, num)) : 7,
     hand: input.hand === 'left' ? 'left' : 'right',
     name: String(input.name || '').trim().slice(0, 16) || 'Rookie',
+    // The Locker: plane, boat, trail and golf outfit. Cosmetic only.
+    kit: normalizeKit(input.kit),
   };
 }
 
@@ -203,7 +206,8 @@ export function publicProfile(acc) {
   return {
     id: acc.id,
     handle: acc.handle,
-    avatar: acc.avatar,
+    avatar: { ...acc.avatar, kit: normalizeKit(acc.avatar?.kit) },
+    locker: lockerShelf(acc),
     xp: acc.xp,
     level: Math.floor(acc.xp / 500) + 1,
     maxLevel: MAX_LEVEL,
@@ -304,7 +308,12 @@ export async function logout(token) {
 }
 
 export async function updateAvatar(acc, avatar) {
-  const next = normalizeAvatar({ ...acc.avatar, ...avatar });
+  const kit = avatar.kit && typeof avatar.kit === 'object'
+    ? { ...acc.avatar?.kit, ...avatar.kit }
+    : acc.avatar?.kit;
+  const next = normalizeAvatar({ ...acc.avatar, ...avatar, kit });
+  const locked = lockedIn(next.kit, acc);
+  if (locked) throw httpError(403, `${locked.label} is locked: ${locked.unlock.text}.`);
   const level = Math.floor((Number(acc.xp) || 0) / 500) + 1;
   if (next.palette === LEGENDARY_PALETTE && level < LEGENDARY_LEVEL) {
     throw httpError(403, `The legendary Slate skin unlocks at level ${LEGENDARY_LEVEL}.`);

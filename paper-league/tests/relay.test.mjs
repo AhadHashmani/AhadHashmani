@@ -84,3 +84,41 @@ test('death feedback is routed only to the victim phone', () => {
   assert.equal(death(phoneB).length, 1);
   assert.equal(death(phoneB)[0].payload.quip, "You've been folded.");
 });
+
+test('a dropped phone keeps its slot and rejoins the same seat', () => {
+  const io = { handlers: new Map(), on(event, fn) { this.handlers.set(event, fn); } };
+  relay.attachRelay(io);
+  const connect = io.handlers.get('connection');
+  const room = relay.createRoom();
+  const screen = socket('screen-3');
+  connect(screen);
+  screen.handlers.get('register')({ role: 'screen', room });
+  const a = socket('phone-a3');
+  const b = socket('phone-b3');
+  connect(a);
+  connect(b);
+  a.handlers.get('register')({ role: 'phone', room, seat: 'seat-a' });
+  b.handlers.get('register')({ role: 'phone', room, seat: 'seat-b' });
+  assert.equal(a.data.slot, 0);
+  assert.equal(b.data.slot, 1);
+
+  // Phone A drops: the screen hears slot 0 is away, not gone.
+  a.handlers.get('disconnect')();
+  const presence = screen.emitted.filter((e) => e.event === 'presence').at(-1).payload;
+  assert.deepEqual(presence.away, [0]);
+  assert.deepEqual(presence.phones.map((p) => p.slot), [1]);
+
+  // A new phone skips the held slot.
+  const c = socket('phone-c3');
+  connect(c);
+  c.handlers.get('register')({ role: 'phone', room, seat: 'seat-c' });
+  assert.equal(c.data.slot, 2);
+
+  // Phone A comes back with its seat key and gets slot 0 again.
+  const a2 = socket('phone-a3-again');
+  connect(a2);
+  a2.handlers.get('register')({ role: 'phone', room, seat: 'seat-a' });
+  assert.equal(a2.data.slot, 0);
+  const after = screen.emitted.filter((e) => e.event === 'presence').at(-1).payload;
+  assert.deepEqual(after.away, []);
+});

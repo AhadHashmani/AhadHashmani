@@ -255,6 +255,20 @@ test('the race ends for humans: the last phone home starts the result timer', ()
   assert.equal(s.laps, 3);
 });
 
+test('holding the stick out through the air flies wide and misses the gate', () => {
+  const race = new CreaseRace({ seats: humans(1), rng: seeded(3) });
+  const me = race.racer(0);
+  go(race);
+  const gate = race.c.gates[0];
+  const types = [];
+  race.onEvent = (e) => { if (e.slot === 0) types.push(e.type); };
+  for (let i = 0; i < 60 * 40 && me.gate < 1 && !types.includes('missed-gate'); i += 1) {
+    race.setInput(0, { gas: true, steer: me.p > gate - 90 ? 1 : 0 });
+    race.step(1 / 60);
+  }
+  assert.ok(types.includes('missed-gate'), 'the soft air wall is firm, not absolute');
+});
+
 test('crossing a gate outside it folds the racer back to recover', () => {
   const race = new CreaseRace({ seats: humans(1), rng: seeded(9) });
   const me = race.racer(0);

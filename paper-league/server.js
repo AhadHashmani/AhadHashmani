@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Server } from 'socket.io';
 import { ensureCert, localAddresses } from './lib/cert.js';
-import { attachRelay, createRoom, roomExists } from './lib/relay.js';
+import { attachRelay, createRoom, roomExists, refreshAccount } from './lib/relay.js';
 import { attachKaleydoHub } from './lib/kaleydo-hub.js';
 import * as accounts from './lib/accounts.js';
 
@@ -200,7 +200,9 @@ app.patch('/api/me/avatar', async (req, res) => {
   const account = await accounts.findByToken(tokenOf(req));
   if (!account) return res.status(401).json({ error: 'Not signed in.' });
   try {
-    res.json({ profile: await accounts.updateAvatar(account, req.body || {}) });
+    const profile = await accounts.updateAvatar(account, req.body || {});
+    refreshAccount(account.id);
+    res.json({ profile });
   } catch (err) {
     fail(res, err);
   }

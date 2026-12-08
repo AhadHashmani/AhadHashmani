@@ -10,6 +10,8 @@ import { tiltFromSample } from '/shared/motion.js';
 import { MotionFront } from '/shared/gyro-fusion.js';
 import { drawAvatar, idlePose } from './avatar.js';
 import { ATHLETE_LOOKS } from '/shared/athlete-looks.js';
+import { normalizeKit } from '/shared/locker.js';
+import { drawSticker, paintCraft, paintGolf, paintTrail } from './locker-art.js';
 import { rotatePun } from './puns.js';
 import { ACHIEVEMENT_TOTAL, achievementPercent, achievementProgressText } from './achievements.js';
 
@@ -52,6 +54,16 @@ const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE'
 
 const socket = window.io({ transports: ['websocket', 'polling'] });
 
+// A per-room seat key: if this phone drops and comes back, the relay gives it
+// the same slot, so the player returns to their own racer.
+const SEAT_KEY = `paper-league-seat-${room}`;
+let seatKey = null;
+try { seatKey = localStorage.getItem(SEAT_KEY); } catch { /* private mode */ }
+if (!seatKey) {
+  seatKey = Math.random().toString(36).slice(2, 12);
+  try { localStorage.setItem(SEAT_KEY, seatKey); } catch { /* private mode */ }
+}
+
 function setState(text, live) {
   $('state-text').textContent = text;
   $('dot').classList.toggle('on', Boolean(live));
@@ -59,7 +71,7 @@ function setState(text, live) {
 
 socket.on('connect', () => {
   setState('linking…', false);
-  socket.emit('register', { role: 'phone', room, token, hand });
+  socket.emit('register', { role: 'phone', room, token, hand, seat: seatKey });
 });
 socket.on('disconnect', () => setState('offline', false));
 socket.on('connect_error', () => setState('cannot reach the screen', false));
@@ -91,6 +103,8 @@ socket.on('command', (cmd) => {
     if (mode === 'isles' && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
     paintAction();
     pulse($('chip'), 220);
+  } else if (cmd.type === 'race-seat' && cmd.target === slot) {
+    paintRaceSeat(cmd);
   } else if (cmd.type === 'item' && (cmd.target === undefined || cmd.target === slot)) {
     heldItem = cmd.item || null;
     paintAction();
@@ -458,6 +472,24 @@ function setMode(next) {
   if ($('auth-error')) $('auth-error').hidden = fullScreen;
   if ($('auth-page')) $('auth-page').hidden = fullScreen;
   if ($('isle-pad')) $('isle-pad').hidden = !isles;
+  // The race pad needs no sensors: skip the motion gate and show the pad.
+  const racing = mode === 'race';
+  document.body.classList.toggle('racing', racing);
+  if ($('race-pad')) $('race-pad').hidden = !racing;
+  if (racing) {
+    if (shots) shots.hidden = true;
+    if (pad) pad.hidden = true;
+    if (rail) rail.hidden = true;
+    for (const id of ['auth-form', 'auth-error', 'auth-page']) if ($(id)) $(id).hidden = true;
+    $('gate').style.display = 'none';
+    $('play').classList.add('live');
+  } else {
+    releaseDrive();
+    if (!streaming) {
+      $('gate').style.display = '';
+      $('play').classList.remove('live');
+    }
+  }
   if (isles && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
   if (isles && $('isle-hint')) $('isle-hint').textContent = 'Hold THROW, swing, release. Tilt down to dive.';
   if ($('gate-title')) {
@@ -560,6 +592,162 @@ tap($('hand'), () => {
   socket.emit('command', { type: 'hand' });
 });
 
+/* ── race pad: stick + GAS / BRAKE / ITEM, all at once ─────────────────── */
+
+// Each control owns its own pointer id, so a thumb on the stick and a thumb
+// on GAS (or GAS and BRAKE together) never steal each other's touch.
+const drive = { steer: 0, gas: false, brake: false };
+let driveSentAt = 0;
+let driveSentSteer = 0;
+const raceStick = $('race-stick');
+const raceKnob = $('race-knob');
+const raceRing = $('race-ring');
+let stickId = null;
+let stickOrigin = null;
+const holdReleases = [];
+
+function sendDrive(force = false) {
+  if (mode !== 'race' && !force) return;
+  driveSentAt = performance.now();
+  driveSentSteer = drive.steer;
+  socket.emit('command', { type: 'drive', steer: Math.round(drive.steer * 100) / 100, gas: drive.gas, brake: drive.brake });
+}
+
+function paintStick(dx = 0, dy = 0) {
+  if (!raceKnob) return;
+  raceKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  raceStick?.setAttribute('aria-valuenow', drive.steer.toFixed(2));
+}
+
+/** Let go of everything: touch cancel, the page hidden, leaving the race. */
+function releaseDrive() {
+  const was = drive.gas || drive.brake || drive.steer !== 0;
+  drive.steer = 0;
+  drive.gas = false;
+  drive.brake = false;
+  stickId = null;
+  stickOrigin = null;
+  if (raceRing) { raceRing.style.left = '50%'; raceRing.style.top = '50%'; }
+  if (raceKnob) { raceKnob.style.left = '50%'; raceKnob.style.top = '50%'; }
+  paintStick();
+  for (const off of holdReleases) off();
+  if (was) sendDrive(true);
+}
+
+function holdButton(el, key) {
+  if (!el) return;
+  let id = null;
+  const up = (e) => {
+    if (e && e.pointerId !== id) return;
+    id = null;
+    drive[key] = false;
+    el.classList.remove('down');
+    sendDrive();
+  };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (id !== null) return;
+    id = e.pointerId;
+    try { el.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
+    drive[key] = true;
+    el.classList.add('down');
+    navigator.vibrate?.(6);
+    sendDrive();
+  });
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
+  holdReleases.push(() => { id = null; drive[key] = false; el.classList.remove('down'); });
+}
+
+if (raceStick) {
+  // A floating stick: centre is wherever the thumb lands.
+  const moveStick = (e) => {
+    if (e.pointerId !== stickId || !stickOrigin) return;
+    const reach = stickOrigin.reach;
+    const dx = Math.max(-reach, Math.min(reach, e.clientX - stickOrigin.x));
+    const dy = Math.max(-reach, Math.min(reach, e.clientY - stickOrigin.y)) * 0.35;
+    const k = dx / reach;
+    const dead = 0.08;
+    drive.steer = Math.abs(k) < dead ? 0 : Math.sign(k) * ((Math.abs(k) - dead) / (1 - dead));
+    paintStick(dx, dy);
+    if (Math.abs(drive.steer - driveSentSteer) > 0.04 || performance.now() - driveSentAt > 60) sendDrive();
+  };
+  raceStick.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (stickId !== null) return;
+    stickId = e.pointerId;
+    try { raceStick.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
+    const rect = raceStick.getBoundingClientRect();
+    stickOrigin = { x: e.clientX, y: e.clientY, reach: Math.max(40, Math.min(70, rect.width * 0.3)) };
+    const left = `${e.clientX - rect.left}px`;
+    const top = `${e.clientY - rect.top}px`;
+    if (raceRing) { raceRing.style.left = left; raceRing.style.top = top; }
+    if (raceKnob) { raceKnob.style.left = left; raceKnob.style.top = top; }
+    moveStick(e);
+  });
+  raceStick.addEventListener('pointermove', moveStick);
+  const stickUp = (e) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null;
+    stickOrigin = null;
+    drive.steer = 0;
+    paintStick();
+    sendDrive();
+  };
+  raceStick.addEventListener('pointerup', stickUp);
+  raceStick.addEventListener('pointercancel', stickUp);
+  raceStick.addEventListener('lostpointercapture', stickUp);
+}
+holdButton($('race-gas'), 'gas');
+holdButton($('race-brake'), 'brake');
+if ($('race-item')) {
+  $('race-item').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    $('race-item').classList.add('down');
+    navigator.vibrate?.(10);
+    socket.emit('command', { type: 'race-item' });
+  });
+  const off = () => $('race-item').classList.remove('down');
+  $('race-item').addEventListener('pointerup', off);
+  $('race-item').addEventListener('pointercancel', off);
+}
+// A phone in a pocket or another app must not keep its thumb on GAS.
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseDrive(); });
+window.addEventListener('pagehide', releaseDrive);
+window.addEventListener('blur', releaseDrive);
+// Heartbeat: the screen drops held inputs if it hears nothing for a moment.
+setInterval(() => {
+  if (mode === 'race' && !document.hidden && socket.connected) sendDrive();
+}, 150);
+
+let wasStapled = false;
+/** The TV tells this seat what its ITEM button means right now. */
+function paintRaceSeat(s) {
+  const btn = $('race-item');
+  if (!btn) return;
+  const stapled = Boolean(s.stapled);
+  btn.classList.toggle('mash', stapled);
+  btn.classList.toggle('armed', !stapled && Boolean(s.item));
+  $('race-item-label').textContent = stapled ? 'BREAK FREE!' : s.item ? String(s.itemLabel || s.item).toUpperCase() : 'ITEM';
+  $('race-item-sub').textContent = stapled
+    ? 'mash it'
+    : s.blocked || (s.item ? (s.count > 1 ? `${s.count} left · press` : 'press to use') : 'drive through a box');
+  if (stapled && !wasStapled) navigator.vibrate?.([30, 30, 30]);
+  // This phone's own place and lap: the shared HUD broadcast is one seat's.
+  if (Number.isInteger(s.place)) {
+    hudAt = performance.now();
+    $('live').hidden = false;
+    $('live-label').textContent = 'THE LONG CREASE';
+    $('live-big').textContent = `${s.place}${['st', 'nd', 'rd'][((s.place + 90) % 100 - 10) % 10 - 1] || 'th'}`;
+    $('live-small').textContent = s.finished ? 'FINISHED' : `LAP ${s.lap}/${s.laps}`;
+    $('live-detail').textContent = `of ${s.of}`;
+    $('live-fill').style.width = `${Math.round((Number(s.progress) || 0) * 100)}%`;
+  }
+  wasStapled = stapled;
+  if ($('race-tip')) $('race-tip').textContent = s.tip || '';
+}
+
 /* ── locker ─────────────────────────────────────────────────────────────── */
 
 function paintMini(avatar, time) {
@@ -648,6 +836,75 @@ function renderLooks(p) {
   }
 }
 
+let kitTab = 'plane';
+
+/** The Locker shelf for one tab: what is equipped, and how to unlock the rest. */
+function renderKit(p) {
+  const box = $('kit');
+  if (!p?.locker) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const kit = normalizeKit(p.avatar?.kit);
+  const shelf = p.locker;
+  for (const b of box.querySelectorAll('[data-kit-tab]')) b.setAttribute('aria-selected', String(b.dataset.kitTab === kitTab));
+  const piece = (part, it, on, art) => `
+    <button type="button" class="kit-btn ${on ? 'sel' : ''} ${it.unlocked ? '' : 'locked'}" data-kit-part="${part}" data-kit-id="${it.id}" aria-pressed="${on}" ${it.unlocked ? '' : 'disabled'}>
+      ${art}<span>${it.label}</span><small>${on ? 'Equipped' : it.unlocked ? '' : `Locked · ${it.how}`}</small>
+    </button>`;
+  const row = (title, part, list, current, art) => `<p>${title}</p><div class="kit-row">${list.map((it) => piece(part, it, it.id === current, art(it))).join('')}</div>`;
+  const swatch = (it) => `<i style="background:${it.hex}"></i>`;
+  const thumb = (kind) => (it) => `<canvas data-kit-art="${kind}" data-kit-art-id="${it.id}" aria-hidden="true"></canvas>`;
+  const label = (list, id) => list.find((x) => x.id === id)?.label || id;
+  const preview = $('kit-preview');
+  let html;
+  let name;
+  if (kitTab === 'plane' || kitTab === 'boat') {
+    const k = kit[kitTab];
+    html = row('Colour', `${kitTab}.color`, shelf.colors, k.color, swatch)
+      + row('Sticker', `${kitTab}.sticker`, shelf.stickers, k.sticker, thumb('sticker'));
+    name = `${label(shelf.colors, k.color)} · ${label(shelf.stickers, k.sticker)}`;
+    paintCraft(preview, kitTab, k);
+  } else if (kitTab === 'trail') {
+    html = row('Trail', 'trail', shelf.trails, kit.trail, thumb('trail'));
+    name = label(shelf.trails, kit.trail);
+    paintTrail(preview, kit.trail);
+  } else {
+    html = row('Golf outfit · same pilot', 'golf', shelf.golf, kit.golf, thumb('golf'));
+    name = label(shelf.golf, kit.golf);
+    paintGolf(preview, kit.golf);
+  }
+  $('kit-name').textContent = name.toUpperCase();
+  preview.setAttribute('aria-label', `Equipped ${kitTab}: ${name}`);
+  $('kit-shelf').innerHTML = html;
+  for (const c of $('kit-shelf').querySelectorAll('[data-kit-art]')) {
+    const id = c.dataset.kitArtId;
+    if (c.dataset.kitArt === 'trail') paintTrail(c, id);
+    else if (c.dataset.kitArt === 'golf') paintGolf(c, id);
+    else {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      c.width = Math.round((c.clientWidth || 40) * dpr);
+      c.height = Math.round((c.clientHeight || 24) * dpr);
+      drawSticker(c.getContext('2d'), id, c.width / 2, c.height / 2, c.height * 0.36);
+    }
+  }
+}
+
+/** Save avatar fields (look or kit) to the profile; the TV hears it through presence. */
+async function saveAvatar(patch) {
+  const res = await fetch('/api/me/avatar', {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...profileCache.avatar, ...patch }),
+  });
+  const payload = await res.json();
+  if (!res.ok) throw new Error(payload.error || `avatar ${res.status}`);
+  profileCache = payload.profile;
+  renderLocker(profileCache);
+  renderCareer(profileCache);
+}
+
 function paintLookThumb(canvas, avatar) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = canvas.clientWidth || 50;
@@ -677,6 +934,7 @@ function renderCareer(profile) {
     $('look-picker').hidden = true;
     $('look-picker').innerHTML = '';
     $('career-look-name').textContent = 'CRANE';
+    $('kit').hidden = true;
     $('career-rivals').innerHTML = '<div class="rival none">No paper trail yet.</div>';
     return;
   }
@@ -693,6 +951,7 @@ function renderCareer(profile) {
     [`◉ ${p.coins || 0}`, 'coins'],
   ].map(([value, key]) => `<div><b>${value}</b><span>${key}</span></div>`).join('');
   renderLooks(p);
+  renderKit(p);
 
   const achievements = p.achievements || [];
   $('career-ach-count').textContent = `${p.achievementCount || 0}/${achievements.length || ACHIEVEMENT_TOTAL}`;
@@ -781,8 +1040,9 @@ function renderCareer(profile) {
 }
 
 $('career-open').addEventListener('click', () => {
-  renderCareer(profileCache);
+  // Unhide first so the preview canvases measure their real size.
   $('career').hidden = false;
+  renderCareer(profileCache);
   rotatePun($('career-pun'), 'locker', 9000);
 });
 
@@ -793,20 +1053,35 @@ $('look-picker').addEventListener('click', async (event) => {
   if (look === (profileCache.avatar?.look || profileCache.avatar?.species)) return;
   button.disabled = true;
   try {
-    const res = await fetch('/api/me/avatar', {
-      method: 'PATCH',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ ...profileCache.avatar, look, species: look }),
-    });
-    const payload = await res.json();
-    if (!res.ok) throw new Error(payload.error || `look ${res.status}`);
-    profileCache = payload.profile;
-    renderLocker(profileCache);
-    renderCareer(profileCache);
+    await saveAvatar({ look, species: look });
   } catch (err) {
     console.warn('look change failed', err);
     button.disabled = false;
     $('who-line').textContent = 'Could not change look — try again';
+  }
+});
+
+$('kit').addEventListener('click', async (event) => {
+  const tab = event.target.closest('[data-kit-tab]');
+  if (tab) {
+    kitTab = tab.dataset.kitTab;
+    renderKit(profileCache);
+    return;
+  }
+  const button = event.target.closest('[data-kit-part]');
+  if (!button || button.disabled || !profileCache || !token) return;
+  if (button.classList.contains('sel')) return;
+  const [side, field] = button.dataset.kitPart.split('.');
+  const kit = normalizeKit(profileCache.avatar?.kit);
+  if (field) kit[side] = { ...kit[side], [field]: button.dataset.kitId };
+  else kit[side] = button.dataset.kitId;
+  button.disabled = true;
+  try {
+    await saveAvatar({ kit });
+    $('kit-note').textContent = 'Equipped. The TV shows it next match.';
+  } catch (err) {
+    button.disabled = false;
+    $('kit-note').textContent = err.message || 'Could not equip that — try again';
   }
 });
 $('career-close').addEventListener('click', () => { $('career').hidden = true; });
@@ -838,7 +1113,7 @@ $('auth-form').addEventListener('submit', async (e) => {
     localStorage.setItem(TOKEN_KEY, token);
     renderLocker(payload.profile);
     profileCache = payload.profile;
-    socket.emit('register', { role: 'phone', room, token, hand });
+    socket.emit('register', { role: 'phone', room, token, hand, seat: seatKey });
     navigator.vibrate?.(20);
   } catch (err) {
     $('auth-error').textContent = err.message;

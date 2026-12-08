@@ -747,6 +747,7 @@ body.playing { overflow: hidden; }
   display: grid; place-items: center; width: 22px; height: 22px; border-radius: 8px;
   background: var(--orange); color: #fff; font: 800 11px/1 var(--sans);
 }
+.race-order .race-chip { display: inline-block; width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid var(--ink); margin-right: 2px; vertical-align: -1px; }
 .race-order li i { font-style: normal; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft); }
 
 .result {
