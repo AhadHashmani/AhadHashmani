@@ -7,7 +7,42 @@
  * follow-through. Characters never collide with anything.
  */
 import * as THREE from '/vendor/three.module.js';
-import { patternTexture } from './art.js';
+
+/**
+ * Seat patterns: each starting seat has its own print, so golfers read apart by
+ * pattern as well as colour (eight looks: ruled, grid, dots, stripes, checks,
+ * waves, stars, zigzag). Drawn here so the golfer needs nothing from the course.
+ */
+function patternTexture(kind, base, ink, stripes = false) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, 256, 256);
+  let seed = kind.length * 977;
+  const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 1200; i += 1) { g.fillStyle = `rgba(60,60,80,${r() * 0.05})`; g.fillRect(r() * 256, r() * 256, 2, 2); }
+  g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 4; g.globalAlpha = 0.55;
+  const line = (x0, y0, x1, y1) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+  switch (kind) {
+    case 'ruled': for (let y = 18; y < 256; y += 32) line(0, y, 256, y); g.strokeStyle = '#d8443a'; line(52, 0, 52, 256); break;
+    case 'grid': g.lineWidth = 2; for (let i = 0; i < 256; i += 24) { line(i, 0, i, 256); line(0, i, 256, i); } break;
+    case 'dots': for (let y = 16; y < 256; y += 32) for (let x = (y / 32) % 2 ? 32 : 16; x < 256; x += 32) { g.beginPath(); g.arc(x, y, 6, 0, Math.PI * 2); g.fill(); } break;
+    case 'stripes': for (let x = -256; x < 256; x += 40) line(x, 256, x + 256, 0); break;
+    case 'checks': g.globalAlpha = 0.28; for (let y = 0; y < 256; y += 32) for (let x = (y / 32) % 2 ? 32 : 0; x < 256; x += 64) g.fillRect(x, y, 32, 32); break;
+    case 'waves': for (let y = 16; y < 256; y += 36) { g.beginPath(); for (let x = 0; x <= 256; x += 8) g.lineTo(x, y + Math.sin(x / 20) * 7); g.stroke(); } break;
+    case 'stars': for (let y = 20; y < 256; y += 48) for (let x = (y / 48) % 2 ? 44 : 20; x < 256; x += 48) { g.beginPath(); for (let k = 0; k < 10; k += 1) { const a = (k / 10) * Math.PI * 2 - Math.PI / 2; const rr = k % 2 ? 4 : 10; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); } break;
+    case 'zigzag': for (let y = 16; y < 256; y += 32) { g.beginPath(); for (let x = 0; x <= 256; x += 16) g.lineTo(x, y + ((x / 16) % 2 ? 8 : -8)); g.stroke(); } break;
+    default: break;
+  }
+  if (stripes) { g.globalAlpha = 0.85; g.strokeStyle = '#2a2b3d'; g.lineWidth = 12; for (let x = 10; x < 256; x += 46) { g.beginPath(); g.moveTo(x, 0); g.quadraticCurveTo(x + 18, 128, x - 4, 256); g.stroke(); } }
+  g.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+const hex = (n) => `#${(n >>> 0).toString(16).padStart(6, '0')}`;
 
 const TAU = Math.PI * 2;
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
@@ -54,8 +89,13 @@ function cardEdges(mesh, material) {
 }
 
 export class PaperGolfer {
-  constructor({ kit, palette, seed = 3 }) {
+  /**
+   * palette: { color, accent, pattern, label ('P3'), name }
+   * shape (from the preset): { ears, tie, hat, tail, stripes } — silhouettes only, never stats.
+   */
+  constructor({ kit, palette, seed = 3, shape = { tie: 'crooked' } }) {
     this.palette = palette;
+    this.shape = shape;
     this.root = new THREE.Group();
     this.root.name = `golfer-${palette.label}`;
     this.body = new THREE.Group();
@@ -64,7 +104,7 @@ export class PaperGolfer {
     this.geos = [];
     this.mats = [];
 
-    const tex = patternTexture(palette.pattern, '#fbf8ef');
+    const tex = patternTexture(palette.pattern || 'ruled', '#fbf8ef', hex(palette.color), Boolean(shape.stripes));
     this.textures.push(tex);
     const paper = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, flatShading: true });
     this.mats.push(paper);
@@ -112,19 +152,34 @@ export class PaperGolfer {
     this.mouth.rotation.z = Math.PI;
     this.body.add(this.mouth);
 
-    // Accessory: P1 wears a necktie, P2 a folded-paper visor. Shape, not just colour.
-    if (palette.accessory === 'tie') {
-      const knot = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.03), accent);
-      knot.position.set(0, 0.41, 0.255);
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 4), accent);
-      blade.position.set(0, 0.33, 0.25); blade.rotation.set(0.25, Math.PI / 4, Math.PI);
-      this.body.add(knot, blade);
-    } else {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.06, 20, 1, true), accent);
-      band.position.y = 0.77; band.material.side = THREE.DoubleSide;
-      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.012, 20, 1, false, -Math.PI / 2, Math.PI), accent);
-      brim.position.set(0, 0.745, 0.16); brim.rotation.x = 0.15;
-      this.body.add(band, brim);
+    // Preset silhouette parts (cosmetic only): ties, ears, hats, tails.
+    const add = (mesh, x, y, z, rx = 0, ry = 0, rz = 0) => { mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); mesh.castShadow = true; this.body.add(mesh); return mesh; };
+    if (shape.tie === 'crooked' || shape.tie === 'straight') {
+      const tilt = shape.tie === 'crooked' ? 0.32 : 0;
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.03), accent), 0, 0.41, 0.255, 0, 0, tilt * 0.5);
+      add(new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.16, 4), accent), Math.sin(tilt) * 0.03, 0.33, 0.25, 0.25, Math.PI / 4, Math.PI + tilt);
+    }
+    const ear = (geo, sx, y, rz) => add(new THREE.Mesh(geo, team), sx * 0.15, y, 0.02, 0, 0, rz * sx);
+    switch (shape.ears) {
+      case 'floppy': ear(new THREE.BoxGeometry(0.12, 0.16, 0.012), -1, 0.62, 0.9); ear(new THREE.BoxGeometry(0.12, 0.16, 0.012), 1, 0.62, 0.9); break;
+      case 'round': for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 14), team), sx * 0.15, 0.74, 0, Math.PI / 2, 0, 0); break;
+      case 'pointed': for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.15, 4), team), sx * 0.13, 0.8, 0, 0, 0, -sx * 0.3); break;
+      case 'tall': for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.025), team), sx * 0.08, 0.88, -0.02, 0, 0, -sx * 0.12); break;
+      case 'eyes': for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), white), sx * 0.1, 0.76, 0.12); break;
+      case 'crest': add(new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 4), accent), 0, 0.84, -0.04, -0.4, 0, 0); break;
+      default: break;
+    }
+    if (shape.hat === 'top') {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.015, 20), ink), 0, 0.76, 0);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 20), ink), 0, 0.84, 0);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.112, 0.03, 20), accent), 0, 0.78, 0);
+    }
+    switch (shape.tail) {
+      case 'stub': add(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.05), team), 0, 0.34, -0.27, -0.6); break;
+      case 'long': add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.012, 0.32, 8), team), 0, 0.42, -0.36, -1.0); break;
+      case 'brush': add(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.26, 6), team), 0, 0.36, -0.34, -1.9); break;
+      case 'puff': add(new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), white), 0, 0.33, -0.27); break;
+      default: break;
     }
     // A number tag on the back makes the player readable from behind.
     const tagCanvas = document.createElement('canvas'); tagCanvas.width = 128; tagCanvas.height = 128;

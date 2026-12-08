@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../shared/golf-match.js';
-import { COURSE, COURSE_PAR } from '../shared/golf-course.js';
+import { COURSE as ALL_HOLES, COURSE_PAR } from '../shared/golf-course.js';
+
+// The standard round: the front nine (the course module also carries a back nine).
+const COURSE = ALL_HOLES.slice(0, 9);
 
 const fresh = () => M.createMatch({ holes: COURSE, players: 2, matchId: 'T' });
 
@@ -217,4 +220,87 @@ test('a rematch is a clean match', () => {
   assert.ok(b.scores.every((r) => r.every((c) => c.shotsTaken === 0 && c.penaltyStrokes === 0 && !c.done)));
   assert.ok(b.sceneState.every((s) => s === 'none'));
   assert.equal(b.applied.size, 0);
+});
+
+/* ── 1–8 golfers, pickup cap, DNF, placing ───────────────────────────────── */
+
+const party = (n) => M.createMatch({ holes: COURSE, players: n, matchId: `P${n}` });
+
+test('eight golfers: the opener rotates each hole and turns go round-robin, skipping finishers', () => {
+  const m = party(8);
+  M.beginHole(m, 0);
+  assert.deepEqual(M.holeOrder(m), [0, 1, 2, 3, 4, 5, 6, 7]);
+  const seen = [];
+  // Everyone takes a stroke; players 2 and 5 hole out on theirs.
+  for (let k = 0; k < 8; k += 1) {
+    const p = m.activePlayer; seen.push(p);
+    stroke(m, p, { type: p === 2 || p === 5 ? 'holed' : 'rest' });
+  }
+  assert.deepEqual(seen, [0, 1, 2, 3, 4, 5, 6, 7]);
+  const second = [];
+  for (let k = 0; k < 6; k += 1) { second.push(m.activePlayer); stroke(m, m.activePlayer, { type: 'holed' }); }
+  assert.deepEqual(second, [0, 1, 3, 4, 6, 7], 'finished golfers are skipped');
+  assert.equal(m.phase, 'holeResult');
+  M.completeHole(m, 0); M.advanceHole(m, 0); M.beginHole(m, 1);
+  assert.equal(m.activePlayer, 1, 'hole 2 opens with the next golfer');
+  assert.deepEqual(M.remainingOrder(m), [1, 2, 3, 4, 5, 6, 7, 0]);
+});
+
+test('pickup cap: par + 6 including penalties closes the hole for that golfer, visibly', () => {
+  const m = party(2);
+  M.beginHole(m, 0); // par 3 → cap 9
+  assert.equal(M.pickupCap(m), 9);
+  stroke(m, 0, { type: 'holed' });
+  let last;
+  for (let k = 0; k < 7; k += 1) last = stroke(m, 1, { type: k === 2 ? 'hazard' : 'rest' });
+  // 7 strokes + 1 penalty = 8: still playing.
+  assert.equal(M.holeTotal(m.scores[1][0]), 8);
+  assert.equal(m.scores[1][0].done, false);
+  last = stroke(m, 1, { type: 'rest' });
+  assert.equal(last.res.pickedUp, true);
+  assert.equal(m.scores[1][0].pickedUp, true);
+  assert.equal(M.holeTotal(m.scores[1][0]), 9, 'scored at the cap');
+  assert.equal(m.phase, 'holeResult', 'no softlock');
+});
+
+test('DNF: score to date kept, no more turns, unplaced; play moves on', () => {
+  const m = party(3);
+  M.beginHole(m, 0);
+  stroke(m, 0, { type: 'holed' });
+  stroke(m, 1, { type: 'rest' });
+  assert.equal(m.activePlayer, 2);
+  const d = M.markDnf(m, 2);
+  assert.equal(d.ok, true);
+  assert.equal(M.markDnf(m, 2).ok, false, 'once');
+  assert.equal(m.activePlayer, 1, 'turn passes to the next live golfer');
+  stroke(m, 1, { type: 'holed' });
+  assert.equal(m.phase, 'holeResult');
+  M.completeHole(m, 0); M.advanceHole(m, 0);
+  M.beginHole(m, 1);
+  assert.ok(M.holeOrder(m).includes(2));
+  assert.ok(!M.remainingOrder(m).includes(2), 'a DNF golfer never gets a turn again');
+  const res = M.matchResult(m);
+  assert.equal(res.totals[2].dnf, true);
+  assert.equal(res.totals[2].place, null, 'unplaced');
+  assert.equal(res.totals[0].place, 1);
+});
+
+test('placing: ties share a place, then the next place skips (1, 2, 2, 4)', () => {
+  const pars = COURSE.map((h) => h.par);
+  const rows = [[3, 4, 4, 3, 4, 5, 3, 5, 5], [4, 4, 4, 3, 4, 5, 3, 5, 5], [3, 5, 4, 3, 4, 5, 3, 5, 5], [5, 5, 5, 3, 4, 5, 3, 5, 5]];
+  const r = M.resultFromRows(rows, pars);
+  assert.deepEqual(r.totals, [36, 37, 37, 40]);
+  assert.deepEqual(r.places, [1, 2, 2, 4]);
+  assert.deepEqual(r.tied, [false, true, true, false]);
+  assert.equal(r.winner, 0);
+});
+
+test('solo uses the same rules', () => {
+  const m = party(1);
+  M.beginHole(m, 0);
+  stroke(m, 0); stroke(m, 0, { type: 'holed' });
+  assert.equal(m.phase, 'holeResult');
+  M.completeHole(m, 0); M.advanceHole(m, 0); M.beginHole(m, 1);
+  assert.equal(m.activePlayer, 0);
+  assert.equal(M.matchResult(m).totals[0].strokes, 2);
 });

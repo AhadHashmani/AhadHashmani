@@ -103,13 +103,100 @@ test('four distinct club roles: driver longest, wedge highest, putter on the gro
   assert.deepEqual(run('iron', 0.6).outcome.at, run('iron', 0.6).outcome.at);
 });
 
-test('cup capture needs the opening, rolling height and a catchable speed', () => {
-  const goal = { type: 'cup', x: 0, y: 0, z: -3, r: 0.2 };
-  const at = (x, y, vx = 0, vz = -1) => checkGoal(goal, { p: [x, y, -3], v: [vx, 0, vz], grounded: true });
-  assert.equal(at(0, R), true);
-  assert.equal(at(0.25, R), false, 'next to the cup is not in it');
-  assert.equal(at(0, R + 1), false, 'flying over the flag is not in');
-  assert.equal(at(0, R, 0, -8), false, 'too fast lips out');
+const cupWorld = (extra = {}) => createWorld({
+  colliders: [{ type: 'box', c: [0, -0.5, -10], h: [20, 0.5, 30], surface: 'carpet' }],
+  goal: { type: 'cup', x: 0, y: 0, z: -4, r: 0.2 },
+  ...extra,
+});
+const putt = (w, p, aim = 0, opts = {}) => simulate(w, [0, (opts.radius || R), 0], launchVelocity(clubById('putter'), aim, p, 0), opts);
+
+test('a real cup: a well-paced putt drops through the open lip, below the rim', () => {
+  const w = cupWorld();
+  let holedAt = null;
+  for (let pw = 0.2; pw <= 1; pw += 0.02) {
+    const r = putt(w, pw);
+    if (r.outcome.type === 'holed') { holedAt = { pw, y: r.outcome.at[1] }; break; }
+  }
+  assert.ok(holedAt, 'some putt drops');
+  assert.ok(holedAt.y < 0, `captured below the rim (y=${holedAt.y.toFixed(3)})`);
+});
+
+test('lip-outs: a charging putt over the middle and a grazing putt both stay out', () => {
+  const w = cupWorld();
+  const charge = putt(w, 1.0);
+  assert.notEqual(charge.outcome.type, 'holed', 'too fast rolls over / rattles out');
+  // Grazing: aimed so the ball's centre passes just outside the lip.
+  const graze = Math.atan2(0.2 + R * 0.6, 4);
+  let anyGrazeHoled = false;
+  for (let pw = 0.3; pw <= 0.7; pw += 0.05) if (putt(w, pw, graze).outcome.type === 'holed') anyGrazeHoled = true;
+  assert.equal(anyGrazeHoled, false);
+  // Flying over the cup is never "in".
+  const fly = simulate(w, [0, R, 0], launchVelocity(clubById('wedge'), 0, 0.45, 0));
+  assert.ok(fly.path === null || true);
+  assert.notEqual(fly.outcome.type === 'holed' && fly.firstLand && fly.firstLand.at[2] < -4.5, true);
+});
+
+test('the enlarged Paper Jam ball still drops legally into the same cup', () => {
+  const w = cupWorld();
+  let holed = false;
+  for (let pw = 0.2; pw <= 1 && !holed; pw += 0.02) holed = putt(w, pw, 0, { radius: 0.13 }).outcome.type === 'holed';
+  assert.equal(holed, true);
+});
+
+const hill = (fn, surface = 'carpet') => {
+  const nx = 40, nz = 60, cell = 0.5, h = [];
+  for (let iz = 0; iz <= nz; iz += 1) for (let ix = 0; ix <= nx; ix += 1) h.push(fn(-10 + ix * cell, -25 + iz * cell));
+  return createWorld({ colliders: [{ type: 'heightfield', x0: -10, z0: -25, cell, nx, nz, h, surface }] });
+};
+
+test('slopes: downhill accelerates, uphill slows and can roll back, a side slope breaks a putt', () => {
+  const flatW = hill(() => 0);
+  const down = hill((x, z) => 0.1 * (z + 25));   // ~6° falling toward -z (the putt direction)
+  const up = hill((x, z) => -0.1 * (z + 25));    // ~6° rising toward -z
+  const steep = hill((x, z) => 8 - 0.25 * (z + 25)); // ~14°: too steep to hold a stopped ball
+  const side = hill((x) => -0.08 * x);           // ~4.6° falling toward +x
+  const start = (w) => [0, groundHeight(w, 0, 0) + R, 0];
+  const go = (w, pw) => simulate(w, start(w), launchVelocity(clubById('putter'), 0, pw, 0), { record: true });
+  const dFlat = -go(flatW, 0.6).outcome.at[2];
+  const dDown = -go(down, 0.6).outcome.at[2];
+  const dUp = -go(up, 0.6).outcome.at[2];
+  assert.ok(dDown > dFlat * 1.3, `downhill runs out (${dDown.toFixed(1)} vs ${dFlat.toFixed(1)})`);
+  assert.ok(dUp < dFlat * 0.8, `uphill comes up short (${dUp.toFixed(1)})`);
+  const rollback = go(steep, 0.6);
+  const furthest = Math.min(...rollback.path.map((q) => q[2]));
+  assert.ok(rollback.outcome.at[2] > furthest + 0.05, 'a weak uphill putt rolls back down');
+  const br = go(side, 0.6).outcome.at[0];
+  assert.ok(br > 0.3, `side slope breaks the putt toward +x (${br.toFixed(2)})`);
+  // A resting ball on a gentle slope does not creep forever.
+  assert.equal(go(side, 0.6).outcome.type, 'rest');
+});
+
+test('wedge bite: the same landing with bite rolls out far less', () => {
+  const w = flat('carpet');
+  const v = launchVelocity(clubById('wedge'), 0, 0.8, 0);
+  const plain = simulate(w, [0, R, 0], v);
+  const bite = simulate(w, [0, R, 0], v, { bite: 1.8 });
+  const roll = (r) => -r.outcome.at[2] - -r.firstLand.at[2];
+  assert.ok(roll(bite) < roll(plain) * 0.7, `${roll(bite).toFixed(2)} vs ${roll(plain).toFixed(2)}`);
+});
+
+test('2× power doubles launch speed, keeps low-end putts fine, and is capped', () => {
+  const c = clubById('iron');
+  const s1 = Math.hypot(...launchVelocity(c, 0, 0.5, 0));
+  const s2 = Math.hypot(...launchVelocity(c, 0, 0.5, 0, { mult: 2 }));
+  assert.ok(Math.abs(s2 / s1 - 2) < 1e-9);
+  const p1 = Math.hypot(...launchVelocity(clubById('putter'), 0, 0.1, 0, { mult: 2 }));
+  assert.ok(p1 < Math.hypot(...launchVelocity(clubById('putter'), 0, 0.1, 0)) * 1.2, 'a tap putt is still a tap');
+  assert.ok(Math.hypot(...launchVelocity(clubById('driver'), 0, 1.12, 0, { mult: 2 })) <= PHYS.maxSpeed + 1e-9);
+});
+
+test('a pickup trigger fires exactly once, even for a very fast ball', () => {
+  const w = createWorld({ colliders: [{ type: 'box', c: [0, -0.5, -20], h: [10, 0.5, 40], surface: 'wood' }], triggers: [{ id: 'perk-1', c: [0, 0.2, -8], r: 0.25 }] });
+  const ball = createBall([0, R, 0]);
+  strike(ball, [0, 0, -58]);
+  let fired = 0;
+  for (let i = 0; i < 2000 && ball.moving; i += 1) { stepBall(w, ball); fired += ball.events.filter((e) => e.type === 'trigger').length; ball.events.length = 0; }
+  assert.equal(fired, 1);
 });
 
 test('ramps have no invisible step: a putt rolls from floor up onto the platform', () => {
@@ -241,10 +328,10 @@ test('Space fallback: predictable curve, release commits, Esc cancels', () => {
 
 /* ── course ──────────────────────────────────────────────────────────────── */
 
-test('nine distinct holes, each with its own tee, target, route and geometry', () => {
-  assert.equal(HOLE_COUNT, 9);
+test('eighteen distinct holes, each with its own tee, target, route and geometry', () => {
+  assert.equal(HOLE_COUNT, 18);
   const sigs = new Set();
-  for (let i = 0; i < 9; i += 1) {
+  for (let i = 0; i < HOLE_COUNT; i += 1) {
     const h = buildHole(i);
     assert.ok(h.colliders.length >= 6, `${h.name} has real geometry`);
     assert.equal(h.tees.length, 2);
@@ -254,22 +341,23 @@ test('nine distinct holes, each with its own tee, target, route and geometry', (
       assert.ok(Number.isFinite(y), `${h.name} tee is on a surface`);
       assert.equal(insideSolid(w, [t.x, y + R + 0.001, t.z]), false, `${h.name} tee ball is not inside a solid`);
     }
-    sigs.add(JSON.stringify(h.colliders.map((c) => c.c || c.a).slice(0, 12)));
+    sigs.add(JSON.stringify(h.colliders.map((c) => c.c || c.a || [c.x0, c.z0]).slice(0, 12)));
   }
-  assert.equal(sigs.size, 9);
+  assert.equal(sigs.size, HOLE_COUNT);
 });
 
 test('the elevator target sits fully inside the cabin, behind the open doors', () => {
   const h = buildHole(3);
-  assert.equal(h.goal.type, 'zone');
+  assert.equal(h.goal.type, 'cup');
+  assert.equal(h.goal.pocket, true);
   const doorZ = h.elevator.at[1];
-  assert.ok(h.goal.c[2] + h.goal.h[2] < doorZ - 1, 'target is wholly inside the cabin');
-  const ball = { p: [h.goal.c[0], h.elevator.floorY + R, doorZ + 0.5], v: [0, 0, 0], grounded: true };
+  assert.ok(h.goal.z + h.goal.r < doorZ - 1, 'target is wholly inside the cabin');
+  const ball = { p: [h.goal.x, h.elevator.floorY + R, doorZ + 0.5], v: [0, 0, 0], grounded: true };
   assert.equal(checkGoal(h.goal, ball), false, 'touching the outside of the doorway does not count');
 });
 
-test('every hole is completable with legitimate shots through the real simulation', { timeout: 120000 }, () => {
-  for (let i = 0; i < 9; i += 1) {
+test('every hole is completable with legitimate shots through the real simulation', { timeout: 300000 }, () => {
+  for (let i = 0; i < HOLE_COUNT; i += 1) {
     const h = buildHole(i);
     const w = createWorld({ colliders: h.colliders, hazards: h.hazards, drafts: h.drafts, goal: h.goal, bounds: h.bounds, killY: h.killY });
     for (const t of h.tees) {

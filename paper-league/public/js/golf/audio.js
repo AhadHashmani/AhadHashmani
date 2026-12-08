@@ -8,7 +8,8 @@ export class GolfAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.volume = 0.8;
+    this.volume = 0.8;       // sound effects
+    this.musicVolume = 0.45; // background music, set independently
     this.muted = false;
     this.lastImpact = 0;
     this.loops = {};
@@ -17,6 +18,8 @@ export class GolfAudio {
       const v = Number(localStorage.getItem('golf:volume'));
       if (Number.isFinite(v) && v >= 0 && v <= 1 && localStorage.getItem('golf:volume') !== null) this.volume = v;
       this.muted = localStorage.getItem('golf:muted') === '1';
+      const mv = localStorage.getItem('golf:music');
+      if (mv !== null && Number.isFinite(Number(mv))) this.musicVolume = Math.max(0, Math.min(1, Number(mv)));
     } catch { /* storage unavailable: defaults */ }
   }
 
@@ -28,8 +31,13 @@ export class GolfAudio {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) { this.available = false; return; }
         this.ctx = new AC();
+        this.out = this.ctx.createGain();
+        this.out.connect(this.ctx.destination);
+        // Two independent buses: effects (`master`, kept for every existing call) and music.
         this.master = this.ctx.createGain();
-        this.master.connect(this.ctx.destination);
+        this.master.connect(this.out);
+        this.musicBus = this.ctx.createGain();
+        this.musicBus.connect(this.out);
         this.noiseBuf = this._noiseBuffer();
         this._applyVolume();
       }
@@ -51,8 +59,46 @@ export class GolfAudio {
     this._applyVolume();
   }
 
+  setMusicVolume(v) {
+    this.musicVolume = Math.max(0, Math.min(1, v));
+    try { localStorage.setItem('golf:music', String(this.musicVolume)); } catch { /* ignore */ }
+    this._applyVolume();
+  }
+
   _applyVolume() {
-    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.7, this.ctx.currentTime, 0.02);
+    if (!this.ctx) return;
+    this.out.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.02);
+    this.master.gain.setTargetAtTime(this.volume * 0.7, this.ctx.currentTime, 0.02);
+    this.musicBus.gain.setTargetAtTime(this.musicVolume * 0.6, this.ctx.currentTime, 0.05);
+  }
+
+  /** Light office-lounge background loop on the music bus (separate volume). */
+  music(on) {
+    if (!this.ready) return;
+    if (on && !this.loops.music) {
+      const out = this.ctx.createGain(); out.gain.value = 0; out.connect(this.musicBus);
+      out.gain.setTargetAtTime(1, this.ctx.currentTime, 1.2);
+      const prog = [[220, 277.2, 329.6, 415.3], [196, 246.9, 293.7, 370], [174.6, 220, 261.6, 329.6], [196, 246.9, 293.7, 349.2]];
+      const bass = [110, 98, 87.3, 98];
+      let step = 0;
+      const play = () => {
+        const i = step % prog.length;
+        prog[i].forEach((f, k) => this._tone(f, 2.1, { type: 'sine', gain: 0.022, attack: 0.3, delay: k * 0.03, out }));
+        this._tone(bass[i], 0.5, { type: 'triangle', gain: 0.05, out });
+        this._tone(bass[i], 0.4, { type: 'triangle', gain: 0.035, delay: 1.1, out });
+        if (step % 2) [0, 0.55, 1.1, 1.65].forEach((d, k) => this._tone(prog[i][(k + step) % 4] * 2, 0.18, { type: 'triangle', gain: 0.014, delay: d, out }));
+        step += 1;
+      };
+      play();
+      const timer = setInterval(play, 2200);
+      this.loops.music = { out, timer };
+    } else if (!on && this.loops.music) {
+      const m = this.loops.music;
+      clearInterval(m.timer);
+      m.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
+      setTimeout(() => { try { m.out.disconnect(); } catch { /* gone */ } }, 1500);
+      this.loops.music = null;
+    }
   }
 
   get ready() { return Boolean(this.ctx && this.ctx.state === 'running'); }
@@ -177,7 +223,7 @@ export class GolfAudio {
   elevator(on) {
     if (!this.ready) return;
     if (on && !this.loops.elevator) {
-      const out = this.ctx.createGain(); out.gain.value = 0; out.connect(this.master);
+      const out = this.ctx.createGain(); out.gain.value = 0; out.connect(this.musicBus);
       const hum = this.ctx.createOscillator(); hum.type = 'sawtooth'; hum.frequency.value = 55;
       const hf = this.ctx.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 180;
       const hg = this.ctx.createGain(); hg.gain.value = 0.05;
@@ -226,10 +272,17 @@ export class GolfAudio {
     }
   }
 
+  perk() { [660, 880, 1320].forEach((f, i) => this._tone(f, 0.18, { type: 'triangle', gain: 0.09, delay: i * 0.07 })); this._noise(0.3, { freq: 4000, q: 0.6, gain: 0.04, delay: 0.1 }); }
+  promotion() { [523, 784, 1047, 1568].forEach((f, i) => this._tone(f, 0.3, { type: 'sine', gain: 0.08, delay: i * 0.09 })); }
+  arm() { this._tone(740, 0.05, { type: 'square', gain: 0.03 }); }
+  sticker() { this._tone(990, 0.06, { type: 'triangle', gain: 0.04 }); this._tone(1320, 0.05, { type: 'triangle', gain: 0.03, delay: 0.05 }); }
+  wallTap() { this._noise(0.04, { freq: 2400, q: 2, gain: 0.05 }); }
+
   stopAll() {
     this.stopRoll();
     this.elevator(false);
     this.ambience(false);
+    this.music(false);
   }
 
   dispose() {

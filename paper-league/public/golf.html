@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#f7edd8" />
+<meta name="color-scheme" content="light" />
+<title>Paper League Golf — phone</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6a3d'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fffdf6' stroke='%232a2b3d' stroke-width='2'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="/css/golf-phone.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to the controls</a>
+
+<header class="topbar">
+  <span class="brand"><span class="mark" aria-hidden="true">⛳</span><span>Paper League <b>Golf</b></span></span>
+  <span class="conn" id="conn" role="status"><i class="dot" id="conn-dot" aria-hidden="true"></i><span id="conn-text">Connecting…</span></span>
+  <button type="button" class="icon-btn" id="open-settings" aria-label="IT Department (settings)" title="IT Department (settings)"></button>
+</header>
+
+<p class="caption" id="caption" aria-live="polite" hidden></p>
+
+<main id="main" tabindex="-1">
+
+  <!-- 1 · Join -->
+  <section class="screen" id="scr-join" aria-labelledby="join-h" hidden>
+    <div class="card paper">
+      <h1 id="join-h" tabindex="-1">Join the <em>Meeting Room</em></h1>
+      <p class="lede">The big screen shows a four-letter room code. Your phone becomes your golf club.</p>
+      <form id="join-form" novalidate>
+        <label class="field" for="room-input">
+          <span>Room code</span>
+          <input id="room-input" name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="6" placeholder="ABCD" aria-describedby="room-err" />
+        </label>
+        <p class="err" id="room-err" role="alert"></p>
+        <label class="field" for="name-input">
+          <span>Your name</span>
+          <input id="name-input" name="name" autocomplete="nickname" maxlength="16" placeholder="1–16 characters" aria-describedby="name-help name-err" />
+        </label>
+        <p class="help" id="name-help">Your name is a shared <b>local profile label</b> on this game installation: anyone here who types the same name plays as that profile — it is not a password-protected account.</p>
+        <p class="err" id="name-err" role="alert"></p>
+        <div class="reclaim" id="reclaim-box" hidden>
+          <button type="button" class="btn" id="reclaim-btn">Reclaim my seat</button>
+          <button type="button" class="btn ghost" id="change-name-btn">Change name</button>
+        </div>
+        <button type="submit" class="btn primary big" id="join-btn">Join the Meeting Room</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 1b · Look -->
+  <section class="screen" id="scr-look" aria-labelledby="look-h" hidden>
+    <div class="card paper">
+      <p class="kicker">Seat <b id="look-seat">—</b> · <span id="look-name"></span></p>
+      <h1 id="look-h" tabindex="-1">Pick your <em>look</em></h1>
+      <p class="lede">Every look plays the same. The <b>New Hire</b> (the starter golfer) wears your seat's colour and pattern; unlocked looks come from Promotions.</p>
+      <div class="look-grid" id="look-grid" role="radiogroup" aria-label="Golfer look"></div>
+      <button type="button" class="btn primary big" id="look-next">Next: choose your controls</button>
+    </div>
+  </section>
+
+  <!-- 2 · Input setup -->
+  <section class="screen" id="scr-setup" aria-labelledby="setup-h" hidden>
+    <div class="card paper">
+      <p class="kicker">First input setup</p>
+      <h1 id="setup-h" tabindex="-1">How do you want to <em>swing</em>?</h1>
+      <div class="setup-step" data-step="choose">
+        <div class="choice-row">
+          <button type="button" class="choice" id="pick-motion">
+            <span class="choice-art" data-icon="phone"></span>
+            <b>Use motion</b>
+            <small>Swing the phone like a club</small>
+          </button>
+          <button type="button" class="choice" id="pick-touch">
+            <span class="choice-art" data-icon="finger"></span>
+            <b>Use touch</b>
+            <small>Hold a button to build power</small>
+          </button>
+        </div>
+        <p class="help">You can switch at any time in the <b>IT Department</b> (settings). Motion readings stay on this phone; only the finished shot is sent.</p>
+      </div>
+      <div class="setup-step" data-step="probe" hidden>
+        <p class="big-note" role="status" id="probe-note">Checking your motion sensors…</p>
+        <div class="spinner" aria-hidden="true"></div>
+        <button type="button" class="btn ghost" data-action="use-touch">Use touch instead</button>
+      </div>
+      <div class="setup-step" data-step="motion-fail" hidden>
+        <p class="big-note" id="motion-fail-text" role="alert"></p>
+        <div class="row2">
+          <button type="button" class="btn primary" data-action="use-touch">Use touch</button>
+          <button type="button" class="btn ghost" id="motion-retry">Try motion again</button>
+        </div>
+      </div>
+      <div class="setup-step" data-step="calibrate" hidden>
+        <ol class="steps">
+          <li>Hold the phone like a club: both hands, top edge up, screen facing you.</li>
+          <li>Keep a firm grip.</li>
+          <li>Stay still while the bar fills.</li>
+        </ol>
+        <div class="cal-bar" aria-hidden="true"><i id="cal-fill"></i></div>
+        <p class="big-note" id="cal-note" role="status"></p>
+        <div class="row2">
+          <button type="button" class="btn primary" id="cal-start">Calibrate my stance</button>
+          <button type="button" class="btn ghost" data-action="use-touch">Use touch</button>
+        </div>
+      </div>
+      <div class="setup-step" data-step="motion-options" hidden>
+        <fieldset class="seg" id="handed-seg">
+          <legend>Which way do you swing?</legend>
+          <label><input type="radio" name="handed" value="right" checked /><span>Right-handed</span></label>
+          <label><input type="radio" name="handed" value="left" /><span>Left-handed</span></label>
+        </fieldset>
+        <label class="switch">
+          <input type="checkbox" id="gentle-toggle" />
+          <span><b>Seated / small gesture</b><small>Smaller swings count as full ones. Good for sitting down or limited reach.</small></span>
+        </label>
+        <button type="button" class="btn primary big" id="to-practice">Next: one practice swing</button>
+      </div>
+      <div class="setup-step" data-step="practice" hidden>
+        <p class="lede" id="practice-intro">Hold the button, take the phone back, then swing forward through your starting position. Let go before swinging forward to cancel. Nothing is sent to the big screen.</p>
+        <p class="big-note" id="practice-feedback" role="status" aria-live="polite"></p>
+        <div class="pad-wrap practice-pad" id="practice-pad-wrap"></div>
+        <div class="row2">
+          <button type="button" class="btn primary" id="setup-done">I'm ready</button>
+          <button type="button" class="btn ghost" data-action="use-touch">Switch to touch</button>
+        </div>
+      </div>
+      <div class="setup-step" data-step="touch-intro" hidden>
+        <p class="lede"><b>Hold</b> the big button to build power, <b>let go</b> to strike. Slide onto <b>Cancel</b> (or press Esc) before you let go to cancel. Prefer taps? Turn on <b>Tap-to-latch</b>: tap once to start the meter, tap again to strike — same power curve.</p>
+        <label class="switch">
+          <input type="checkbox" id="latch-toggle" />
+          <span><b>Tap-to-latch</b><small>Tap to start, tap again to strike.</small></span>
+        </label>
+        <p class="big-note" id="touch-feedback" role="status" aria-live="polite"></p>
+        <div class="pad-wrap practice-pad" id="touch-pad-wrap"></div>
+        <div class="row2">
+          <button type="button" class="btn primary" id="touch-done">I'm ready</button>
+          <button type="button" class="btn ghost" id="touch-try-motion">Try motion</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Lobby -->
+  <section class="screen" id="scr-lobby" aria-labelledby="lobby-h" hidden>
+    <div class="card paper me-card" id="lobby-me"></div>
+    <div class="card paper">
+      <h1 id="lobby-h" tabindex="-1">Meeting Room <b id="lobby-room"></b></h1>
+      <p class="lede" id="lobby-note"></p>
+      <ul class="roster" id="lobby-roster" aria-label="Seats"></ul>
+      <button type="button" class="btn primary big" id="ready-toggle" aria-pressed="false">I'm ready</button>
+      <div class="quick" id="lobby-quick"></div>
+    </div>
+  </section>
+
+  <!-- 3 · Active turn -->
+  <section class="screen turn" id="scr-turn" aria-labelledby="turn-h" hidden>
+    <div class="hole-strip">
+      <h1 id="turn-h" tabindex="-1"><span id="turn-hole">Hole —</span></h1>
+      <span class="chip" id="turn-status">Ready to swing</span>
+    </div>
+    <div class="clubs" id="clubs" role="radiogroup" aria-label="Club"></div>
+    <p class="club-note" id="club-note"></p>
+    <div class="aim-row">
+      <button type="button" class="aim-btn" id="aim-left" aria-label="Aim left"><span data-icon="left"></span><span>Left</span></button>
+      <div class="aim-mid">
+        <span class="aim-read" id="aim-read" aria-live="polite">Aim —</span>
+        <button type="button" class="mini" id="aim-fine" aria-pressed="false">Fine</button>
+      </div>
+      <button type="button" class="aim-btn" id="aim-right" aria-label="Aim right"><span>Right</span><span data-icon="right"></span></button>
+    </div>
+    <div class="toggles">
+      <button type="button" class="tog" id="tog-practice" aria-pressed="false">Practice</button>
+      <button type="button" class="tog" id="tog-overview" aria-pressed="false">Overview</button>
+      <button type="button" class="tog" id="tog-grid" aria-pressed="false">Slope grid</button>
+    </div>
+    <p class="swing-state caption-text" id="swing-state" role="status" aria-live="polite"></p>
+    <div class="pad-wrap" id="turn-pad-wrap"></div>
+  </section>
+
+  <!-- 4 · Resolving -->
+  <section class="screen" id="scr-resolve" aria-labelledby="resolve-h" hidden>
+    <div class="card paper center">
+      <div class="ball-anim" aria-hidden="true"><i></i></div>
+      <h1 id="resolve-h" tabindex="-1">Ball in play</h1>
+      <p class="caption-text big-note" id="resolve-text" role="status" aria-live="polite">Watch the big screen.</p>
+      <p class="help">Read-only while the ball moves.</p>
+    </div>
+  </section>
+
+  <!-- 5 · Waiting -->
+  <section class="screen" id="scr-wait" aria-labelledby="wait-h" hidden>
+    <div class="card paper next-cue" id="wait-cue" hidden role="status">You're up next — get a grip.</div>
+    <div class="card paper">
+      <p class="kicker" id="wait-hole"></p>
+      <h1 id="wait-h" tabindex="-1">Now playing</h1>
+      <div class="now" id="wait-now"></div>
+      <p class="caption-text" id="wait-status"></p>
+    </div>
+    <div class="card paper me-line" id="wait-me"></div>
+    <div class="card paper">
+      <h2 class="sub">Stickers <small id="emote-cool" aria-live="polite"></small></h2>
+      <div class="emotes" id="emotes"></div>
+    </div>
+    <div class="quick" id="wait-quick"></div>
+  </section>
+
+  <!-- 7 · Final -->
+  <section class="screen" id="scr-final" aria-labelledby="final-h" hidden>
+    <div class="card paper center">
+      <p class="kicker">Meeting adjourned</p>
+      <h1 id="final-h" tabindex="-1">—</h1>
+      <p class="lede" id="final-sub"></p>
+    </div>
+    <div class="card paper"><h2 class="sub">Your card</h2><div id="final-card" class="table-wrap"></div></div>
+    <div class="card paper"><h2 class="sub">Party totals</h2><ol class="totals" id="final-totals"></ol></div>
+    <div class="card paper"><h2 class="sub">Promotions</h2><div id="final-promos"></div></div>
+    <button type="button" class="btn primary big" id="final-ready" aria-pressed="false">Ready for the Follow-Up Meeting</button>
+    <div class="quick" id="final-quick"></div>
+  </section>
+</main>
+
+<!-- 6 · Disconnected -->
+<div class="overlay" id="offline" hidden role="alertdialog" aria-modal="true" aria-labelledby="offline-h" aria-describedby="offline-text">
+  <div class="card paper">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1 id="offline-h">Reconnecting…</h1>
+    <p class="lede" id="offline-text">Your seat is held for 90 seconds. Keep this page open.</p>
+    <p class="help" id="offline-progress" role="status"></p>
+    <ul class="steps small">
+      <li>Stay on the same Wi-Fi as the big screen.</li>
+      <li>Keep the phone awake and this tab in front.</li>
+      <li>Your seat comes back automatically when the link returns.</li>
+    </ul>
+    <div class="row2">
+      <button type="button" class="btn primary" id="offline-retry">Try now</button>
+      <button type="button" class="btn ghost" id="offline-touch" hidden>Switch to touch</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop" id="sheet" hidden>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="sheet-panel">
+    <div class="sheet-head">
+      <h2 id="sheet-title" tabindex="-1">—</h2>
+      <button type="button" class="icon-btn" id="sheet-close" aria-label="Close"></button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script type="module" src="/js/golf-phone.js"></script>
+</body>
+</html>
