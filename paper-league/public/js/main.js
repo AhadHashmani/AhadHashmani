@@ -759,7 +759,8 @@ function phoneSeats(limit = 4) {
  * other team.
  */
 function tennisRoster() {
-  const roster = phoneSeats(4);
+  // A seat held by a phone can drop out mid-match; a bot covers it till it is back.
+  const roster = phoneSeats(4).map((r) => ({ ...r, phone: state.phones.some((p) => p.slot === r.slot) }));
 
   let bot = 0;
   for (const slot of [0, 1, 2, 3]) {

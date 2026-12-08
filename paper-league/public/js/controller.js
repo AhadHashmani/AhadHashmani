@@ -451,7 +451,7 @@ function setMode(next) {
               ? 'Tilt to bank <b>·</b> swing to boost <b>·</b> FOLD changes the paper'
               : mode === 'race'
                 ? 'Tilt to steer <b>·</b> hold a turn to drift <b>·</b> ITEM throws the powerup'
-                : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
+                : '2v2 doubles <b>·</b> tilt to run, left and right as your own view shows them <b>·</b> swing across for a forehand, back for a backhand';
   const shots = document.querySelector('.shots-card');
   const pad = document.querySelector('.pad');
   const rail = document.querySelector('.rail-card');

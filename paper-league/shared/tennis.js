@@ -14,26 +14,114 @@
  * NOTICE.md.
  *
  * Units are metres and seconds, +z points away from the near player.
+ *
+ * Doubles (the main mode) seats four: slots 0–1 are the near team, 2–3 the far
+ * team, and in each pair the even slot plays the baseline while the odd slot
+ * plays the net. Each human sees the court from behind their own player, so a
+ * far-side player's left and right are mirrored in world terms (viewSign).
  */
 
 export const COURT = {
   // A bigger show court: the extra depth gives a hard serve somewhere to
-  // land, and the wider sidelines make the open-court angles matter.
-  length: 15.0,      // baseline to net
-  half: 5.0,         // singles sideline
+  // land, and doubles adds a 1 m alley each side so two partners have room to
+  // split the net and the baseline.
+  length: 16.0,      // baseline to net
+  half: 5.0,         // singles sideline (the inner tramline in doubles)
+  doublesHalf: 6.0,  // doubles sideline: a bounce in the alley is in
   net: 0.914,
-  service: 7.8,      // service line from net
+  service: 8.2,      // service line from net
 };
 
 export const GRAVITY = 12.0;      // arcade gravity: snappier than 9.81
-export const CONTACT_Z = 11.2;    // where a player meets the ball
-export const REACH = 2.2;         // how far a lean can cover, metres
-// Generous on purpose: a phone swing is hard to time to the frame. Humans get the wide
+export const CONTACT_Z = 12.0;    // where a solo player meets the ball
+export const REACH = 2.4;         // how far a lean can cover, metres
+// Generous on purpose: a phone swing is hard to time to the frame, and a phone's
+// swing reaches the screen 50–200 ms after the wrist. Humans get the wide
 // numbers; the CPU keeps its own (ai.grace).
-export const GRACE = 0.95;        // a swing still connects this far outside reach
-export const SWING_WINDOW = 0.34; // seconds either side of contact
-export const PERFECT_WINDOW = 0.19;
+export const GRACE = 1.05;        // a swing still connects this far outside reach
+export const SWING_WINDOW = 0.4;  // a swing this far ahead of the ball still counts
+export const PERFECT_WINDOW = 0.21;
+export const LATE_WINDOW = 0.18;  // doubles: a swing this long after the ball arrives still connects
 export const AIM_MARGIN = { x: 0.9, z: 0.9 }; // aimed shots stay this far inside the lines
+
+/**
+ * The doubles formation: one partner up at the net, one back on the baseline.
+ * `depth` is the distance from the net where the player meets the ball, `band`
+ * how far behind that mark they can still take it (the baseline player can drop
+ * back past the line), and `reachY` the highest ball they can get a racket on —
+ * anything above the net player's is a lob for the partner behind them.
+ */
+export const DOUBLES = {
+  net: { depth: 4.8, band: 1.6, reachY: 2.5, span: 4.2, homeX: 1.7 },
+  back: { depth: 13.0, band: 4.4, reachY: 3.4, span: 5.6, homeX: -0.9 },
+  humanSpeed: 7.2,   // m/s toward where the phone is leaning
+  botSpeed: 5.8,
+  react: 0.16,       // a bot reads a new shot this long before it moves
+  reflex: 0.1,       // ...and cannot strike a ball it has seen for less than this
+};
+
+/** A ball this close to a bot needs no stretch: it plays it even with a human partner behind it. */
+const COMFY = 1.1;
+
+/** Slots 0–1 are the near team, 2–3 the far team. */
+export const seatTeam = (slot) => (slot < 2 ? 0 : 1);
+/** The even slot of each pair plays the baseline, the odd one the net. */
+export const seatRole = (slot) => (slot % 2 ? 'net' : 'back');
+/**
+ * +1 when the player's own screen-right is world +x (near team), -1 when it is
+ * world -x (far team, whose camera looks back down the court).
+ */
+export const viewSign = (slot) => (seatTeam(slot) === 0 ? 1 : -1);
+/** A lean to the right of a player's own view, in world x. */
+export function worldTilt(slot, tilt) {
+  return viewSign(slot) * clamp(Number(tilt) || 0, -1, 1);
+}
+/** A world point in a team's view frame: x is screen-right, z runs away from the camera. */
+export function toView(team, x, z) {
+  const s = team === 0 ? 1 : -1;
+  return { x: x * s, z: z * s };
+}
+
+/**
+ * Split the screen between the humans: 1 = full screen, 2 = two views side by
+ * side (stacked on a tall screen), 3 = 2×2 with the fourth tile left for the
+ * score, 4 = 2×2. Each view looks from behind its own seat, so a far-side seat's
+ * view is flipped. Views are in slot order so a seat always keeps its tile.
+ */
+export function viewLayout(slots, w, h) {
+  const list = [...new Set((slots || []).filter((s) => Number.isInteger(s) && s >= 0 && s < 4))]
+    .sort((a, b) => a - b);
+  if (!list.length) list.push(0);
+  const n = list.length;
+  let rects;
+  let score = null;
+  if (n === 1) rects = [{ x: 0, y: 0, w, h }];
+  else if (n === 2) {
+    rects = w / h > 1.15
+      ? [{ x: 0, y: 0, w: w / 2, h }, { x: w / 2, y: 0, w: w / 2, h }]
+      : [{ x: 0, y: 0, w, h: h / 2 }, { x: 0, y: h / 2, w, h: h / 2 }];
+  } else {
+    const hw = w / 2;
+    const hh = h / 2;
+    const quads = [
+      { x: 0, y: 0, w: hw, h: hh }, { x: hw, y: 0, w: hw, h: hh },
+      { x: 0, y: hh, w: hw, h: hh }, { x: hw, y: hh, w: hw, h: hh },
+    ];
+    rects = quads.slice(0, n);
+    if (n === 3) score = quads[3];
+  }
+  return {
+    grid: n === 1 ? 1 : n === 2 ? 2 : 4,
+    score,
+    views: list.map((slot, i) => ({
+      slot,
+      team: seatTeam(slot),
+      role: seatRole(slot),
+      flip: seatTeam(slot) === 1,
+      ...rects[i],
+    })),
+  };
+}
 export const POINT_NAMES = ['0', '15', '30', '40'];
 export const GAMES_TO_WIN = 4;
 
@@ -86,14 +174,20 @@ const TOKEN_SLOTS = [
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-/** A doubles seat: the same fields the solo player already had, plus a home. */
-function makeSeat(i, { human = false, name = `P${i + 1}`, avatar = null, hand = 'right', homeX = 0 } = {}) {
+/** A doubles seat: the same fields the solo player already had, plus a home and a role. */
+function makeSeat(i, { human = false, name = `P${i + 1}`, avatar = null, hand = 'right' } = {}) {
+  const role = seatRole(i);
+  const homeX = DOUBLES[role].homeX;
   return {
-    slot: i, human, name, avatar, hand, homeX,
+    slot: i, human, name, avatar, hand, homeX, role,
+    team: seatTeam(i),
+    z: (seatTeam(i) === 0 ? -1 : 1) * DOUBLES[role].depth,
     x: homeX, tilt: 0, swingAt: -9, swingPower: 0.7,
     swingKind: 'flat', swingSide: null, backhand: false,
     aimY: 0, grace: GRACE, powerAt: -9, streak: 0, swingAnim: 0,
     vx: 0, lean: 0,
+    // A human whose phone dropped: a bot covers the seat until it is back.
+    auto: false,
   };
 }
 
@@ -139,6 +233,8 @@ export class TennisMatch {
     this.seats = [];
     this.near = [];
     this.far = [];
+    this.flightId = 0;
+    this._plan = null;
     if (this.doubles) {
       const roster = Array.isArray(players) ? players : [];
       this.seats = [0, 1, 2, 3].map((i) => makeSeat(i, {
@@ -146,7 +242,6 @@ export class TennisMatch {
         name: String(roster[i]?.name || `P${i + 1}`).slice(0, 32),
         avatar: roster[i]?.avatar || null,
         hand: roster[i]?.hand === 'left' ? 'left' : 'right',
-        homeX: i % 2 ? COURT.half * 0.58 : -COURT.half * 0.58,
       }));
       this.player = this.seats[0];
       this.ai = this.seats[2];
@@ -229,11 +324,11 @@ export class TennisMatch {
   }
 
   /** The rival uses what it picks up, a beat later, so the player can react. */
-  aiUsePowerup() {
-    if (!this.tray[1].length) return;
+  aiUsePowerup(side = 1) {
+    if (!this.tray[side].length) return;
     if (this.t < (this.aiUseAt || 0)) return;
     this.aiUseAt = this.t + 1.2;
-    this.usePowerup(1);
+    this.usePowerup(side);
   }
 
   startPoint() {
@@ -253,17 +348,23 @@ export class TennisMatch {
         seat.x = seat.homeX;
         seat.swingAt = -9;
         seat.swingSide = null;
+        seat.vx = 0;
+        seat.lean = 0;
       }
     }
     this.spawnTokens();
 
     const by = this.server;
+    // In doubles the baseline player of the serving pair serves from where they
+    // stand, toward the receiving baseline player (the net player cannot take a serve).
+    const serverSeat = this.seats.length ? this.receivers(by).find((s) => s.role === 'back') : null;
+    const receiverSeat = this.seats.length ? this.receivers(1 - by).find((s) => s.role === 'back') : null;
     const from = by === 0
-      ? { x: 0.7, y: 0.9, z: -COURT.length + 0.5 }
-      : { x: -0.7, y: 0.9, z: COURT.length - 0.5 };
+      ? { x: serverSeat ? serverSeat.x + 0.4 : 0.7, y: 0.9, z: -COURT.length + 0.5 }
+      : { x: serverSeat ? serverSeat.x - 0.4 : -0.7, y: 0.9, z: COURT.length - 0.5 };
     const target = by === 0
-      ? { x: -1.9, z: COURT.service - 0.6 }
-      : { x: 1.9, z: -(COURT.service - 0.6) };
+      ? { x: receiverSeat ? receiverSeat.homeX - 1.0 : -1.9, z: COURT.service - 0.6 }
+      : { x: receiverSeat ? receiverSeat.homeX + 1.0 : 1.9, z: -(COURT.service - 0.6) };
 
     // Serves are deliberately hot: the scoreboard reads the speed before the
     // first rally ball, which is the tennis equivalent of a starting gun.
@@ -327,9 +428,17 @@ export class TennisMatch {
     // hitter's streak, and five in a row is an exaggerated banana.
     const heatK = 1 + Math.min(5, heat) * 0.2;
     b.curve = (cfg.curve || 0) * (by === 0 ? 1 : -1) * heatK + (heat >= 5 ? (by === 0 ? 1 : -1) * 2.4 : 0);
+    // A long hang time would turn the banana into a ball three metres wide of
+    // where it was aimed (a hot lob always went out): cap the bend at ~1.6 m.
+    const bend = 3.2 / (T * T);
+    b.curve = clamp(b.curve, -bend, bend);
     b.dip = cfg.dip || 0;
     b.owner = by;
     b.fire = Math.min(5, heat);
+    // A new flight: the doubles receivers re-read it (flightPlan) from scratch.
+    this.flightId += 1;
+    b.flight = this.flightId;
+    b.launchedAt = this.t;
     // The speed gun must report the ball that actually exists, not the nominal
     // speed requested before the arc solver stretched the flight time.
     const actualSpeed = Math.hypot(b.vx, b.vy, b.vz);
@@ -388,10 +497,14 @@ export class TennisMatch {
    * shot toward a hoop when one is close to the line you already chose. The
    * assist never invents a target — it only nudges, so aiming is still the job.
    */
-  aimTarget({ side, power, perfect }, seat = this.player) {
+  aimTarget({ side, power, perfect }, seat = this.player, team = 0) {
     const cfg = SHOTS[seat.swingKind] || SHOTS.flat;
-    const sign = seat.tilt;
-    const assist = (this.t < this.assistUntil[0] ? 1 : 0) + (perfect ? 0.25 : 0);
+    // A far-side hitter faces the other way: their lean to the right of their
+    // own view is world -x, and their shot travels toward -z.
+    const sx = team === 0 ? 1 : -1;
+    const sign = seat.tilt * sx;
+    const assist = (this.t < this.assistUntil[team] ? 1 : 0) + (perfect ? 0.25 : 0);
+    const halfW = this.doubles ? COURT.doublesHalf : COURT.half;
 
     let targetX = sign * (3.0 + power * 2.4);
     let targetZ = (6.0 + power * 7.2) * cfg.targetZ;
@@ -399,13 +512,13 @@ export class TennisMatch {
     // Small scatter only: the shot goes where you leaned, not somewhere near it.
     targetX += (this.rng() - 0.5) * (perfect ? 0.2 : 0.45);
 
-    // Curve the aim toward a hoop the shot is already near.
+    // Curve the aim toward a hoop the shot is already near (in the receiver's half).
     let locked = null;
     let best = 2.6;
     for (const token of this.tokens) {
-      if (token.taken) continue;
+      if (token.taken || Math.sign(token.z) !== sx) continue;
       const dx = Math.abs(token.x - targetX);
-      const dz = Math.abs(token.z - targetZ);
+      const dz = Math.abs(Math.abs(token.z) - targetZ);
       if (dx > best || dz > 3.2) continue;
       best = dx;
       locked = token;
@@ -413,7 +526,7 @@ export class TennisMatch {
     if (locked) {
       const pull = 0.55 + assist * 0.4;
       targetX += (locked.x - targetX) * pull;
-      targetZ += (locked.z - targetZ) * pull * 0.9;
+      targetZ += (Math.abs(locked.z) - targetZ) * pull * 0.9;
     }
 
     // Drop and lob are aimed shorter on purpose; the solver still clears the net.
@@ -422,8 +535,8 @@ export class TennisMatch {
 
     return {
       // Aim assist: whatever the lean and power said, the ball lands in, not on the line.
-      x: clamp(targetX, -COURT.half + AIM_MARGIN.x, COURT.half - AIM_MARGIN.x),
-      z: clamp(targetZ, 3.0, COURT.length - AIM_MARGIN.z),
+      x: clamp(targetX, -halfW + AIM_MARGIN.x, halfW - AIM_MARGIN.x),
+      z: sx * clamp(targetZ, 3.0, COURT.length - AIM_MARGIN.z),
       locked,
       assist: assist > 0,
     };
@@ -564,28 +677,156 @@ export class TennisMatch {
     this.pauseUntil = this.t + 2.2;
   }
 
+  /* ── doubles ───────────────────────────────────────────────────────────── */
+
+  /** A seat a bot plays: an empty seat, or a human whose phone has dropped. */
+  isBot(seat) {
+    return !seat.human || Boolean(seat.auto);
+  }
+
+  /** A dropped phone hands its seat to a bot until it reconnects. */
+  setAuto(slot, on) {
+    const seat = this.seats.find((s) => s.slot === slot);
+    if (!seat || !seat.human || seat.auto === Boolean(on)) return false;
+    seat.auto = Boolean(on);
+    if (seat.auto) seat.tilt = 0;
+    this.onEvent({ type: 'auto', seat: slot, on: seat.auto });
+    return true;
+  }
+
+  /** One team's seats in the order the ball reaches them: net player first. */
+  receivers(team) {
+    const seats = team === 0 ? this.near : this.far;
+    return seats.slice().sort((a, b) => DOUBLES[a.role].depth - DOUBLES[b.role].depth);
+  }
+
+  /**
+   * Read the ball's flight once per shot: where it will land, and where each
+   * receiver could first meet it (inside their band, below their reach). The
+   * same integration as `step`, so the cue, the bots and the line agree.
+   */
+  flightPlan() {
+    const b = this.ball;
+    const cached = this._plan;
+    if (cached && cached.ball === b && cached.flight === this.flightId) return cached;
+    const recv = b.vz > 0 ? 1 : 0;
+    const sgn = recv === 1 ? 1 : -1;
+    const plan = {
+      ball: b, flight: this.flightId, recv,
+      // A launched shot gives the bots a beat to read it; a ball dropped in by
+      // hand (a test, a feeder) is read at once.
+      t0: b.flight === this.flightId && Number.isFinite(b.launchedAt) ? b.launchedAt : -9,
+      seen: this.t,
+      contact: {}, landing: null, out: false, offers: new Map(),
+    };
+    this._plan = plan;
+    if (!this.seats.length || !b.live) return plan;
+    const seats = this.receivers(recv);
+    const serve = b.kind === 'serve';
+    let { x, y, z, vx, vy, vz } = b;
+    let bounces = b.bounces || 0;
+    const dt = 1 / 120;
+    for (let i = 1; i < 600; i += 1) {
+      vy -= (GRAVITY + (b.dip || 0)) * dt;
+      vx += (b.curve || 0) * dt;
+      x += vx * dt;
+      y += vy * dt;
+      z += vz * dt;
+      if (y <= 0 && vy < 0) {
+        y = 0;
+        vy = -vy * 0.72;
+        bounces += 1;
+        if (bounces === 1) {
+          const inCourt = Math.abs(x) <= COURT.doublesHalf && Math.abs(z) <= COURT.length && Math.sign(z) === sgn;
+          plan.landing = { x, z, t: this.t + i * dt, in: inCourt };
+          if (!inCourt) {
+            plan.out = true;
+            break;
+          }
+        }
+        if (bounces >= 2) break;
+      }
+      const depth = sgn * z;
+      for (const seat of seats) {
+        if (plan.contact[seat.slot]) continue;
+        if (serve && seat.role === 'net') continue;
+        const role = DOUBLES[seat.role];
+        if (depth >= role.depth && depth <= role.depth + role.band && y <= role.reachY) {
+          plan.contact[seat.slot] = { t: this.t + i * dt, x, y, z, volley: bounces === 0 };
+        }
+      }
+      if (depth > COURT.length + 4.5) break;
+    }
+    return plan;
+  }
+
+  /** Per-flight bookkeeping for one receiver: when the ball first came into reach, and whether it has gone by. */
+  offerOf(seat, plan = this.flightPlan()) {
+    let off = plan.offers.get(seat.slot);
+    if (!off) {
+      off = { firstAt: null, done: false };
+      plan.offers.set(seat.slot, off);
+    }
+    return off;
+  }
+
+  /**
+   * The teammate best placed to return the incoming ball: the first in line
+   * (net, then baseline) who can get to where they will meet it in time. A bot
+   * keeps a ball hit right at it, but steps aside for a human partner who can
+   * make anything it would have to stretch for, so a person on the sofa gets
+   * the balls they can play. Null when the ball is going out: the right call
+   * then is to leave it.
+   */
+  cueFor(team) {
+    if (!this.seats.length || this.state !== 'rally' || !this.ball.live) return null;
+    const plan = this.flightPlan();
+    if (plan.recv !== team || plan.out) return null;
+    let first = null;
+    let firstHuman = null;
+    let closest = null;
+    for (const seat of this.receivers(team)) {
+      if (this.offerOf(seat, plan).done) continue;
+      const pt = plan.contact[seat.slot];
+      if (!pt) continue;
+      const bot = this.isBot(seat);
+      const wait = bot ? Math.max(0, plan.t0 + DOUBLES.react - this.t) : 0;
+      const lead = Math.max(0, pt.t - this.t - wait);
+      const speed = bot ? DOUBLES.botSpeed : DOUBLES.humanSpeed;
+      const gap = Math.abs(pt.x - seat.x);
+      const short = gap - (REACH + seat.grace * 0.5) - speed * lead;
+      if (short <= 0) {
+        if (!first) first = { seat, comfy: gap <= COMFY };
+        if (!bot && !firstHuman) firstHuman = seat;
+      }
+      if (!closest || short < closest.short) closest = { seat, short };
+    }
+    let pick = first?.seat || closest?.seat;
+    if (first && this.isBot(first.seat) && firstHuman && !first.comfy) pick = firstHuman;
+    return pick ? pick.slot : null;
+  }
+
   /** Move four seats without touching the solo movement model. */
   stepSeats(step) {
     const b = this.ball;
+    const plan = b.live && this.state === 'rally' ? this.flightPlan() : null;
+    const cue = plan ? this.cueFor(plan.recv) : null;
     for (const seat of this.seats) {
-      const near = seat.slot < 2;
-      const team = near ? 0 : 1;
+      const team = seat.team;
+      const role = DOUBLES[seat.role];
+      const bot = this.isBot(seat);
       let target = seat.homeX;
-      if (seat.human) {
-        target = seat.homeX + seat.tilt * 2.1;
-      } else if (b.live && Math.sign(b.vz) === (near ? -1 : 1)) {
-        const mate = this.seats.find((o) => o !== seat && (o.slot < 2) === near);
-        const mine = Math.abs(b.x - seat.homeX);
-        const theirs = Math.abs(b.x - mate.homeX);
-        if (mine <= theirs) target = b.x;
+      if (!bot) {
+        // The lean is read from the player's own view, so a far-side player
+        // tipping right runs to world -x.
+        target = seat.homeX + worldTilt(seat.slot, seat.tilt) * role.span;
+      } else if (plan && plan.recv === team && cue === seat.slot && this.t >= plan.t0 + DOUBLES.react) {
+        const pt = plan.contact[seat.slot];
+        if (pt) target = pt.x;
       }
-      // Each seat owns a side of the court, not a side of the net: the left
-      // player covers the left half whichever team they are on.
-      target = seat.homeX < 0
-        ? clamp(target, -COURT.half - 0.2, -0.15)
-        : clamp(target, 0.15, COURT.half + 0.2);
+      target = clamp(target, -COURT.doublesHalf - 0.8, COURT.doublesHalf + 0.8);
       const frozen = this.t < this.freezeUntil[team];
-      const speed = (frozen ? 0 : 4.8) * step;
+      const speed = (frozen ? 0 : bot ? DOUBLES.botSpeed : DOUBLES.humanSpeed) * step;
       const before = seat.x;
       seat.x += clamp(target - seat.x, -speed, speed);
       // Lean into the step: the avatar reading is the difference between a
@@ -596,49 +837,95 @@ export class TennisMatch {
   }
 
   /**
-   * Who meets the ball on one side of a doubles net: a teammate who swung and
-   * can reach it, otherwise the nearest covering player (the AI partner can
-   * bail out a human who mistimed), otherwise the point is lost.
+   * Offer the ball to the receiving team, net player first. A seat can meet it
+   * anywhere in its band while it is in reach: a human with a swing in the
+   * window (or one that lands up to LATE_WINDOW after the ball arrived), a bot
+   * only when it is the cued teammate. The first contact wins and spends every
+   * swing on that side, so two overlapping swings make exactly one hit. A ball
+   * nobody takes flies on, and the lines decide the point.
    */
-  resolveSide(side) {
-    const seats = side === 0 ? this.near : this.far;
-    if (!seats?.length) return side === 0 ? this.resolvePlayer() : this.resolveAI();
+  receive(team) {
     const b = this.ball;
-    const gapOf = (s) => Math.abs(b.x - s.x);
-    const swung = seats.filter((s) => this.t - s.swingAt <= SWING_WINDOW && gapOf(s) <= REACH + s.grace);
-    const cover = seats.filter((s) => gapOf(s) <= 2.05 + (s.grace || 0.45));
-    const pick = swung.sort((a, b2) => gapOf(a) - gapOf(b2))[0]
-      || (side === 1 ? cover.sort((a, b2) => gapOf(a) - gapOf(b2))[0] : null)
-      || (side === 0 ? cover.sort((a, b2) => gapOf(a) - gapOf(b2))[0] : null);
-    if (!pick) return this.fault(side, side === 0 ? 'no swing' : 'winner');
-    if (pick.human && this.t - pick.swingAt <= SWING_WINDOW) return this.resolveSeat(pick, side);
-    if (!pick.human) return this.aiSeat(pick, side);
-    return this.fault(side, 'no swing');
+    const depth = team === 0 ? -b.z : b.z;
+    if (depth <= 0) return false;
+    const plan = this.flightPlan();
+    for (const seat of this.receivers(team)) {
+      const off = this.offerOf(seat, plan);
+      if (off.done) continue;
+      const role = DOUBLES[seat.role];
+      if (depth < role.depth) continue;
+      if (depth > role.depth + role.band || (b.kind === 'serve' && seat.role === 'net')) {
+        off.done = true;
+        continue;
+      }
+      const reachable = Math.abs(b.x - seat.x) <= REACH + seat.grace && b.y <= role.reachY;
+      if (!reachable) {
+        // In reach a moment ago and still no swing: the ball has gone past them.
+        if (off.firstAt !== null) off.done = true;
+        continue;
+      }
+      if (off.firstAt === null) off.firstAt = this.t;
+      if (this.isBot(seat)) {
+        if (this.cueFor(team) !== seat.slot) continue;
+        if (this.t - plan.seen < DOUBLES.reflex) continue;
+        off.done = true;
+        if (this.aiSeat(seat, team)) return true;
+        continue;
+      }
+      const since = this.t - seat.swingAt;
+      if (since >= 0 && since <= SWING_WINDOW) {
+        this.resolveSeat(seat, team, off.firstAt);
+        return true;
+      }
+      if (this.t - off.firstAt > LATE_WINDOW) off.done = true;
+    }
+    return false;
+  }
+
+  /** The first contact on a side spends every swing on that side. */
+  spendSwings(team, hitter) {
+    for (const seat of team === 0 ? this.near : this.far) {
+      if (seat !== hitter && this.t - seat.swingAt <= SWING_WINDOW) {
+        this.onEvent({ type: 'yield', seat: seat.slot, to: hitter.slot, by: team });
+      }
+      seat.swingAt = -9;
+    }
   }
 
   /** A human doubles return, using the seat rather than the singleton. */
-  resolveSeat(seat, side) {
+  resolveSeat(seat, side, firstAt = this.t) {
     const since = this.t - seat.swingAt;
     const gap = Math.abs(this.ball.x - seat.x);
     if (gap > REACH + seat.grace) return this.fault(side, 'out of reach');
-    const perfect = since <= PERFECT_WINDOW;
+    // Timing is read against the moment the ball came into reach: a swing
+    // ahead of it is early, one after it late (and a late one has to be tight
+    // to be perfect, or a lazy swing would always grade well).
+    const lateBy = Math.max(0, seat.swingAt - firstAt);
+    const earlyBy = Math.max(0, firstAt - seat.swingAt);
+    const perfect = lateBy > 0 ? lateBy <= PERFECT_WINDOW * 0.4 : earlyBy <= PERFECT_WINDOW;
     const power = seat.swingPower;
     let stroke = seat.swingSide;
     if (!stroke) {
-      const forehandSide = seat.hand === 'right' ? 1 : -1;
+      // A right-hander's forehand is on their own right: world +x near, -x far.
+      const forehandSide = (seat.hand === 'right' ? 1 : -1) * (side === 0 ? 1 : -1);
       stroke = (this.ball.x - seat.x) * forehandSide < -0.15 ? 'backhand' : 'forehand';
     }
     seat.backhand = stroke === 'backhand';
-    const shotKind = seat.swingKind;
+    const b = this.ball;
+    const volley = b.bounces === 0 && b.kind !== 'serve';
+    // A smash needs a high ball; hitting down on a low one is just a drive.
+    const canSmash = b.y > 1.35 || b.bounces === 0;
+    const shotKind = seat.swingKind === 'smash' && !canSmash ? 'flat' : seat.swingKind;
     const cfg = SHOTS[shotKind] || SHOTS.flat;
-    const aimed = this.aimTarget({ side: stroke, power, perfect }, seat);
+    const aimed = this.aimTarget({ side: stroke, power, perfect }, seat, side);
     const heat = seat.streak;
     const gain = perfect ? 1 : 0.9;
-    const speed = shotSpeed(power, cfg, { gain, heat });
+    const fan = this.t < this.fanUntil[side];
+    const speed = shotSpeed(power, cfg, { gain, heat, fan });
     const arc = cfg.arc * (perfect ? 1 : 1.04);
 
     this.launch(
-      { x: this.ball.x, y: Math.max(0.45, this.ball.y), z: this.ball.z },
+      { x: b.x, y: Math.max(0.45, b.y), z: b.z },
       { x: aimed.x, z: aimed.z },
       { speed, arc, by: side, kind: shotKind, clearance: cfg.clearance, heat },
     );
@@ -646,43 +933,73 @@ export class TennisMatch {
     if (side === 0) {
       this.stats.shots += 1;
       if (perfect) this.stats.perfect += 1;
+      if (cfg.curve) this.stats.curves += 1;
     }
+    this.spendSwings(side, seat);
     this.onEvent({
       type: 'hit', by: side, seat: seat.slot, name: seat.name, side: stroke, stroke,
       kind: shotKind, grade: perfect ? 'perfect' : 'good', perfect,
-      early: since > 0, gap, speed: this.lastShot.speed,
+      early: since > 0, late: lateBy > 0, volley, role: seat.role, gap, speed: this.lastShot.speed,
       speedKmh: Math.round(this.lastShot.speed * 3.6), speedMph: Math.round(this.lastShot.speed * 2.23694),
       target: { x: aimed.x, z: aimed.z }, assist: aimed.assist,
       token: aimed.locked ? { x: aimed.locked.x, z: aimed.locked.z, reward: aimed.locked.reward } : null,
-      heat: seat.streak, streak: seat.streak,
+      heat: seat.streak, streak: seat.streak, power: fan ? 'fan' : null,
     });
     seat.swingSide = null;
   }
 
-  /** A doubles AI return: aims at the open court, and heats up like anyone. */
+  /**
+   * A doubles AI return: away from the net player, or a lob over them, and
+   * now and then a wide one that the alley line has to call. A miss (or a
+   * frozen bot) lets the ball go by; it does not hand out the point itself.
+   */
   aiSeat(seat, side) {
     const frozen = this.t < this.freezeUntil[side];
-    if (frozen || this.rng() < clamp(0.2 - this.aiSkill * 0.12, 0.01, 0.2)) {
-      return this.awardPoint(1 - side, frozen ? 'frozen' : 'winner');
+    if (frozen || this.rng() < clamp(0.16 - this.aiSkill * 0.12, 0.01, 0.16)) {
+      this.onEvent({ type: 'whiff', by: side, seat: seat.slot, reason: frozen ? 'frozen' : 'miss' });
+      return false;
     }
-    const away = this.player.x >= 0 ? -1 : 1;
-    let targetX = clamp(away * (1.9 + this.rng() * 2.0), -COURT.half + 0.4, COURT.half - 0.4);
-    let targetZ = side === 1 ? -(6.2 + this.rng() * 7.2) : (6.2 + this.rng() * 7.2);
+    const b = this.ball;
+    const toward = side === 0 ? 1 : -1;
+    const rivalNet = this.receivers(1 - side).find((s) => s.role === 'net');
+    let kind = 'flat';
+    let targetX;
+    let depth;
+    if (rivalNet && this.rng() < 0.16) {
+      // Over the net player's head, deep, for the baseline partner to chase.
+      kind = 'lob';
+      targetX = rivalNet.x + (this.rng() - 0.5) * 2.2;
+      depth = 12 + this.rng() * 2.6;
+    } else {
+      const away = (rivalNet?.x ?? 0) >= 0 ? -1 : 1;
+      targetX = away * (1.6 + this.rng() * 3.4) + (this.rng() - 0.5) * (1 - this.aiSkill) * 2.6;
+      depth = 7.5 + this.rng() * 6.5;
+    }
+    targetX = clamp(targetX, -COURT.doublesHalf + 0.5, COURT.doublesHalf - 0.5);
+    if (this.rng() < (1 - this.aiSkill) * 0.06) {
+      targetX = (Math.sign(targetX) || 1) * (COURT.doublesHalf + 0.6 + this.rng());
+    }
     const heat = seat.streak;
-    const speed = 23 + this.rng() * 9;
+    const cfg = SHOTS[kind];
+    const speed = kind === 'lob' ? 17 + this.rng() * 3 : 23 + this.rng() * 9;
+    const volley = b.bounces === 0 && b.kind !== 'serve';
     this.launch(
-      { x: this.ball.x, y: Math.max(0.4, this.ball.y), z: this.ball.z },
-      { x: targetX, z: targetZ },
-      { speed, arc: 1.0, by: side, kind: 'flat', heat },
+      { x: b.x, y: Math.max(0.4, b.y), z: b.z },
+      { x: targetX, z: toward * depth },
+      { speed, arc: cfg.arc, by: side, kind, clearance: cfg.clearance, heat },
     );
     seat.streak = Math.min(5, heat + 1);
+    this.spendSwings(side, seat);
     this.onEvent({
       type: 'hit', by: side, seat: seat.slot, name: seat.name, side: 'forehand', stroke: 'forehand',
-      kind: 'flat', grade: 'good', perfect: false, early: false, gap: 0,
+      kind, grade: 'good', perfect: false, early: false, late: false, volley, role: seat.role, gap: 0,
       speed: this.lastShot.speed, speedKmh: Math.round(this.lastShot.speed * 3.6),
       speedMph: Math.round(this.lastShot.speed * 2.23694),
-      target: { x: targetX, z: targetZ }, heat: seat.streak, streak: seat.streak,
+      target: { x: targetX, z: toward * depth }, heat: seat.streak, streak: seat.streak,
     });
+    // An all-bot pair spends its own pickups; a team with a person leaves them to the phone.
+    if ((side === 0 ? this.near : this.far).every((s) => this.isBot(s))) this.aiUsePowerup(side);
+    return true;
   }
 
   step(dt) {
@@ -754,19 +1071,39 @@ export class TennisMatch {
       b.y = 0;
       b.vy = -b.vy * 0.72;
       b.bounces += 1;
-      const inCourt = Math.abs(b.x) <= COURT.half && Math.abs(b.z) <= COURT.length;
-      this.onEvent({ type: 'bounce', x: b.x, z: b.z, inCourt, bounces: b.bounces });
-      if (!inCourt) return this.fault(b.vz > 0 ? 0 : 1, 'out');
-      if (b.bounces >= 2) return this.fault(b.vz > 0 ? 1 : 0, 'double bounce');
+      // Doubles plays to the outer line: a bounce in the alley is in.
+      const halfW = this.doubles ? COURT.doublesHalf : COURT.half;
+      const hitter = b.vz > 0 ? 0 : 1;
+      const onSide = Math.sign(b.z) === (hitter === 0 ? 1 : -1);
+      const inCourt = Math.abs(b.x) <= halfW && Math.abs(b.z) <= COURT.length;
+      const alley = this.doubles && Math.abs(b.x) > COURT.half && Math.abs(b.x) <= COURT.doublesHalf;
+      this.onEvent({ type: 'bounce', x: b.x, z: b.z, inCourt: inCourt && (!this.doubles || onSide), alley, bounces: b.bounces });
+      if (this.doubles) {
+        // Only the first bounce is a line call; the second one ends the point
+        // wherever it lands.
+        if (b.bounces === 1 && (!inCourt || !onSide)) return this.fault(hitter, 'out');
+        if (b.bounces >= 2) return this.fault(1 - hitter, 'double bounce');
+      } else {
+        if (!inCourt) return this.fault(hitter, 'out');
+        if (b.bounces >= 2) return this.fault(1 - hitter, 'double bounce');
+      }
     }
 
-    // Contact planes.
-    if (b.vz > 0 && b.z >= CONTACT_Z) return this.doubles ? this.resolveSide(1) : this.resolveAI();
-    if (b.vz < 0 && b.z <= -CONTACT_Z) return this.doubles ? this.resolveSide(0) : this.resolvePlayer();
+    // Contact: a band per doubles seat, a single plane in the solo game.
+    if (this.doubles) {
+      if (this.receive(b.vz > 0 ? 1 : 0)) return;
+    } else {
+      if (b.vz > 0 && b.z >= CONTACT_Z) return this.resolveAI();
+      if (b.vz < 0 && b.z <= -CONTACT_Z) return this.resolvePlayer();
+    }
 
-    // Sailed clean past the back of the court.
-    if (b.z > COURT.length + 4) return this.fault(0, 'long');
-    if (b.z < -COURT.length - 4) return this.fault(1, 'long');
+    // Sailed clean past the back of the court. In doubles a ball that bounced
+    // in first and then got past everyone is the receivers' point lost.
+    if (Math.abs(b.z) > COURT.length + 4.5 || (!this.doubles && Math.abs(b.z) > COURT.length + 4)) {
+      const hitter = b.vz > 0 ? 0 : 1;
+      if (this.doubles && b.bounces > 0) return this.fault(1 - hitter, 'passed');
+      return this.fault(hitter, 'long');
+    }
 
     this.collectTokens(b.owner ?? 0);
   }
