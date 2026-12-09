@@ -15,32 +15,46 @@ export const DESK_GOLF = {
 };
 
 /**
- * Four club roles. Speeds are units/s at the ball; launch is radians.
- * spread: yaw error (radians) at full input error. curve: power response.
+ * Five office-supply clubs. Speeds are units/s at the ball; launch is radians.
+ * spread: yaw error (radians) at full input error; topSpread widens it above
+ * 85 % power ("harder to control at the top"). curve: power response.
+ * bite: grip multiplier on the first landings (soft landing, little rollout).
+ * Every club is available to everyone; cosmetics never change these numbers.
  */
 export const GOLF_CLUBS = [
   {
-    id: 'driver', name: 'Driver', short: 'DRV', key: '1',
-    blurb: 'Jumbo binder clip. Longest carry, low flight, lots of roll.',
-    minSpeed: 6, maxSpeed: 40, launch: 0.19, spread: 0.085, curve: 1.08,
-    color: 0xff8a5c, gauge: 0.022,
+    id: 'driver', name: 'The Corporate Driver', short: 'DRV', key: '1', object: 'Long silver paperclip',
+    role: 'Strongest carry and rollout. Forgiving at normal power, wild at the very top.',
+    blurb: 'Long silver paperclip. Strongest carry and rollout.',
+    minSpeed: 6, maxSpeed: 40, launch: 0.19, spread: 0.075, topSpread: 2.2, curve: 1.08, bite: 1,
+    color: 0xdfe6ea, gauge: 0.022,
   },
   {
-    id: 'iron', name: 'Iron', short: 'IRN', key: '2',
-    blurb: 'Standard paperclip. Medium carry, moderate height.',
-    minSpeed: 5, maxSpeed: 25, launch: 0.4, spread: 0.07, curve: 1.04,
+    id: 'iron', name: 'Staple Investment', short: 'STP', key: '2', object: 'Bent stapler staple',
+    role: 'Reliable midrange iron with medium loft and controllable carry.',
+    blurb: 'Bent stapler staple. Reliable midrange carry.',
+    minSpeed: 5, maxSpeed: 25, launch: 0.4, spread: 0.065, topSpread: 0.6, curve: 1.04, bite: 1,
     color: 0xcfd6dc, gauge: 0.018,
   },
   {
-    id: 'wedge', name: 'Wedge', short: 'WDG', key: '3',
-    blurb: 'Bent clip. Short, high chip over lips and obstacles.',
-    minSpeed: 3, maxSpeed: 17.5, launch: 0.8, spread: 0.06, curve: 1,
-    color: 0xe7a85c, gauge: 0.02,
+    id: 'loft', name: 'Clip Happens', short: 'CLP', key: '3', object: 'Binder clip',
+    role: 'Loft club: clears desks, folder edges and obstacles where there is room overhead.',
+    blurb: 'Binder clip. High loft over obstacles.',
+    minSpeed: 4, maxSpeed: 21, launch: 0.66, spread: 0.06, topSpread: 0.6, curve: 1.02, bite: 1.25,
+    color: 0x2a2b3d, gauge: 0.02,
   },
   {
-    id: 'putter', name: 'Putter', short: 'PUT', key: '4',
-    blurb: 'Flat folded card. Ground roll with fine control.',
-    minSpeed: 0.3, maxSpeed: 11.5, launch: 0, spread: 0.02, curve: 1.3,
+    id: 'wedge', name: 'Damage Control', short: 'ERS', key: '4', object: 'Eraser on a pencil stub',
+    role: 'Short recovery wedge: high, short arc, soft landing, little rollout.',
+    blurb: 'Eraser on a pencil stub. Short, high, soft.',
+    minSpeed: 2.5, maxSpeed: 15, launch: 0.92, spread: 0.055, topSpread: 0.4, curve: 1, bite: 1.9,
+    color: 0xf2a0b0, gauge: 0.02,
+  },
+  {
+    id: 'putter', name: 'Final Draft', short: 'PUT', key: '5', object: 'Flattened plastic-coated paperclip',
+    role: 'Precision ground putter with fine low-power control.',
+    blurb: 'Plastic-coated paperclip. Precise ground roll.',
+    minSpeed: 0.3, maxSpeed: 11.5, launch: 0, spread: 0.02, topSpread: 0.2, curve: 1.3, bite: 1,
     color: 0x7fb6e8, gauge: 0.02,
   },
 ];
@@ -106,7 +120,7 @@ export function scoreName(strokes, par) {
  */
 export function suggestClub({ distance, rise = 0, onGreen = false, lowCeiling = false, lip = false }) {
   if (onGreen || (distance < 10 && Math.abs(rise) < 0.12 && !lip)) return 'putter';
-  if (lip || (rise > 0.25 && distance < 18)) return 'wedge';
+  if (lip || rise > 0.25) return distance < 11 ? 'wedge' : (lowCeiling ? 'iron' : 'loft');
   if (distance > 30 && !lowCeiling) return 'driver';
   if (distance > 16) return lowCeiling ? 'driver' : 'iron';
   return 'wedge';

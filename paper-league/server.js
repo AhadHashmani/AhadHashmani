@@ -18,6 +18,7 @@ import { Server } from 'socket.io';
 import { ensureCert, localAddresses } from './lib/cert.js';
 import { attachRelay, createRoom, roomExists, refreshAccount } from './lib/relay.js';
 import { attachKaleydoHub } from './lib/kaleydo-hub.js';
+import { attachGolf } from './lib/golf-room.js';
 import * as accounts from './lib/accounts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -152,7 +153,9 @@ app.get('/api/pairing', async (req, res) => {
   const base = local
     ? `https://${localAddresses()[0] || 'localhost'}:${TLS_PORT}`
     : origin.replace(/\/$/, '');
-  const url = `${base}/controller.html?room=${code}`;
+  // Golf rooms pair phones to the golf controller page; every other mode keeps the classic remote.
+  const page = req.query.page === 'golf' ? 'golf.html' : 'controller.html';
+  const url = `${base}/${page}?room=${code}`;
   try {
     const qr = await QRCode.toDataURL(url, {
       margin: 1,
@@ -221,13 +224,17 @@ app.get('/api/leaderboard', async (req, res) => {
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
 const httpServer = createHttpServer(app);
-attachRelay(new Server(httpServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } }));
+const httpIo = new Server(httpServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } });
+attachRelay(httpIo);
+attachGolf(httpIo, { roomExists });
 
 const tls = ensureCert(path.join(here, 'data'));
 let httpsServer = null;
 if (tls) {
   httpsServer = createHttpsServer(tls, app);
-  attachRelay(new Server(httpsServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } }));
+  const httpsIo = new Server(httpsServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } });
+  attachRelay(httpsIo);
+  attachGolf(httpsIo, { roomExists });
 }
 
 const lan = localAddresses()[0] || 'localhost';

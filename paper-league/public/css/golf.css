@@ -163,7 +163,7 @@
 .golf-banner .gb-sub { margin: 0; font: 700 14px/1.35 var(--sans); color: var(--g-soft); }
 
 .golf-toast {
-  position: absolute; left: 50%; top: 96px; transform: translate(-50%, -8px); z-index: 7;
+  position: absolute; left: 50%; top: 110px; transform: translate(-50%, -8px); z-index: 7;
   padding: 9px 18px; border-radius: 12px; background: var(--g-paper); border: 2px solid var(--g-ink);
   box-shadow: 0 5px 0 rgba(42, 43, 61, 0.18); opacity: 0; pointer-events: none; text-align: center;
   transition: opacity 0.18s ease, transform 0.18s ease;
@@ -173,7 +173,7 @@
 .golf-toast span { display: block; margin-top: 3px; font: 700 12px/1.3 var(--sans); color: var(--g-soft); }
 
 .golf-skip {
-  position: absolute; right: 18px; top: 150px; z-index: 9; padding: 9px 14px; border-radius: 10px;
+  position: absolute; right: 18px; top: 150px; z-index: 14; padding: 9px 14px; border-radius: 10px; /* above the Everything Is Fine cutaway (13) */
   border: 2px solid var(--g-ink); background: var(--g-paper); font: 900 13px/1 var(--sans); color: var(--g-ink); cursor: pointer;
 }
 
@@ -198,7 +198,10 @@
 .gc-table { width: 100%; border-collapse: collapse; font: 700 14px/1.2 var(--sans); color: var(--g-ink); }
 .gc-table th, .gc-table td { border: 1.5px solid var(--g-line); padding: 7px 6px; text-align: center; min-width: 42px; }
 .gc-table thead th { font: 900 15px/1 var(--display); }
-.gc-table thead th small { display: block; margin-top: 2px; font: 700 9.5px/1 var(--sans); color: var(--g-soft); }
+.gc-table thead th small {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  margin-top: 2px; font: 700 9.5px/1.15 var(--sans); color: var(--g-soft); white-space: normal; overflow-wrap: break-word;
+}
 .gc-table thead th.cur { background: #fff3c4; }
 .gc-table tr.par td, .gc-table tr.par th { color: var(--g-soft); font-size: 12px; }
 .gc-table tbody th { text-align: left; white-space: nowrap; font: 800 14px/1 var(--display); }
@@ -273,3 +276,150 @@
   .gh-meter { width: 120px; top: 92px; right: 8px; }
   .gh-marks span { font-size: 9px; }
 }
+
+/* ── Party HUD (1–8 golfers) ─────────────────────────────────────────────── */
+.gh-players { flex-wrap: wrap; justify-content: flex-end; max-width: min(640px, 52vw); }
+.gh-players .gh-pcard { min-width: 0; width: 196px; grid-template-columns: auto 1fr auto; padding: 6px 9px; }
+.gh-players[data-n="1"] .gh-pcard, .gh-players[data-n="2"] .gh-pcard { width: 206px; }
+.gh-players[data-n="5"] .gh-pcard, .gh-players[data-n="6"] .gh-pcard, .gh-players[data-n="7"] .gh-pcard, .gh-players[data-n="8"] .gh-pcard { width: 150px; }
+.gh-players[data-n="5"] .gh-pnums small, .gh-players[data-n="6"] .gh-pnums small, .gh-players[data-n="7"] .gh-pnums small, .gh-players[data-n="8"] .gh-pnums small { display: none; }
+.gh-pcard .gh-pnums { grid-column: auto; gap: 8px; }
+.gh-pcard .gh-pnums b { font-size: 18px; }
+.gh-pcard.off { opacity: 0.6; border-style: dashed; }
+.gh-pcard .gh-pname { min-width: 0; }
+.gh-pcard .gh-pname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-turn { background: var(--seat, var(--g-p1)); text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); }
+.gh-status { margin: 4px 0 0; font: 900 11px/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: #1f7a4e; }
+.gh-perk {
+  position: absolute; left: 50%; top: 52px; transform: translateX(-50%); margin: 0; padding: 7px 14px; border-radius: 10px;
+  background: #fff3c4; border: 2px solid var(--g-ink); font: 700 12.5px/1.3 var(--sans); max-width: min(560px, 70vw); text-align: center;
+}
+.gh-perk b { display: block; font: 900 15px/1.1 var(--display); }
+.gh-clubs button { font-size: 12.5px; min-width: 0; }
+
+/* Seat swatch: colour plus a pattern mark, so seats never rely on colour alone. */
+.g-swatch {
+  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; border: 2px solid var(--g-ink);
+  background: var(--c); color: #fff; font: 900 14px/1 var(--display); text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45); flex: none;
+  background-image: var(--pat, none); background-size: 10px 10px;
+}
+.g-swatch[data-pattern="ruled"] { --pat: repeating-linear-gradient(180deg, transparent 0 5px, rgba(255,255,255,0.45) 5px 6px); }
+.g-swatch[data-pattern="grid"] { --pat: linear-gradient(rgba(255,255,255,0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.4) 1px, transparent 1px); }
+.g-swatch[data-pattern="dots"] { --pat: radial-gradient(rgba(255,255,255,0.55) 1.5px, transparent 2px); }
+.g-swatch[data-pattern="stripes"] { --pat: repeating-linear-gradient(45deg, transparent 0 4px, rgba(255,255,255,0.4) 4px 6px); }
+.g-swatch[data-pattern="checks"] { --pat: conic-gradient(rgba(255,255,255,0.35) 25%, transparent 0 50%, rgba(255,255,255,0.35) 0 75%, transparent 0); }
+.g-swatch[data-pattern="waves"] { --pat: radial-gradient(circle at 50% 0, transparent 4px, rgba(255,255,255,0.4) 5px, transparent 6px); }
+.g-swatch[data-pattern="stars"] { --pat: radial-gradient(rgba(255,255,255,0.6) 1px, transparent 2px), radial-gradient(rgba(255,255,255,0.35) 1px, transparent 2px); }
+.g-swatch[data-pattern="zigzag"] { --pat: linear-gradient(135deg, rgba(255,255,255,0.4) 25%, transparent 25%), linear-gradient(225deg, rgba(255,255,255,0.4) 25%, transparent 25%); }
+
+/* Stickers: a small reserved corner, never over the aim view. */
+.golf-stickers { position: absolute; left: 16px; top: 200px; z-index: 6; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: 260px; }
+.g-sticker {
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 5px; border-radius: 12px; background: var(--g-paper);
+  border: 2px solid var(--g-ink); box-shadow: 0 3px 0 rgba(42, 43, 61, 0.2); transform: rotate(-2deg); animation: g-pop 0.25s ease-out;
+}
+.g-sticker b { font: 900 16px/1 var(--display); color: var(--g-ink); }
+.g-sticker small { font: 700 11px/1 var(--sans); color: var(--g-soft); }
+.g-sticker .g-swatch { width: 24px; height: 24px; font-size: 11px; }
+@keyframes g-pop { from { transform: scale(0.6) rotate(-6deg); opacity: 0; } to { transform: scale(1) rotate(-2deg); opacity: 1; } }
+
+.golf-caption span { font-size: calc(clamp(20px, 2.4vw, 30px) * var(--golf-caption-scale, 1)); }
+.golf-caption b { color: var(--speaker, var(--g-sun)) !important; filter: brightness(1.5); }
+
+.golf-modal { position: absolute; inset: 0; z-index: 14; display: grid; place-items: center; background: rgba(30, 26, 22, 0.42); padding: 16px; }
+.golf-modal .gs-sheet { width: min(560px, 94vw); }
+.golf-modal p, .gs-note { margin: 0; font: 600 14px/1.45 var(--sans); color: var(--g-ink); }
+.gs-sheet h2 small { font: 700 12px/1 var(--sans); color: var(--g-soft); }
+
+/* ── Meeting Room ────────────────────────────────────────────────────────── */
+.golf-meeting { position: absolute; inset: 0; z-index: 11; display: grid; place-items: center; padding: 14px; background: rgba(30, 26, 22, 0.28); overflow: auto; }
+.gm-sheet {
+  width: min(1200px, 100%); padding: 18px 22px 20px; border-radius: 10px; background: var(--g-paper); border: 3px solid var(--g-ink);
+  box-shadow: 0 10px 0 rgba(42, 43, 61, 0.22); color: var(--g-ink);
+  background-image: repeating-linear-gradient(180deg, transparent 0 31px, rgba(58, 111, 216, 0.08) 31px 32px);
+}
+.gm-kicker { margin: 0; font: 900 12px/1 var(--sans); letter-spacing: 0.18em; text-transform: uppercase; color: #c2461f; }
+.gm-head h2 { margin: 4px 0 0; font: 900 clamp(32px, 3.6vw, 48px)/1 var(--display); }
+.gm-head h2 small, .go-card small { font: 700 14px/1 var(--sans); color: var(--g-soft); letter-spacing: 0.04em; }
+.gm-sub { margin: 6px 0 14px; font: 600 16px/1.4 var(--sans); }
+.gm-grid { display: grid; grid-template-columns: minmax(240px, 0.9fr) 1.3fr minmax(250px, 0.9fr); gap: 18px; align-items: start; }
+.gm-join { text-align: center; }
+.gm-qr { width: min(100%, 300px); aspect-ratio: 1; border: 3px solid var(--g-ink); border-radius: 12px; background: #fff; image-rendering: pixelated; }
+.gm-qr-empty { display: grid; place-items: center; margin: 0 auto; font: 700 14px var(--sans); color: var(--g-soft); }
+.gm-code { margin: 10px 0 4px; font: 900 56px/1 var(--display); letter-spacing: 0.18em; }
+.gm-url { margin: 0; font: 700 13px/1.3 var(--sans); word-break: break-all; }
+.gm-url a { color: var(--g-ink); }
+.gm-fine { margin: 10px 0 0; font: 600 12.5px/1.4 var(--sans); color: var(--g-soft); }
+.gm-roster h3, .gm-options h3 { margin: 0 0 8px; font: 900 22px/1 var(--display); }
+.gm-roster h3 small { font: 700 13px var(--sans); color: var(--g-soft); }
+.gm-seats { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gm-seat { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 11px; border: 2px solid var(--g-line); background: rgba(255, 255, 255, 0.7); font: 700 14px/1.2 var(--sans); }
+.gm-seat.empty { border-style: dashed; color: var(--g-soft); grid-template-columns: auto 1fr; }
+.gm-seat.ready { border-color: #1f7a4e; background: #eef8f1; }
+.gm-seat.off { opacity: 0.7; }
+.gm-num { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; border: 2px dashed var(--g-line); }
+.gm-who b { display: block; font: 900 18px/1.1 var(--display); }
+.gm-who small { font: 700 11.5px/1.2 var(--sans); color: var(--g-soft); }
+.gm-state { font: 800 12px/1.2 var(--sans); color: #1f7a4e; text-align: right; }
+.gm-x { padding: 6px 9px; border-radius: 8px; border: 2px solid var(--g-ink); background: var(--g-paper); font: 900 12px var(--sans); cursor: pointer; }
+.gm-local { margin-top: 12px; font: 700 13px/1.3 var(--sans); }
+.gm-local-row { display: flex; gap: 6px; margin-top: 6px; }
+.gm-local-row input { flex: 1; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 2px solid var(--g-ink); font: 700 16px var(--sans); background: #fff; }
+.gm-options { display: grid; gap: 8px; }
+.gm-opts { display: grid; gap: 6px; }
+.gm-opt, .gm-btn {
+  min-height: 48px; padding: 10px 14px; border-radius: 12px; border: 2px solid var(--g-ink); background: var(--g-paper);
+  font: 900 15px/1.15 var(--sans); color: var(--g-ink); cursor: pointer; text-align: left; box-shadow: 0 3px 0 rgba(42, 43, 61, 0.18);
+}
+.gm-opt.on { background: var(--g-ink); color: var(--g-paper); }
+.gm-btn small { display: block; font: 700 11.5px/1.2 var(--sans); opacity: 0.75; }
+.gm-btn.primary { background: var(--g-hot); color: #fff; font-size: 18px; text-align: center; }
+.gm-btn.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+.gm-btn.alt { background: #fff3c4; }
+.gm-btn.ghost { background: transparent; box-shadow: none; }
+
+/* ── Employee Orientation ────────────────────────────────────────────────── */
+.golf-orientation { position: absolute; right: 16px; top: 120px; z-index: 8; width: min(380px, 40vw); }
+.go-card { padding: 14px 16px; border-radius: 12px; background: var(--g-paper); border: 3px solid var(--g-ink); box-shadow: 0 6px 0 rgba(42, 43, 61, 0.2); color: var(--g-ink); }
+.go-steps { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.go-step { padding: 7px 9px; border-radius: 9px; border: 2px solid var(--g-line); font: 600 13px/1.35 var(--sans); }
+.go-step b { display: block; font: 900 15px/1.1 var(--display); }
+.go-step.now { border-color: var(--g-hot); background: #fff3e8; }
+.go-step.done { opacity: 0.6; }
+.go-step span { display: none; }
+.go-step.now span { display: block; }
+.go-actions { display: grid; gap: 6px; }
+.go-done { margin: 0; font: 900 16px var(--display); color: #1f7a4e; }
+
+/* ── Performance Review summary ──────────────────────────────────────────── */
+.gr-summary { list-style: none; margin: 0; padding: 8px 12px; display: grid; gap: 5px; background: var(--g-paper); }
+.gr-row { display: grid; grid-template-columns: 44px auto 1fr auto auto; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 9px; border: 2px solid var(--g-line); font: 700 15px var(--sans); color: var(--g-ink); }
+.gr-row.win { background: #fff1b8; border-color: var(--g-ink); }
+.gr-place { font: 900 22px/1 var(--display); text-align: center; }
+.gr-name { font: 900 18px/1.1 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gr-tot b { font: 900 22px/1 var(--display); }
+.gr-tot small { margin-left: 5px; font: 800 12px var(--sans); color: var(--g-soft); }
+.gr-extra { font: 700 11.5px var(--sans); color: #b23a26; }
+.gr-pager { display: flex; gap: 6px; padding: 6px 12px; background: var(--g-paper); }
+.gr-pager .gm-opt { min-height: 40px; padding: 6px 12px; text-align: center; }
+.gc-table th .g-swatch { width: 22px; height: 22px; font-size: 11px; vertical-align: middle; }
+.gc-table td.dnf { color: #b23a26; font-size: 11px; }
+.gc-btn small { display: block; font: 700 11px var(--sans); opacity: 0.8; }
+.gc-actions .gc-btn { min-height: 48px; }
+
+/* ── Everything Is Fine cutaway ──────────────────────────────────────────── */
+.golf-fine { position: absolute; inset: 0; z-index: 13; display: grid; place-items: center; align-content: center; gap: 10px; background: rgba(20, 16, 12, 0.55); }
+.golf-fine canvas { width: min(900px, 92vw); aspect-ratio: 16 / 9; border: 4px solid var(--g-ink); border-radius: 12px; box-shadow: 0 10px 0 rgba(0, 0, 0, 0.3); background: #f3e1c2; }
+.golf-fine-cap { margin: 0; padding: 6px 12px; border-radius: 9px; background: var(--g-paper); border: 2px solid var(--g-ink); font: 800 14px/1.3 var(--sans); color: var(--g-ink); }
+
+@media (max-width: 980px) {
+  .gm-grid { grid-template-columns: 1fr; }
+  .golf-orientation { top: auto; bottom: 80px; width: min(380px, 90vw); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-sticker { animation: none; }
+}
+
+/* The contextual hint sits just above the club bar, clear of the clubs, lie note and tool row. */
+.gh-hint { left: 18px; bottom: 142px; transform: none; text-align: left; max-width: min(500px, 40vw); }
+.gh-lie { max-width: min(520px, 46vw); }

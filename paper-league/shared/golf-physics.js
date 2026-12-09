@@ -24,6 +24,7 @@ export const PHYS = {
   bounceSpeed: 0.9,     // below this normal speed a contact is a roll, not a bounce
   settleSpeed: 0.06,
   settleTime: 0.4,
+  maxSpeed: 60,         // hard cap on launch speed (2× power perks included)
   faultTime: 30,        // a shot still moving after this long is a simulation fault
   trapTime: 6,          // jiggling inside a tiny box this long is a trapped ball
 };
@@ -78,14 +79,91 @@ export function prepareCollider(c, index = 0) {
       Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.min(a[2], b[2]) - r,
       Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2]) + r,
     ];
+  } else if (c.type === 'heightfield') {
+    let lo = Infinity, hi = -Infinity;
+    for (const h of c.h) { if (h < lo) lo = h; if (h > hi) hi = h; }
+    out.base = c.base ?? lo - 1;
+    out.aabb = [c.x0, out.base, c.z0, c.x0 + c.nx * c.cell, hi, c.z0 + c.nz * c.cell];
   } else {
     throw new Error(`unknown collider type ${c.type}`);
   }
   return out;
 }
 
+/* ── heightfield terrain: smooth hills, valleys and breaking greens ──────── */
+
+/** Surface height of a heightfield at (x, z), on its own triangles. */
+export function heightAt(c, x, z) {
+  const fx = (x - c.x0) / c.cell, fz = (z - c.z0) / c.cell;
+  const ix = Math.max(0, Math.min(c.nx - 1, Math.floor(fx)));
+  const iz = Math.max(0, Math.min(c.nz - 1, Math.floor(fz)));
+  const u = Math.max(0, Math.min(1, fx - ix)), w = Math.max(0, Math.min(1, fz - iz));
+  const W = c.nx + 1;
+  const ha = c.h[iz * W + ix], hb = c.h[iz * W + ix + 1], hc = c.h[(iz + 1) * W + ix], hd = c.h[(iz + 1) * W + ix + 1];
+  return u >= w ? ha + (hb - ha) * u + (hd - hb) * w : ha + (hc - ha) * w + (hd - hc) * u;
+}
+
+// Closest point on triangle (Ericson, Real-Time Collision Detection §5.1.5).
+function closestOnTri(px, py, pz, a, b, c, out) {
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+  const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+  const apx = px - a[0], apy = py - a[1], apz = pz - a[2];
+  const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) { out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; return; }
+  const bpx = px - b[0], bpy = py - b[1], bpz = pz - b[2];
+  const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) { out[0] = b[0]; out[1] = b[1]; out[2] = b[2]; return; }
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); out[0] = a[0] + abx * v; out[1] = a[1] + aby * v; out[2] = a[2] + abz * v; return; }
+  const cpx = px - c[0], cpy = py - c[1], cpz = pz - c[2];
+  const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) { out[0] = c[0]; out[1] = c[1]; out[2] = c[2]; return; }
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); out[0] = a[0] + acx * w; out[1] = a[1] + acy * w; out[2] = a[2] + acz * w; return; }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    out[0] = b[0] + (c[0] - b[0]) * w; out[1] = b[1] + (c[1] - b[1]) * w; out[2] = b[2] + (c[2] - b[2]) * w; return;
+  }
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom, w = vc * denom;
+  out[0] = a[0] + abx * v + acx * w; out[1] = a[1] + aby * v + acy * w; out[2] = a[2] + abz * v + acz * w;
+}
+
+const triA = [0, 0, 0], triB = [0, 0, 0], triC = [0, 0, 0], triQ = [0, 0, 0];
+function closestOnHeightfield(c, px, py, pz, reach, out) {
+  const W = c.nx + 1;
+  const ix0 = Math.max(0, Math.floor((px - reach - c.x0) / c.cell)), ix1 = Math.min(c.nx - 1, Math.floor((px + reach - c.x0) / c.cell));
+  const iz0 = Math.max(0, Math.floor((pz - reach - c.z0) / c.cell)), iz1 = Math.min(c.nz - 1, Math.floor((pz + reach - c.z0) / c.cell));
+  let best = Infinity;
+  const corner = (ix, iz, t) => { t[0] = c.x0 + ix * c.cell; t[1] = c.h[iz * W + ix]; t[2] = c.z0 + iz * c.cell; };
+  for (let iz = iz0; iz <= iz1; iz += 1) {
+    for (let ix = ix0; ix <= ix1; ix += 1) {
+      for (let t = 0; t < 2; t += 1) {
+        corner(ix, iz, triA);
+        corner(ix + 1, iz + 1, triB);
+        if (t === 0) corner(ix + 1, iz, triC); else corner(ix, iz + 1, triC);
+        closestOnTri(px, py, pz, triA, triC, triB, triQ);
+        const d = (px - triQ[0]) ** 2 + (py - triQ[1]) ** 2 + (pz - triQ[2]) ** 2;
+        if (d < best) { best = d; out[0] = triQ[0]; out[1] = triQ[1]; out[2] = triQ[2]; }
+      }
+    }
+  }
+  // Inside = under the surface (the terrain is solid down to its base).
+  const inX = px >= c.x0 && px <= c.x0 + c.nx * c.cell && pz >= c.z0 && pz <= c.z0 + c.nz * c.cell;
+  const surf = inX ? heightAt(c, px, pz) : -Infinity;
+  if (inX && py < surf && py > c.base) {
+    out[0] = px; out[1] = surf; out[2] = pz; out[3] = 1;
+  } else {
+    out[3] = 0;
+    if (best === Infinity) { out[0] = px; out[1] = -1e9; out[2] = pz; }
+  }
+  return out;
+}
+
 /** Closest point on a collider to p; writes into out = [x,y,z,inside]. */
-function closestPoint(c, px, py, pz, out) {
+function closestPoint(c, px, py, pz, out, reach = 0.3) {
+  if (c.type === 'heightfield') return closestOnHeightfield(c, px, py, pz, reach, out);
   if (c.type === 'box') {
     const R = c.R;
     const dx = px - c.c[0], dy = py - c.c[1], dz = pz - c.c[2];
@@ -151,7 +229,16 @@ function closestPoint(c, px, py, pz, out) {
 
 /* ── the world ───────────────────────────────────────────────────────────── */
 
-export function createWorld({ colliders = [], hazards = [], drafts = [], goal = null, bounds = null, killY = -6 } = {}) {
+/**
+ * A world. `cups` are real recessed holes (the floor is open inside them, with
+ * a rounded lip, a wall and a bottom); a cup goal is automatically one of
+ * them. `triggers` are pickups the live ball can strike ({ id, c, r }).
+ */
+export function createWorld({ colliders = [], hazards = [], drafts = [], goal = null, bounds = null, killY = -6, cups = [], triggers = [] } = {}) {
+  const allCups = [...cups];
+  if (goal && goal.type === 'cup' && !allCups.some((c) => c.x === goal.x && c.z === goal.z)) {
+    allCups.push({ x: goal.x, y: goal.y, z: goal.z, r: goal.r, depth: goal.depth ?? 0.3, goal: true });
+  }
   return {
     colliders: colliders.map((c, i) => prepareCollider(c, i)),
     hazards,
@@ -159,11 +246,17 @@ export function createWorld({ colliders = [], hazards = [], drafts = [], goal = 
     goal,
     bounds,
     killY,
+    cups: allCups.map((c) => ({ depth: 0.3, ...c })),
+    triggers: triggers.map((t) => ({ ...t })),
   };
 }
 
-export function createBall(pos) {
+export function createBall(pos, { radius = PHYS.ballRadius } = {}) {
   return {
+    r: radius,
+    bite: 1,
+    bounces: 0,
+    triggered: new Set(),
     p: [pos[0], pos[1], pos[2]],
     v: [0, 0, 0],
     prev: [pos[0], pos[1], pos[2]],
@@ -191,9 +284,9 @@ function inBox(p, z) {
   return Math.abs(p[0] - z.c[0]) <= z.h[0] && Math.abs(p[1] - z.c[1]) <= z.h[1] && Math.abs(p[2] - z.c[2]) <= z.h[2];
 }
 
-function inHazard(h, p) {
+function inHazard(h, p, r = PHYS.ballRadius) {
   if (h.shape === 'circles') {
-    if (p[1] > h.top + PHYS.ballRadius * 1.6) return false;
+    if (p[1] > h.top + r * 1.6) return false;
     for (const c of h.circles) if (Math.hypot(p[0] - c[0], p[2] - c[1]) <= c[2]) return true;
     return false;
   }
@@ -204,20 +297,30 @@ function inHazard(h, p) {
  * Launch velocity for a frozen shot spec. Pure, shared with the preview and the
  * tests. `club` comes from GOLF_CLUBS; `power` 0..1.1; `accuracy` −1..1.
  */
-export function launchVelocity(club, aim, power, accuracy = 0) {
+export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}) {
   const p = Math.max(0, Math.min(1.12, Number(power) || 0));
   const over = Math.max(0, p - 1);
   const curve = Math.pow(Math.min(p, 1), club.curve || 1) + over * 0.6;
-  const speed = club.minSpeed + (club.maxSpeed - club.minSpeed) * curve;
+  // A power multiplier (the 2× perk) phases in between 8 % and 40 % power, so a
+  // delicate tap putt stays a tap while every real shot gets the full multiplier.
+  const m = Math.max(0.1, Number(mult) || 1);
+  const ramp = Math.max(0, Math.min(1, (p - 0.08) / 0.32));
+  const k = 1 + (m - 1) * ramp * ramp * (3 - 2 * ramp);
+  const speed = Math.min(PHYS.maxSpeed, (club.minSpeed + (club.maxSpeed - club.minSpeed) * curve) * k);
   const err = Math.max(-1, Math.min(1, Number(accuracy) || 0));
-  const yaw = aim + err * club.spread;
+  // Harder to control at the top: the same input error spreads more above 85 % power.
+  const spread = club.spread * (1 + Math.max(0, p - 0.85) / 0.27 * (club.topSpread || 0));
+  const yaw = aim + err * spread;
   const launch = club.launch * (1 - Math.abs(err) * 0.18);
   const h = Math.cos(launch) * speed;
   return [Math.sin(yaw) * h, Math.sin(launch) * speed, -Math.cos(yaw) * h];
 }
 
-export function strike(ball, velocity) {
+export function strike(ball, velocity, { bite = 1 } = {}) {
   ball.v = [velocity[0], velocity[1], velocity[2]];
+  ball.bite = bite;
+  ball.bounces = 0;
+  ball.triggered = new Set();
   ball.moving = true;
   ball.stillFor = 0;
   ball.time = 0;
@@ -231,15 +334,89 @@ export function strike(ball, velocity) {
   ball.events = [];
 }
 
+/** Is a floor contact at (x, y, z) inside an open cup mouth (so the floor is not there)? */
+function inCupMouth(world, x, y, z) {
+  for (const k of world.cups) {
+    if (Math.abs(y - k.y) < 0.04 && Math.hypot(x - k.x, z - k.z) < k.r) return true;
+  }
+  return false;
+}
+
+function respond(ball, nx, ny, nz, surface, index) {
+  const v = ball.v;
+  const vn = v[0] * nx + v[1] * ny + v[2] * nz;
+  const s = SURFACES[surface] || SURFACES.carpet;
+  if (vn < 0) {
+    if (-vn > PHYS.bounceSpeed) {
+      // A real bounce: reflect with restitution, lose some tangential speed.
+      // A lofted wedge "bites" on its first landings: soft landing, little rollout.
+      const bite = ball.bounces < 2 && ny > 0.55 ? ball.bite : 1;
+      const tx = v[0] - vn * nx, ty = v[1] - vn * ny, tz = v[2] - vn * nz;
+      const keep = 1 - Math.min(0.95, s.grip * bite) * Math.min(1, -vn / 6);
+      const e = s.restitution / (bite > 1 ? Math.sqrt(bite) : 1);
+      v[0] = tx * keep - vn * e * nx;
+      v[1] = ty * keep - vn * e * ny;
+      v[2] = tz * keep - vn * e * nz;
+      ball.events.push({ type: 'impact', surface, strength: -vn, collider: index, t: ball.time, n: [nx, ny, nz] });
+      if (ny > 0.55) ball.bounces += 1;
+      if (ny < -0.5) ball.ceilingHit = true;
+    } else {
+      v[0] -= vn * nx; v[1] -= vn * ny; v[2] -= vn * nz;
+    }
+  }
+}
+
+/** The cup itself: a rounded lip, an inner wall and a bottom. */
+function cupContacts(world, ball) {
+  const p = ball.p, r = ball.r;
+  let grounded = false;
+  for (const k of world.cups) {
+    const dx = p[0] - k.x, dz = p[2] - k.z;
+    const d = Math.hypot(dx, dz);
+    if (d > k.r + r || p[1] > k.y + r * 1.5 || p[1] < k.y - k.depth - r) continue;
+    const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+    // Rounded lip: the circle where the floor ends.
+    const qx = k.x + ux * k.r, qy = k.y, qz = k.z + uz * k.r;
+    let nx = p[0] - qx, ny = p[1] - qy, nz = p[2] - qz;
+    const dl = Math.hypot(nx, ny, nz);
+    if (dl < r && dl > 1e-6) {
+      nx /= dl; ny /= dl; nz /= dl;
+      const pen = r - dl;
+      p[0] += nx * pen; p[1] += ny * pen; p[2] += nz * pen;
+      respond(ball, nx, ny, nz, k.surface || 'plastic', -1);
+      if (ny > 0.55) grounded = true;
+    }
+    // Inside the cup: the wall keeps the ball within, the bottom holds it.
+    if (d < k.r && p[1] < k.y) {
+      if (d + r > k.r) {
+        const pen = d + r - k.r;
+        p[0] -= ux * pen; p[2] -= uz * pen;
+        respond(ball, -ux, 0, -uz, k.surface || 'plastic', -1);
+      }
+      const floorY = k.y - k.depth;
+      if (p[1] - r < floorY) {
+        p[1] = floorY + r;
+        respond(ball, 0, 1, 0, 'felt', -1);
+        grounded = true;
+        ball.groundNormal = [0, 1, 0];
+        ball.surface = 'felt';
+      }
+    }
+  }
+  return grounded;
+}
+
 function resolveContacts(world, ball, cands) {
-  const r = PHYS.ballRadius;
+  const r = ball.r;
   const p = ball.p, v = ball.v;
   let grounded = false;
   for (let iter = 0; iter < 3; iter += 1) {
     let any = false;
     for (let i = 0; i < cands.length; i += 1) {
       const c = cands[i];
-      closestPoint(c, p[0], p[1], p[2], tmp);
+      closestPoint(c, p[0], p[1], p[2], tmp, r + 0.05);
+      // The floor is open over a cup mouth.
+      if (world.cups.length && inCupMouth(world, tmp[0], tmp[1], tmp[2]) && p[1] - tmp[1] > -r) continue;
       let nx = p[0] - tmp[0], ny = p[1] - tmp[1], nz = p[2] - tmp[2];
       let d = Math.hypot(nx, ny, nz);
       if (tmp[3]) {
@@ -253,23 +430,7 @@ function resolveContacts(world, ball, cands) {
       const pen = r - d;
       p[0] += nx * pen; p[1] += ny * pen; p[2] += nz * pen;
       any = true;
-      const vn = v[0] * nx + v[1] * ny + v[2] * nz;
-      const s = SURFACES[c.surface] || SURFACES.carpet;
-      if (vn < 0) {
-        if (-vn > PHYS.bounceSpeed) {
-          // A real bounce: reflect with restitution, lose some tangential speed.
-          const tx = v[0] - vn * nx, ty = v[1] - vn * ny, tz = v[2] - vn * nz;
-          const keep = 1 - s.grip * Math.min(1, -vn / 6);
-          const e = s.restitution;
-          v[0] = tx * keep - vn * e * nx;
-          v[1] = ty * keep - vn * e * ny;
-          v[2] = tz * keep - vn * e * nz;
-          ball.events.push({ type: 'impact', surface: c.surface, strength: -vn, collider: c.index, t: ball.time, n: [nx, ny, nz] });
-          if (ny < -0.5) ball.ceilingHit = true;
-        } else {
-          v[0] -= vn * nx; v[1] -= vn * ny; v[2] -= vn * nz;
-        }
-      }
+      respond(ball, nx, ny, nz, c.surface, c.index);
       if (ny > 0.55) {
         grounded = true;
         ball.groundNormal = [nx, ny, nz];
@@ -279,6 +440,7 @@ function resolveContacts(world, ball, cands) {
     }
     if (!any) break;
   }
+  if (world.cups.length && cupContacts(world, ball)) grounded = true;
   return grounded;
 }
 
@@ -318,7 +480,7 @@ function substep(world, ball, dt, cands) {
 }
 
 function candidatesFor(world, ball, dt) {
-  const r = PHYS.ballRadius;
+  const r = ball.r;
   const p = ball.p, v = ball.v;
   const pad = r + 0.05;
   const ex = Math.abs(v[0]) * dt + pad, ey = Math.abs(v[1]) * dt + PHYS.gravity * dt * dt + pad, ez = Math.abs(v[2]) * dt + pad;
@@ -335,13 +497,13 @@ function candidatesFor(world, ball, dt) {
 /** Goal capture: an explicit volume and speed rule per target type. */
 export function checkGoal(goal, ball) {
   if (!goal) return false;
-  const p = ball.p, v = ball.v, r = PHYS.ballRadius;
+  const p = ball.p, v = ball.v, r = ball.r ?? PHYS.ballRadius;
   const hs = Math.hypot(v[0], v[2]);
   if (goal.type === 'cup') {
-    // The centre must be over the opening, at rolling height, slow enough to drop.
+    // A real drop: the ball has fallen through the open lip, below the rim.
+    // (Grazing or very fast balls hit the far lip and can pop back out.)
     const d = Math.hypot(p[0] - goal.x, p[2] - goal.z);
-    const level = Math.abs(p[1] - (goal.y + r)) < 0.05;
-    return d <= goal.r - r * 0.25 && level && hs <= (goal.captureSpeed || 3.4) && v[1] < 1.2;
+    return d < goal.r && p[1] < goal.y - r * 0.45;
   }
   if (goal.type === 'zone') {
     return inBox(p, goal) && ball.grounded && hs <= (goal.captureSpeed || 3.2);
@@ -363,7 +525,7 @@ function outOfBounds(world, p) {
 export function stepBall(world, ball, dt = PHYS.step) {
   if (!ball.moving) return null;
   ball.prev[0] = ball.p[0]; ball.prev[1] = ball.p[1]; ball.prev[2] = ball.p[2];
-  const r = PHYS.ballRadius;
+  const r = ball.r;
   const speed = Math.hypot(ball.v[0], ball.v[1], ball.v[2]);
   const n = Math.max(1, Math.min(PHYS.maxSubsteps, Math.ceil((speed * dt) / (r * PHYS.maxTravel))));
   const h = dt / n;
@@ -371,6 +533,14 @@ export function stepBall(world, ball, dt = PHYS.step) {
   for (let i = 0; i < n; i += 1) {
     substep(world, ball, h, cands);
     ball.time += h;
+    // Pickups are swept every substep, so a fast ball cannot skip one; each fires once per shot.
+    for (const t of world.triggers) {
+      if (ball.triggered.has(t.id)) continue;
+      if (Math.hypot(ball.p[0] - t.c[0], ball.p[1] - t.c[1], ball.p[2] - t.c[2]) < t.r + r) {
+        ball.triggered.add(t.id);
+        ball.events.push({ type: 'trigger', id: t.id, t: ball.time, at: [...ball.p] });
+      }
+    }
     if (checkGoal(world.goal, ball)) {
       ball.moving = false;
       return { type: 'holed', at: [...ball.p], t: ball.time };
@@ -381,7 +551,7 @@ export function stepBall(world, ball, dt = PHYS.step) {
     }
     if (ball.grounded) {
       for (const hz of world.hazards) {
-        if (inHazard(hz, ball.p)) {
+        if (inHazard(hz, ball.p, r)) {
           ball.moving = false;
           return { type: 'hazard', hazard: hz.id, label: hz.label, at: [...ball.p], t: ball.time };
         }
@@ -391,7 +561,10 @@ export function stepBall(world, ball, dt = PHYS.step) {
   if (!ball.grounded) ball.airborneFor += dt; else ball.airborneFor = 0;
   // Settled = grounded and slow for a sustained interval (never the top of an arc).
   const s = Math.hypot(ball.v[0], ball.v[1], ball.v[2]);
-  if (ball.grounded && s < PHYS.settleSpeed) {
+  // Still only where the surface can hold it: the top of a roll-back on a steep slope is not rest.
+  const gn = ball.groundNormal;
+  const holds = PHYS.gravity * Math.sqrt(Math.max(0, 1 - gn[1] * gn[1])) < (SURFACES[ball.surface] || SURFACES.carpet).hold;
+  if (ball.grounded && holds && s < PHYS.settleSpeed) {
     ball.stillFor += dt;
     ball.v[0] = 0; ball.v[1] = 0; ball.v[2] = 0;
   } else ball.stillFor = 0;
@@ -433,9 +606,9 @@ export function advance(world, ball, frameDt, onOutcome) {
  * Run a shot to completion headlessly (tests, the bot, the preview). Records
  * an optional sparse path. `until: 'land'` stops at the first ground contact.
  */
-export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4 } = {}) {
-  const ball = createBall(start);
-  strike(ball, velocity);
+export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4, radius, bite = 1 } = {}) {
+  const ball = createBall(start, radius ? { radius } : {});
+  strike(ball, velocity, { bite });
   const path = record ? [[...ball.p]] : null;
   let steps = 0, firstLand = null, outcome = null;
   const maxSteps = Math.ceil(maxTime / PHYS.step);

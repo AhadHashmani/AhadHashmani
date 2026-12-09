@@ -4,40 +4,48 @@ import { readFileSync } from 'node:fs';
 import {
   DESK_GOLF, GOLF_CLUBS, aimVector, bearingTo, clubAt, clubById, cycleClub, formatDistance, relativeBearing, scoreName, suggestClub,
 } from '../shared/desk-golf.js';
-import { COURSE, COURSE_PAR, HOLE_COUNT, PALETTE } from '../shared/golf-course.js';
+import { COURSE, COURSE_PAR, HOLE_COUNT, PALETTE, courseFor } from '../shared/golf-course.js';
+import { ELEVATOR_EXCHANGES, SOLO_ELEVATOR } from '../shared/golf-lines.js';
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('the course: nine named holes on two floors, pars totalling 36', () => {
+test('the course: eighteen named holes, front nine par 36, 3/9/18 formats', () => {
   assert.equal(DESK_GOLF.holes, 9);
-  assert.equal(HOLE_COUNT, 9);
-  assert.deepEqual(COURSE.map((h) => h.name), [
+  assert.equal(HOLE_COUNT, 18);
+  assert.deepEqual(COURSE.slice(0, 9).map((h) => h.name), [
     'Reception Warm-Up', 'Cubicle Dogleg', 'Breakroom Spill', 'Going Up', 'Copy Room Carry',
     'Filing Cabinet Canyon', 'Vent Draft', 'Boardroom Negotiations', 'Executive Sign-Off',
   ]);
-  assert.deepEqual(COURSE.map((h) => h.par), [3, 4, 4, 3, 4, 5, 3, 5, 5]);
+  assert.deepEqual(COURSE.slice(0, 9).map((h) => h.par), [3, 4, 4, 3, 4, 5, 3, 5, 5]);
   assert.equal(COURSE_PAR, 36);
-  assert.deepEqual(COURSE.map((h) => h.floor), [1, 1, 1, 1, 2, 2, 2, 2, 2]);
+  assert.deepEqual(COURSE.slice(0, 9).map((h) => h.floor), [1, 1, 1, 1, 2, 2, 2, 2, 2]);
   assert.equal(COURSE[3].cutscene, 'elevator');
   assert.equal(COURSE.filter((h) => h.cutscene).length, 1);
+  assert.equal(new Set(COURSE.map((h) => h.name)).size, 18);
+  assert.deepEqual(courseFor(3), [0, 3, 4]);
+  assert.deepEqual(courseFor(9), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(courseFor(18).length, 18);
 });
 
-test('four club roles with sane relative tuning', () => {
-  assert.deepEqual(GOLF_CLUBS.map((c) => c.id), ['driver', 'iron', 'wedge', 'putter']);
-  const [d, i, w, p] = GOLF_CLUBS;
-  assert.ok(d.maxSpeed > i.maxSpeed && i.maxSpeed > w.maxSpeed && w.maxSpeed > p.maxSpeed);
-  assert.ok(w.launch > i.launch && i.launch > d.launch);
+test('five office-supply clubs with sane relative tuning', () => {
+  assert.deepEqual(GOLF_CLUBS.map((c) => c.id), ['driver', 'iron', 'loft', 'wedge', 'putter']);
+  assert.deepEqual(GOLF_CLUBS.map((c) => c.name), ['The Corporate Driver', 'Staple Investment', 'Clip Happens', 'Damage Control', 'Final Draft']);
+  const [d, i, l, w, p] = GOLF_CLUBS;
+  assert.ok(d.maxSpeed > i.maxSpeed && i.maxSpeed > l.maxSpeed && l.maxSpeed > w.maxSpeed && w.maxSpeed > p.maxSpeed);
+  assert.ok(w.launch > l.launch && l.launch > i.launch && i.launch > d.launch);
   assert.equal(p.launch, 0);
   assert.ok(p.spread < w.spread);
-  assert.equal(clubById('wedge').name, 'Wedge');
-  assert.equal(clubAt(5).id, 'iron');
-  assert.equal(cycleClub(3), 0);
-  assert.equal(cycleClub(0, -1), 3);
+  assert.deepEqual(GOLF_CLUBS.map((c) => c.key), ['1', '2', '3', '4', '5']);
+  assert.equal(clubById('wedge').name, 'Damage Control');
+  assert.equal(clubAt(6).id, 'iron');
+  assert.equal(cycleClub(4), 0);
+  assert.equal(cycleClub(0, -1), 4);
 });
 
 test('club suggestions follow the lie and the shot ahead', () => {
   assert.equal(suggestClub({ distance: 4, rise: 0, onGreen: true }), 'putter');
-  assert.equal(suggestClub({ distance: 12, rise: 0.45, lip: true }), 'wedge');
+  assert.equal(suggestClub({ distance: 12, rise: 0.45, lip: true }), 'loft');
+  assert.equal(suggestClub({ distance: 6, rise: 0.45, lip: true }), 'wedge');
   assert.equal(suggestClub({ distance: 40 }), 'driver');
   assert.equal(suggestClub({ distance: 22 }), 'iron');
   assert.equal(suggestClub({ distance: 22, lowCeiling: true }), 'driver');
@@ -62,7 +70,7 @@ test('players are distinguishable by more than colour', () => {
 
 test('the screen build wires the shared rules, swing, physics and course', () => {
   const game = source('../public/js/desk-golf.js');
-  for (const mod of ['golf-match', 'golf-swing', 'golf-physics', 'golf-course', 'desk-golf']) {
+  for (const mod of ['golf-match', 'golf-swing', 'golf-physics', 'golf-course', 'desk-golf', 'golf-perks', 'golf-lines', 'golf-protocol']) {
     assert.match(game, new RegExp(`from '/shared/${mod}\\.js'`));
   }
   assert.match(game, /M\.commitShot\(/);
@@ -74,11 +82,13 @@ test('the screen build wires the shared rules, swing, physics and course', () =>
   assert.match(game, /setPointerCapture/);
   assert.match(game, /addEventListener\('blur'/);
   const scene = source('../public/js/golf/elevator.js');
-  assert.match(scene, /So\.\.\. moving up in the company\?/);
-  assert.match(scene, /I was hoping for a raise\./);
-  assert.match(scene, /There it is\./);
+  assert.match(scene, /finish\(\)/);
+  assert.match(scene, /_loadNextFloorForScene\(\)/);
+  assert.ok(ELEVATOR_EXCHANGES.length >= 8);
+  assert.ok(ELEVATOR_EXCHANGES.some((x) => /moving up in the company/.test(x.a)));
+  assert.equal(SOLO_ELEVATOR.display, 'PLEASE WAIT');
   const page = source('../public/index.html');
-  for (const id of ['golf-canvas', 'golf-hud', 'gh-clubs', 'gh-meter', 'golf-card', 'golf-caption', 'golf-settings', 'golf-start-btn']) {
+  for (const id of ['golf-canvas', 'golf-hud', 'gh-clubs', 'gh-meter', 'golf-card', 'golf-caption', 'golf-settings', 'golf-meeting', 'golf-orientation', 'golf-wait', 'golf-stickers', 'golf-music']) {
     assert.match(page, new RegExp(`id="${id}"`));
   }
 });

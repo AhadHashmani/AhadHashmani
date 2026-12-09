@@ -215,7 +215,18 @@ function paintResultAthlete(avatar, celebrate = false) {
 async function ensureRoom() {
   if (state.room) return state.room;
   try {
-    const { code } = await api('/api/rooms', { method: 'POST' });
+    // A refreshed screen keeps its room (and so its seated phones and any golf
+    // round snapshot) while the server still knows that code.
+    let code = null;
+    try {
+      const kept = sessionStorage.getItem('paper:room');
+      if (kept) {
+        const r = await fetch(`/api/pairing?room=${encodeURIComponent(kept)}&origin=${encodeURIComponent(location.origin)}`);
+        if (r.ok) code = kept;
+      }
+    } catch { code = null; }
+    if (!code) ({ code } = await api('/api/rooms', { method: 'POST' }));
+    try { sessionStorage.setItem('paper:room', code); } catch { /* storage blocked: a new room per load */ }
     state.room = code;
     $('room-code').textContent = code;
     const origin = `${location.origin}`;
@@ -950,6 +961,7 @@ function startGolf() {
       avatar: playerAvatar(),
       onEnd: (summary) => finishGolf(summary),
       onExit: () => { stopGolf(); show('lobby'); },
+      room: state.room,
     });
   } catch (err) {
     stopGolf();
@@ -966,21 +978,21 @@ function stopGolf() {
 }
 
 function finishGolf(summary) {
-  // The golf view owns its own final scorecard (rematch / menu). Here we only
-  // credit each seat's locker: slot 0 played P1 and slot 1 played P2. A
-  // signed-in screen falls back to the P1 result, as before.
-  const seats = summary.players.map((p, i) => ({
-    slot: i,
-    result: {
-      result: summary.draw ? 'draw' : (summary.winner === i ? 'win' : 'loss'),
-      strokes: p.strokes,
-      par: summary.par,
-      relative: p.relative,
-      duration: summary.duration,
-      holes: summary.holes,
-    },
-  }));
-  state.socket?.emit('match:end', { sport: 'golf', result: seats[0].result, seats });
+  // Golf profiles, Promotions and the Paper Trail are kept per typed name by the
+  // golf room on the server (lib/golf-profiles.js). The classic locker still gets
+  // the round for a signed-in screen when it was completed.
+  if (!summary.completed) return;
+  const best = summary.players.find((p) => p.place === 1) || summary.players[0];
+  if (!best) return;
+  const result = {
+    result: summary.draw ? 'draw' : (best.place === 1 && !best.tied ? 'win' : 'loss'),
+    strokes: best.strokes,
+    par: summary.par,
+    relative: best.relative,
+    duration: summary.duration,
+    holes: summary.holes,
+  };
+  state.socket?.emit('match:end', { sport: 'golf', result });
 }
 
 function startHockey() {

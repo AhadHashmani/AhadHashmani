@@ -1,55 +1,69 @@
 /**
- * Paper League Golf — the big-screen build.
+ * Paper League Golf — the shared display.
  *
- * A nine-hole, two-player stroke-play match through a two-floor office. Two
- * tiny crumpled-paper golfers, a real swing (stance → backswing → downswing →
- * impact → follow-through), one authoritative ball simulation, and a shared
- * elevator ride between holes 4 and 5.
+ * One TV or desktop browser is the authority: it runs the match rules, the
+ * ball physics, scores and turns for 1–8 golfers. Phones join the Meeting
+ * Room as controllers (motion or touch) through the server; the display
+ * validates and sequences their inputs and broadcasts the acknowledged state.
+ * A golfer may also play on this screen with the mouse/keyboard (local seat).
  *
  * Ownership:
- *   /shared/golf-match.js   turns, strokes, penalties, hole + scene progression
- *   /shared/golf-swing.js   the swing gesture (pointer / Space / phone)
- *   /shared/golf-physics.js the ball (fixed step, swept collisions, capture)
- *   /shared/golf-course.js  the nine holes as data
- *   ./golf/*                drawing, the golfer rig, sound, the elevator scene
- *   this file               wiring, camera, staging and the HUD
- *
- * Transport: Paper League's screen is authoritative and phones are optional
- * controllers in the same room. This mode is local two-player on one screen
- * (mouse/keyboard for whoever is up, or each player's own phone).
+ *   /shared/golf-match.js    turns, strokes, penalties, pickup cap, DNF, scenes
+ *   /shared/golf-swing.js    the on-screen mouse/Space swing gesture
+ *   /shared/golf-physics.js  the ball (fixed step, swept contacts, real cups, slopes)
+ *   /shared/golf-course.js   holes as data, course lengths
+ *   /shared/golf-perks.js    Office Perks (seeded)
+ *   /shared/golf-lines.js    captions and callouts
+ *   /shared/golf-protocol.js the room contract
+ *   ./golf/*                 drawing, golfer rig, sound, scenes, screens, room client
+ *   this file                wiring, camera, staging and the HUD
  */
 import * as THREE from '/vendor/three.module.js';
 import { makeRenderer, fitCamera } from './party/arena.js';
-import { MotionReader } from '/shared/motion.js';
 import {
-  DESK_GOLF, GOLF_CLUBS, clubById, bearingTo, relativeBearing, formatDistance, scoreName, suggestClub,
+  GOLF_CLUBS, aimVector, clubById, bearingTo, relativeBearing, formatDistance, scoreName, suggestClub,
 } from '/shared/desk-golf.js';
-import { buildHole, COURSE, COURSE_PAR, PALETTE, HOLE_COUNT } from '/shared/golf-course.js';
+import * as Course from '/shared/golf-course.js';
 import {
-  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight,
+  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight, insideSolid,
 } from '/shared/golf-physics.js';
 import * as M from '/shared/golf-match.js';
 import * as S from '/shared/golf-swing.js';
-import { ArtKit, buildHoleArt, animateArt } from './golf/art.js';
+import * as K from '/shared/golf-perks.js';
+import { createLinePicker, SOLO_ELEVATOR } from '/shared/golf-lines.js';
+import { SEAT_LOOKS, EMOTES, cleanName, cleanOptions, presetById, escapeHtml as esc, MAX_SEATS } from '/shared/golf-protocol.js';
+import * as Art from './golf/art.js';
 import { PaperGolfer } from './golf/golfer.js';
 import { GolfAudio } from './golf/audio.js';
 import { ElevatorScene } from './golf/elevator.js';
+import { GolfRoomHost } from './golf/room.js';
+import { PerkPickup, FineCutaway, simpleFire } from './golf/perk-fx.js';
+import { renderMeeting, renderOrientation, renderReview, swatch, ORIENTATION_STEPS } from './golf/screens.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hexColor = (n) => `#${(n >>> 0).toString(16).padStart(6, '0')}`;
 
-const PLAYERS = [PALETTE.p1, PALETTE.p2];
-const THETA_MAX = { driver: 2.75, iron: 2.5, wedge: 2.2, putter: 0.7 };
-const FOLLOW = { driver: 2.6, iron: 2.4, wedge: 2.1, putter: 0.55 };
+const THETA_MAX = { driver: 2.75, iron: 2.5, loft: 2.35, wedge: 2.2, putter: 0.7 };
+const FOLLOW = { driver: 2.6, iron: 2.4, loft: 2.25, wedge: 2.1, putter: 0.55 };
 const LIGHTS = {
   warm: { hemi: [0xfff1dc, 0x6e5c48, 1.35], sun: [0xffe9c8, 2.1], bg: 0xeadfcb },
   cool: { hemi: [0xeaf2ff, 0x55606c, 1.3], sun: [0xfff6e6, 2.0], bg: 0xdfe6ea },
   boardroom: { hemi: [0xffeedd, 0x4a3c3c, 1.2], sun: [0xfff0d8, 2.2], bg: 0xd8cfc3 },
   executive: { hemi: [0xfff1d6, 0x3c4a40, 1.25], sun: [0xffe2b0, 2.3], bg: 0xd9d2c0 },
+  roof: { hemi: [0xdbeeff, 0x6d7a6a, 1.5], sun: [0xfff3da, 2.4], bg: 0xbcdcef },
 };
+
+/** Hole lists for 3/9/18 (the course module provides these; fall back if not yet). */
+function courseFor(length) {
+  if (typeof Course.courseFor === 'function') return Course.courseFor(length);
+  const n = Course.HOLE_COUNT;
+  if (length === 3) return [0, 3, 4];
+  if (length === 18 && n >= 18) return Array.from({ length: 18 }, (_, i) => i);
+  return Array.from({ length: Math.min(9, n) }, (_, i) => i);
+}
 
 function crumpledBall(radius, seed) {
   const g = new THREE.IcosahedronGeometry(radius, 2);
@@ -71,12 +85,13 @@ function crumpledBall(radius, seed) {
 }
 
 export class DeskGolfGame {
-  constructor({ canvas, socket, avatar, onEnd, onExit }) {
+  constructor({ canvas, socket, avatar, onEnd, onExit, room }) {
     this.canvas = canvas;
     this.socket = socket;
     this.avatar = avatar;
     this.onEnd = onEnd;
     this.onExit = onExit;
+    this.roomCode = room || null;
     this.dead = false;
     this.paused = false;
     this.time = 0;
@@ -84,10 +99,21 @@ export class DeskGolfGame {
     this.ready = false;
     this.tasks = [];
     this.keys = new Set();
-    this.readers = new Map();
-    this.phoneTilt = [0, 0];
-    this.phoneAt = [0, 0];
     this.settings = this._loadSettings();
+    this.options = this._loadOptions();
+    this.localSeats = [];
+    this.roster = { seats: [] };
+    this.party = [];
+    this.golfers = [];
+    this.ballMeshes = [];
+    this.balls = [];
+    this.mutedSeats = new Set();
+    this.view = 'meeting';
+    this.reviewPage = 0;
+    this.lines = createLinePicker(Date.now() & 0xffff);
+    this.seenConnected = new Map();
+    this.waiting = null;
+    this.perks = K.createPerks({ enabled: false, players: 1 });
 
     this.renderer = makeRenderer(canvas);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
@@ -95,44 +121,65 @@ export class DeskGolfGame {
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xeadfcb);
-    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.02, 420);
-    this.cam = { pos: new THREE.Vector3(0, 6, 12), look: new THREE.Vector3(0, 0, 0), tPos: new THREE.Vector3(0, 6, 12), tLook: new THREE.Vector3(), mode: 'free', rate: 3, heading: new THREE.Vector2(0, -1), shake: 0, script: null };
-    this.kit = new ArtKit();
+    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.02, 520);
+    this.cam = { pos: new THREE.Vector3(0, 6, 12), look: new THREE.Vector3(0, 0, 0), tPos: new THREE.Vector3(0, 6, 12), tLook: new THREE.Vector3(), mode: 'orbit', heading: new THREE.Vector2(0, -1), shake: 0, script: null };
+    this.kit = new Art.ArtKit();
     this.audio = new GolfAudio();
     this.raycaster = new THREE.Raycaster();
     this.tmpV = new THREE.Vector3();
 
     this._buildLights();
-    this._buildActors();
     this._buildPreview();
     this._grabDom();
     this._bind();
     this.resize();
 
+    this.room = new GolfRoomHost({
+      socket, room: this.roomCode,
+      onRoster: (r) => this._onRoster(r),
+      onInput: (msg) => this._onRemoteInput(msg),
+      onRestore: (snap) => { this.resumeSnapshot = snap && !this.match ? snap : null; this._renderMeeting(); },
+    });
+
     this.ready = true;
-    this._showStart();
+    this._loadHole(0);
+    this._showMeeting();
     this.lastFrame = performance.now();
     this._loop = this._loop.bind(this);
     this.raf = requestAnimationFrame(this._loop);
     this._devHook();
   }
 
-  /* ── setup ─────────────────────────────────────────────────────────────── */
+  /* ── settings ──────────────────────────────────────────────────────────── */
 
   _loadSettings() {
-    const s = { reducedMotion: false, captions: true };
+    const s = { reducedMotion: false, captions: true, captionSize: 1 };
     try {
       s.reducedMotion = localStorage.getItem('golf:reducedMotion') === '1'
         || (localStorage.getItem('golf:reducedMotion') === null && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
       s.captions = localStorage.getItem('golf:captions') !== '0';
+      const cs = Number(localStorage.getItem('golf:captionSize'));
+      if (cs >= 0.8 && cs <= 1.8) s.captionSize = cs;
     } catch { /* defaults */ }
     return s;
   }
 
   _saveSetting(k, v) {
     this.settings[k] = v;
-    try { localStorage.setItem(`golf:${k}`, v ? '1' : '0'); } catch { /* ignore */ }
+    try { localStorage.setItem(`golf:${k}`, typeof v === 'boolean' ? (v ? '1' : '0') : String(v)); } catch { /* ignore */ }
+    if (k === 'captionSize') document.documentElement.style.setProperty('--golf-caption-scale', String(v));
   }
+
+  _loadOptions() {
+    try { return cleanOptions(JSON.parse(localStorage.getItem('golf:options') || '{}')); } catch { return cleanOptions({}); }
+  }
+
+  _saveOptions() {
+    try { localStorage.setItem('golf:options', JSON.stringify(this.options)); } catch { /* ignore */ }
+    if (this.room.available) this.room.open(this.options, { restore: false });
+  }
+
+  /* ── setup ─────────────────────────────────────────────────────────────── */
 
   _buildLights() {
     this.hemi = new THREE.HemisphereLight(0xfff1dc, 0x6e5c48, 1.35);
@@ -145,38 +192,47 @@ export class DeskGolfGame {
     this.scene.add(this.sun, this.sun.target);
     this.fill = new THREE.DirectionalLight(0xcfe0ff, 0.45);
     this.scene.add(this.fill, this.fill.target);
+    const chev = new THREE.Shape();
+    chev.moveTo(0, 0); chev.lineTo(0.11, 0.13); chev.lineTo(0.05, 0.13); chev.lineTo(0, 0.07); chev.lineTo(-0.05, 0.13); chev.lineTo(-0.11, 0.13);
+    this.chevron = new THREE.Mesh(new THREE.ShapeGeometry(chev), new THREE.MeshBasicMaterial({ color: 0xff6a3d, side: THREE.DoubleSide, depthTest: false, transparent: true }));
+    this.chevron.renderOrder = 30;
+    this.scene.add(this.chevron);
   }
 
-  _buildActors() {
-    this.golfers = PLAYERS.map((pal, i) => {
-      const g = new PaperGolfer({ kit: this.kit, palette: pal, seed: 5 + i * 17 });
+  /** Build one paper golfer and one ball per party member. */
+  _buildParty(party) {
+    for (const g of this.golfers) { this.scene.remove(g.root); g.dispose(); }
+    for (const b of this.ballMeshes) {
+      for (const o of [b.grp, b.ring, b.shadow]) { this.scene.remove(o); o.traverse((x) => { x.geometry?.dispose?.(); x.material?.dispose?.(); }); }
+    }
+    this.party = party;
+    this.golfers = party.map((p, i) => {
+      const look = SEAT_LOOKS[p.look % SEAT_LOOKS.length];
+      const pal = { color: look.color, accent: look.accent, pattern: look.pattern, label: `P${p.slot + 1}`, name: p.name };
+      const g = new PaperGolfer({ kit: this.kit, palette: pal, seed: 5 + i * 17, shape: presetById(p.preset).shape });
       this.scene.add(g.root);
       return g;
     });
-    this.ballMeshes = PLAYERS.map((pal, i) => {
+    this.ballMeshes = party.map((p, i) => {
+      const look = SEAT_LOOKS[p.look % SEAT_LOOKS.length];
       const grp = new THREE.Group();
-      const geo = crumpledBall(PHYS.ballRadius, 31 + i * 101);
-      const ball = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xfffdf6, roughness: 0.92, flatShading: true }));
+      const ball = new THREE.Mesh(crumpledBall(PHYS.ballRadius, 31 + i * 101), new THREE.MeshStandardMaterial({ color: 0xfffdf6, roughness: 0.92, flatShading: true }));
       ball.castShadow = true;
       grp.add(ball);
-      // A coloured paper band so the two balls are told apart by pattern and colour.
-      const band = new THREE.Mesh(new THREE.TorusGeometry(PHYS.ballRadius * 0.98, PHYS.ballRadius * 0.16, 5, 18), new THREE.MeshStandardMaterial({ color: pal.color, roughness: 0.8 }));
-      band.rotation.x = i === 0 ? Math.PI / 2 : 0.6;
+      // A coloured paper band so balls are told apart by pattern and colour.
+      const band = new THREE.Mesh(new THREE.TorusGeometry(PHYS.ballRadius * 0.98, PHYS.ballRadius * 0.16, 5, 18), new THREE.MeshStandardMaterial({ color: look.color, roughness: 0.8 }));
+      band.rotation.x = (i % 4) * 0.5 + Math.PI / 2;
       ball.add(band);
-      // Ground marker: a dark ring and soft contact shadow keep a white ball readable on white paper.
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.155, 28), new THREE.MeshBasicMaterial({ color: pal.color, transparent: true, opacity: 0.85, depthWrite: false }));
+      // A dark outline shell keeps a white ball readable on pale paper.
+      const outline = new THREE.Mesh(new THREE.SphereGeometry(PHYS.ballRadius * 1.08, 12, 10), new THREE.MeshBasicMaterial({ color: 0x2a2b3d, side: THREE.BackSide }));
+      ball.add(outline);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.155, 28), new THREE.MeshBasicMaterial({ color: look.color, transparent: true, opacity: 0.85, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2;
       const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.1, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
       shadow.rotation.x = -Math.PI / 2;
       this.scene.add(grp, ring, shadow);
       return { grp, ball, ring, shadow };
     });
-    // A floating chevron over the ball that is up.
-    const chev = new THREE.Shape();
-    chev.moveTo(0, 0); chev.lineTo(0.11, 0.13); chev.lineTo(0.05, 0.13); chev.lineTo(0, 0.07); chev.lineTo(-0.05, 0.13); chev.lineTo(-0.11, 0.13);
-    this.chevron = new THREE.Mesh(new THREE.ShapeGeometry(chev), new THREE.MeshBasicMaterial({ color: 0xff6a3d, side: THREE.DoubleSide, depthTest: false, transparent: true }));
-    this.chevron.renderOrder = 30;
-    this.scene.add(this.chevron);
   }
 
   _buildPreview() {
@@ -186,24 +242,26 @@ export class DeskGolfGame {
     this.previewLine = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.12, gapSize: 0.08, transparent: true, opacity: 0.95, depthTest: false }));
     this.previewLine.renderOrder = 25;
     this.previewLine.frustumCulled = false;
-    this.previewShadow = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x2a2b3d, transparent: true, opacity: 0.35, depthTest: false }));
-    this.previewShadow.renderOrder = 24;
-    this.previewShadow.frustumCulled = false;
     this.landRing = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide }));
     this.landRing.rotation.x = -Math.PI / 2;
     this.landRing.renderOrder = 26;
     this.scene.add(this.previewLine, this.landRing);
     this.preview = { key: '', at: 0, land: null, carry: 0, ceiling: false, draft: false, rise: 0 };
+    this.gridGroup = new THREE.Group();
+    this.scene.add(this.gridGroup);
   }
 
   _grabDom() {
     const ids = ['golf-hud', 'gh-num', 'gh-floor', 'gh-name', 'gh-par', 'gh-dist', 'gh-players', 'gh-clubs', 'gh-lie', 'gh-suggest',
-      'gh-meter', 'gh-fill', 'gh-marks', 'gh-power', 'gh-carry', 'gh-practice', 'gh-hint', 'gh-warn', 'gh-mishit', 'gh-turn',
+      'gh-meter', 'gh-fill', 'gh-marks', 'gh-power', 'gh-carry', 'gh-practice', 'gh-hint', 'gh-warn', 'gh-mishit', 'gh-turn', 'gh-perk', 'gh-status',
       'golf-caption', 'golf-caption-who', 'golf-caption-line', 'golf-banner', 'golf-toast', 'golf-skip', 'golf-card', 'golf-settings',
-      'golf-start', 'golf-start-btn', 'gh-btn-card', 'gh-btn-view', 'gh-btn-settings', 'gh-btn-practice', 'golf-vol', 'golf-mute', 'golf-motion', 'golf-captions-toggle', 'golf-settings-close'];
+      'golf-meeting', 'golf-orientation', 'golf-stickers', 'golf-wait', 'golf-confirm',
+      'gh-btn-card', 'gh-btn-view', 'gh-btn-settings', 'gh-btn-practice', 'gh-btn-grid', 'gh-btn-clock',
+      'golf-vol', 'golf-music', 'golf-mute', 'golf-motion', 'golf-captions-toggle', 'golf-caption-size', 'golf-settings-close'];
     this.el = {};
     for (const id of ids) this.el[id] = $(id);
     this.hudCache = {};
+    if (this.settings.captionSize) document.documentElement.style.setProperty('--golf-caption-scale', String(this.settings.captionSize));
   }
 
   /* ── input ─────────────────────────────────────────────────────────────── */
@@ -214,8 +272,8 @@ export class DeskGolfGame {
     c.onpointerdown = (e) => {
       if (this.dead || e.button !== 0 || !e.isPrimary) return;
       this.audio.unlock();
-      this.audio.ambience(true);
-      if (this._modalOpen()) return;
+      this._startMusic();
+      if (this._modalOpen() || (this.view !== 'match' && this.view !== 'orientation')) return;
       if (this.introCam) { this._skipIntro(); return; }
       if (!this._canSwing()) return;
       const r = S.pointerDown(this.swing, { x: e.clientX, y: e.clientY, t: e.timeStamp, viewportHeight: c.getBoundingClientRect().height || window.innerHeight });
@@ -241,13 +299,12 @@ export class DeskGolfGame {
       if (this.swing.source !== 'pointer') return;
       if (reason === 'released') {
         if (!feed(e)) { const r = S.pointerUp(this.swing); if (r.cancel) this._cancelled(r.cancel); }
-      }
-      else if (S.cancel(this.swing, reason)) this._cancelled(reason);
+      } else if (S.cancel(this.swing, reason)) this._cancelled(reason);
       try { c.releasePointerCapture(e.pointerId); } catch { /* fine */ }
     };
     c.onpointerup = end('released');
     c.onpointercancel = end('pointer cancelled');
-    c.onlostpointercapture = (e) => { if (S.swingActive(this.swing) && this.swing.source === 'pointer') { S.cancel(this.swing, 'lost capture'); this._cancelled('lost capture'); } };
+    c.onlostpointercapture = () => { if (S.swingActive(this.swing) && this.swing.source === 'pointer') { S.cancel(this.swing, 'lost capture'); this._cancelled('lost capture'); } };
     c.oncontextmenu = (e) => e.preventDefault();
 
     // Capture phase on window: runs before the shell's document listener, so a
@@ -260,34 +317,37 @@ export class DeskGolfGame {
       const consume = () => { e.preventDefault(); e.stopImmediatePropagation(); };
       if (code === 'Escape') {
         if (S.swingActive(this.swing)) { S.cancel(this.swing, 'escape'); this._cancelled('escape'); consume(); return; }
-        if (!this.el['golf-settings']?.hidden) { this._toggleSettings(false); consume(); return; }
-        if (!this.el['golf-card']?.hidden && this.match?.phase !== 'matchOver') { this._toggleCard(false); consume(); return; }
-        return; // nothing to cancel: the shell's pause menu opens as usual
+        if (this.el['golf-confirm'] && !this.el['golf-confirm'].hidden) { this._closeConfirm(); consume(); return; }
+        if (this.el['golf-settings'] && !this.el['golf-settings'].hidden) { this._toggleSettings(false); consume(); return; }
+        if (this.el['golf-card'] && !this.el['golf-card'].hidden && this.match?.phase !== 'matchOver') { this._toggleCard(false); consume(); return; }
+        return;
       }
+      if (this.view === 'meeting') return;
       if (code === 'KeyP' && this.started) consume();
       if (this._modalOpen() && code !== 'Tab') return;
       if (code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
         if (this.introCam) { this._skipIntro(); return; }
+        if (this.fine && !this.fine.done) { this.fine.close(); return; }
         if (!this._canSwing()) return;
         if (S.spaceDown(this.swing, e.timeStamp).ok) { this.audio.rustle(0.6); this._swingStarted(); }
         return;
       }
       if (code === 'Enter' || code === 'KeyS') {
         if (this.scene_?.active) { e.preventDefault(); this.scene_.skip(); return; }
+        if (this.fine && !this.fine.done) { e.preventDefault(); this.fine.close(); return; }
         if (this.introCam) { e.preventDefault(); this._skipIntro(); return; }
-        if (code === 'Enter' && !this.started && this.ready) { this.begin(); return; }
       }
       if (code === 'Tab') { e.preventDefault(); if (this.match) this._toggleCard(); return; }
       if (code === 'KeyM') { this.audio.setMuted(!this.audio.muted); this._toast(this.audio.muted ? 'SOUND OFF' : 'SOUND ON', 'M toggles sound'); return; }
-      if (!this.started || S.swingActive(this.swing)) { this.keys.add(code); return; }
       this.keys.add(code);
       if (!this._canAim()) return;
-      if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(code)) this._selectClub(GOLF_CLUBS[Number(code.slice(-1)) - 1].id, true);
+      if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(code)) this._selectClub(GOLF_CLUBS[Number(code.slice(-1)) - 1].id, true);
       else if (code === 'KeyC') this._cycleClub(e.shiftKey ? -1 : 1);
       else if (code === 'KeyP') this._togglePractice();
       else if (code === 'KeyV') this._toggleOverview();
+      else if (code === 'KeyG') this._toggleGrid();
     };
     this.onKeyUp = (e) => {
       this.keys.delete(e.code);
@@ -309,71 +369,37 @@ export class DeskGolfGame {
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
 
-    // Phones: each paired phone controls its own player (slot 0 → P1, slot 1 → P2).
-    this.onMotion = (sample) => {
-      if (this.dead || this.paused || !sample) return;
-      const slot = Number.isInteger(sample.slot) ? sample.slot : 0;
-      if (slot > 1) return;
-      const now = performance.now();
-      let reader = this.readers.get(slot);
-      if (!reader) { reader = new MotionReader(); this.readers.set(slot, reader); }
-      if (Number.isFinite(sample.precision)) reader.setPrecision(sample.precision);
-      const { tilt, swing } = reader.update(sample, now);
-      this.phoneTilt[slot] = tilt;
-      this.phoneAt[slot] = now;
-      if (swing && slot === this.match?.activePlayer && this._canSwing()) {
-        const r = S.phoneSwing(this.swing, clamp((swing.peak - 140) / 580, 0.06, 1));
-        if (r.commit) { this._swingStarted(); this._commit(r.commit); }
-      }
-    };
-    this.onCommand = (cmd) => {
-      if (!cmd || this.dead) return;
-      const slot = Number.isInteger(cmd.slot) ? cmd.slot : 0;
-      if (cmd.type === 'button' && cmd.button === 'A') {
-        if (this.scene_?.active) this.scene_.skip();
-        else if (this.introCam) this._skipIntro();
-        else if (slot === this.match?.activePlayer && this._canSwing()) {
-          const r = S.phoneSwing(this.swing, 0.55);
-          if (r.commit) { this._swingStarted(); this._commit(r.commit); }
-        }
-      } else if (cmd.type === 'button' && cmd.button === 'B') {
-        if (slot === this.match?.activePlayer && this._canAim()) this._cycleClub(1);
-      } else if (cmd.type === 'recentre') {
-        this.readers.get(slot)?.recentre();
-        this.phoneTilt[slot] = 0;
-      }
-    };
-    this.socket?.on('motion', this.onMotion);
-    this.socket?.on('command', this.onCommand);
-
-    // HUD buttons (onclick so a rebuilt game never stacks listeners).
     const btn = (id, fn) => { if (this.el[id]) this.el[id].onclick = (e) => { e.stopPropagation(); this.audio.unlock(); fn(); }; };
-    btn('golf-start-btn', () => this.begin());
-    btn('golf-skip', () => { if (this.scene_?.active) this.scene_.skip(); else if (this.introCam) this._skipIntro(); });
+    btn('golf-skip', () => { if (this.scene_?.active) this.scene_.skip(); else if (this.fine && !this.fine.done) this.fine.close(); else if (this.introCam) this._skipIntro(); });
     btn('gh-btn-card', () => this._toggleCard());
     btn('gh-btn-view', () => this._toggleOverview());
+    btn('gh-btn-grid', () => this._toggleGrid());
     btn('gh-btn-settings', () => this._toggleSettings());
     btn('gh-btn-practice', () => this._togglePractice());
+    btn('gh-btn-clock', () => this._clockOut());
     btn('golf-settings-close', () => this._toggleSettings(false));
     if (this.el['gh-clubs']) this.el['gh-clubs'].onclick = (e) => {
       const b = e.target.closest('button[data-club]');
       if (b && this._canAim()) { this.audio.unlock(); this._selectClub(b.dataset.club, true); }
     };
-    if (this.el['golf-vol']) {
-      this.el['golf-vol'].value = String(Math.round(this.audio.volume * 100));
-      this.el['golf-vol'].oninput = (e) => this.audio.setVolume(Number(e.target.value) / 100);
-    }
+    const range = (id, value, fn) => { const el = this.el[id]; if (!el) return; el.value = String(value); el.oninput = (e) => fn(Number(e.target.value)); };
+    range('golf-vol', Math.round(this.audio.volume * 100), (v) => this.audio.setVolume(v / 100));
+    range('golf-music', Math.round(this.audio.musicVolume * 100), (v) => this.audio.setMusicVolume(v / 100));
+    range('golf-caption-size', Math.round(this.settings.captionSize * 100), (v) => this._saveSetting('captionSize', v / 100));
     if (this.el['golf-mute']) { this.el['golf-mute'].checked = this.audio.muted; this.el['golf-mute'].onchange = (e) => this.audio.setMuted(e.target.checked); }
     if (this.el['golf-motion']) { this.el['golf-motion'].checked = this.settings.reducedMotion; this.el['golf-motion'].onchange = (e) => this._saveSetting('reducedMotion', e.target.checked); }
     if (this.el['golf-captions-toggle']) { this.el['golf-captions-toggle'].checked = this.settings.captions; this.el['golf-captions-toggle'].onchange = (e) => this._saveSetting('captions', e.target.checked); }
   }
 
   _modalOpen() {
-    return (this.el['golf-card'] && !this.el['golf-card'].hidden) || (this.el['golf-settings'] && !this.el['golf-settings'].hidden);
+    return Boolean((this.el['golf-card'] && !this.el['golf-card'].hidden && this.match?.phase !== 'matchOver')
+      || (this.el['golf-settings'] && !this.el['golf-settings'].hidden)
+      || (this.el['golf-confirm'] && !this.el['golf-confirm'].hidden));
   }
 
   _canAim() {
-    return Boolean(this.match && this.match.phase === 'aim' && !this.strokeAnim && !this.turnLock && !S.swingActive(this.swing) && !this.introCam && !this.scene_?.active);
+    return Boolean(this.match && this.match.phase === 'aim' && !this.strokeAnim && !this.turnLock && !S.swingActive(this.swing)
+      && !this.introCam && !this.scene_?.active && !(this.fine && !this.fine.done) && !this.waiting);
   }
 
   _canSwing() {
@@ -389,63 +415,173 @@ export class DeskGolfGame {
     this.w = w; this.h = h;
   }
 
+  _startMusic() {
+    if (this.audio.ready) { this.audio.ambience(true); this.audio.music(true); }
+  }
+
+  /* ── Meeting Room ──────────────────────────────────────────────────────── */
+
+  _meetingSeats() {
+    const phones = (this.roster.seats || []).map((s) => ({ ...s, slot: s.seat, local: false }));
+    const used = new Set(phones.map((p) => p.slot));
+    const locals = this.localSeats.map((l) => {
+      let slot = 0;
+      while (used.has(slot)) slot += 1;
+      used.add(slot);
+      return { ...l, slot, look: slot, local: true, connected: true, ready: true };
+    }).filter((l) => l.slot < MAX_SEATS);
+    return [...phones, ...locals].sort((a, b) => a.slot - b.slot);
+  }
+
+  _readySeats() {
+    return this._meetingSeats().filter((s) => (s.local || (s.ready && s.connected && !s.benched)));
+  }
+
+  async _showMeeting() {
+    this.view = 'meeting';
+    this.started = false;
+    this.cam.mode = 'orbit';
+    for (const id of ['golf-hud', 'golf-card', 'golf-settings', 'golf-caption', 'golf-banner', 'golf-skip', 'golf-orientation', 'golf-wait', 'golf-confirm']) if (this.el[id]) this.el[id].hidden = true;
+    if (this.el['golf-meeting']) this.el['golf-meeting'].hidden = false;
+    this._renderMeeting();
+    if (this.room.available) {
+      this.room.open(this.options);
+      try { this.pairing = await this.room.pairing(); } catch { this.pairing = null; }
+    }
+    this._renderMeeting();
+  }
+
+  _renderMeeting() {
+    const el = this.el['golf-meeting'];
+    if (!el || this.view !== 'meeting') return;
+    const seats = this._meetingSeats();
+    const ready = this._readySeats();
+    const active = document.activeElement;
+    const focusAct = el.contains(active) ? (active?.dataset?.act ? `[data-act="${active.dataset.act}"]${active.dataset.length ? `[data-length="${active.dataset.length}"]` : ''}` : active?.id ? `#${active.id}` : null) : null;
+    const typed = $('gm-local-name')?.value || '';
+    renderMeeting(el, {
+      room: this.roomCode, pairing: this.pairing, seats, options: this.options,
+      canStart: ready.length >= 1, readyCount: ready.length,
+      resume: this.resumeSnapshot ? { hole: (this.resumeSnapshot.match?.holeIndex ?? 0) + 1, length: this.resumeSnapshot.holeList?.length || this.resumeSnapshot.options?.length } : null,
+    });
+    if ($('gm-local-name')) $('gm-local-name').value = typed;
+    if (focusAct) el.querySelector(focusAct)?.focus();
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      this.audio.unlock();
+      this._startMusic();
+      this.audio.ui();
+      const act = b.dataset.act;
+      if (act === 'length') { this.options.length = Number(b.dataset.length); this._saveOptions(); this._renderMeeting(); }
+      else if (act === 'perks') { this.options.perks = !this.options.perks; this._saveOptions(); this._renderMeeting(); }
+      else if (act === 'add-local') {
+        const input = $('gm-local-name');
+        const name = cleanName(input?.value || '') || `Guest ${this.localSeats.length + 1}`;
+        if (this._meetingSeats().length >= MAX_SEATS) { this._toast('MEETING ROOM FULL', 'Eight golfers maximum'); return; }
+        if (this._meetingSeats().some((s) => s.name.toLowerCase() === name.toLowerCase())) { this._toast('NAME TAKEN', 'Pick a different name for this golfer'); return; }
+        this.localSeats.push({ seat: `local-${Date.now().toString(36)}${this.localSeats.length}`, name, preset: 'new-hire', input: 'local' });
+        if (input) input.value = '';
+        this._renderMeeting();
+      } else if (act === 'remove-local') {
+        this.localSeats = this.localSeats.filter((l) => String(l.seat) !== b.dataset.seat);
+        this._renderMeeting();
+      } else if (act === 'free-seat') { this.room.free(Number(b.dataset.seat)); }
+      else if (act === 'start') this.begin();
+      else if (act === 'orientation') this._startOrientation();
+      else if (act === 'resume') this._resume(this.resumeSnapshot);
+      else if (act === 'clock-out') this._clockOut();
+    };
+    const input = $('gm-local-name');
+    if (input) input.onkeydown = (e) => { if (e.key === 'Enter') el.querySelector('[data-act="add-local"]')?.click(); };
+    this._broadcastLobby();
+  }
+
+  _onRoster(r) {
+    this.roster = r || { seats: [] };
+    // A seat that comes back resets its input sequence (a refreshed phone counts from zero again).
+    for (const s of this.roster.seats) {
+      const was = this.seenConnected.get(s.seat);
+      if (s.connected && was === false) this.room.resetSeq(s.seat);
+      this.seenConnected.set(s.seat, s.connected);
+    }
+    if (this.view === 'meeting') this._renderMeeting();
+    if (this.match) this._checkConnections();
+    this._broadcast(true);
+  }
+
+  _broadcastLobby() {
+    if (this.view !== 'meeting') return;
+    this.room.state({ phase: 'lobby', length: this.options.length, perksOn: this.options.perks, players: [], order: [], active: null, status: 'Waiting in the Meeting Room' });
+  }
+
   /* ── lifecycle ─────────────────────────────────────────────────────────── */
 
-  _showStart() {
-    if (this.el['golf-start']) this.el['golf-start'].hidden = false;
-    if (this.el['golf-hud']) this.el['golf-hud'].hidden = true;
-    if (this.el['golf-card']) this.el['golf-card'].hidden = true;
-    if (this.el['golf-settings']) this.el['golf-settings'].hidden = true;
-    if (this.el['golf-caption']) this.el['golf-caption'].hidden = true;
-    if (this.el['golf-banner']) this.el['golf-banner'].hidden = true;
-    if (this.el['golf-skip']) this.el['golf-skip'].hidden = true;
-    if (this.el['golf-start-btn']) { this.el['golf-start-btn'].disabled = false; this.el['golf-start-btn'].textContent = 'TEE OFF · HOLE 1'; }
-    // A gentle backdrop: the reception hole, orbiting.
-    this._loadHole(0);
-    this.cam.mode = 'orbit';
+  _partyFromSeats(seats) {
+    return seats.slice(0, MAX_SEATS).map((s) => ({ seat: s.local ? null : s.seat, localId: s.local ? s.seat : null, slot: s.slot, name: s.name, key: s.key || null, preset: s.preset || 'new-hire', look: s.look ?? s.slot, source: s.local ? 'local' : 'phone' }));
   }
 
+  /** Start a round with everyone ready (phones) plus golfers on this screen. */
   begin() {
-    if (!this.ready || this.started) return;
+    const seats = this._readySeats();
+    if (!seats.length) return;
     this.audio.unlock();
-    this.audio.ambience(true);
+    this._startMusic();
     this.audio.ui();
-    this.started = true;
     this.startedAt = performance.now();
-    if (this.el['golf-start']) this.el['golf-start'].hidden = true;
-    if (this.el['golf-hud']) this.el['golf-hud'].hidden = false;
-    this.socket?.emit('command', { type: 'mode', mode: 'golf' });
-    this._newMatch();
+    this._newMatch(this._partyFromSeats(seats), this.options);
   }
 
-  /** Rematch: a clean match — scores, turns, flags, scene state, inputs and balls. */
-  restart() {
-    if (!this.ready) return;
-    this._clearTasks();
-    this.scene_?.dispose();
-    this.scene_ = null;
-    this.audio.stopAll();
-    this.audio.ambience(true);
-    this._toggleCard(false);
+  _newMatch(party, options, { orientation = false } = {}) {
     this.started = true;
-    if (this.el['golf-start']) this.el['golf-start'].hidden = true;
+    this.view = orientation ? 'orientation' : 'match';
+    if (this.el['golf-meeting']) this.el['golf-meeting'].hidden = true;
     if (this.el['golf-hud']) this.el['golf-hud'].hidden = false;
-    this._newMatch();
-  }
-
-  _newMatch() {
-    this.match = M.createMatch({ holes: COURSE, players: 2 });
+    if (!orientation && this.el['golf-orientation']) this.el['golf-orientation'].hidden = true;
+    this._toggleCard(false);
+    this.matchOptions = { ...options };
+    this.holeList = orientation ? [0] : courseFor(options.length);
+    const holes = this.holeList.map((i) => ({ ...Course.COURSE[i], cutscene: Course.COURSE[i]?.cutscene || null }));
+    this.match = M.createMatch({ holes, players: party.length, pickupOver: options.pickupOver ?? 6 });
+    this.perks = K.createPerks({ seed: K.seedFrom(this.match.matchId), players: party.length, enabled: !orientation && options.perks });
     this.reported = false;
     this.strokeAnim = null;
     this.sim = null;
+    this.outcome = null;
     this.overview = false;
+    this.grid = false;
     this.practice = false;
     this.turnLock = false;
+    this.waiting = null;
+    this.remotePose = null;
+    this.sceneLoadedHole = null;
+    this.events = party.map(() => ({ holeInOnes: 0, elevatorFinish: false, perks: [] }));
     S.release(this.swing);
     this.keys.clear();
-    for (const g of this.golfers) { g.setMood('idle'); g.setSwing(0); g.showLabel(true); g.setLabel(g.palette.label, g.palette.name); }
-    this._loadHole(0);
+    this._clearTasks();
+    this._buildParty(party);
+    this._loadHole(this.holeList[0]);
     this._holeIntro();
+    this._snapshot();
+  }
+
+  /** Follow-Up Meeting: same party, a clean match. */
+  restart() {
+    if (!this.party.length) return;
+    this._clearTasks();
+    this.scene_?.dispose(); this.scene_ = null;
+    this._clearPerkFx();
+    this.audio.stopAll();
+    this._startMusic();
+    this._toggleCard(false);
+    // Phones that left since are dropped; everyone else plays again with their presets.
+    const live = this.party.filter((p) => p.source === 'local' || (this.roster.seats || []).some((s) => s.seat === p.seat && s.connected));
+    const keep = (live.length ? live : this.party).map((p) => {
+      const s = (this.roster.seats || []).find((x) => x.seat === p.seat);
+      return s ? { ...p, preset: s.preset || p.preset, name: s.name || p.name } : p;
+    });
+    this.startedAt = performance.now();
+    this._newMatch(keep, this.matchOptions || this.options);
   }
 
   setPaused(on) {
@@ -453,6 +589,40 @@ export class DeskGolfGame {
     if (this.paused) this.onBlur();
     this.lastFrame = performance.now();
   }
+
+  /** Clock Out: leave golf, confirming if a round is in progress. */
+  _clockOut() {
+    const running = this.match && this.match.phase !== 'matchOver' && this.view === 'match';
+    if (!running) { this._exit(); return; }
+    this._confirm('Clock Out?', 'The round in progress will end, and nobody gets credit for an unfinished round.', 'End round and leave', () => {
+      this._reportResult(false);
+      this.room.snapshot(null);
+      this._exit();
+    });
+  }
+
+  _exit() {
+    this.audio.stopAll();
+    this.onExit?.();
+  }
+
+  _confirm(title, text, yes, fn) {
+    const el = this.el['golf-confirm'];
+    if (!el) { if (window.confirm(`${title}\n${text}`)) fn(); return; }
+    el.innerHTML = `<div class="gs-sheet" role="alertdialog" aria-modal="true" aria-labelledby="gcf-t"><h2 id="gcf-t">${esc(title)}</h2><p>${esc(text)}</p>
+      <div class="gc-actions"><button type="button" class="gc-btn" data-act="no">Keep playing</button><button type="button" class="gc-btn primary" data-act="yes">${esc(yes)}</button></div></div>`;
+    el.hidden = false;
+    this.onBlur();
+    el.querySelector('[data-act="no"]').focus();
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (!a) return;
+      this._closeConfirm();
+      if (a === 'yes') fn();
+    };
+  }
+
+  _closeConfirm() { if (this.el['golf-confirm']) this.el['golf-confirm'].hidden = true; }
 
   destroy() {
     this.dead = true;
@@ -462,19 +632,16 @@ export class DeskGolfGame {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('visibilitychange', this.onVisibility);
-    this.socket?.off('motion', this.onMotion);
-    this.socket?.off('command', this.onCommand);
+    this.room.dispose();
     const c = this.canvas;
     if (c) { c.onpointerdown = c.onpointermove = c.onpointerup = c.onpointercancel = c.onlostpointercapture = c.oncontextmenu = null; }
-    for (const id of ['golf-start-btn', 'golf-skip', 'gh-btn-card', 'gh-btn-view', 'gh-btn-settings', 'gh-btn-practice', 'golf-settings-close', 'gh-clubs']) if (this.el[id]) this.el[id].onclick = null;
-    if (this.el['golf-hud']) this.el['golf-hud'].hidden = true;
-    if (this.el['golf-start']) this.el['golf-start'].hidden = true;
-    if (this.el['golf-card']) this.el['golf-card'].hidden = true;
-    if (this.el['golf-caption']) this.el['golf-caption'].hidden = true;
-    if (this.el['golf-banner']) this.el['golf-banner'].hidden = true;
-    if (this.el['golf-skip']) this.el['golf-skip'].hidden = true;
+    for (const id of ['golf-skip', 'gh-btn-card', 'gh-btn-view', 'gh-btn-grid', 'gh-btn-settings', 'gh-btn-practice', 'gh-btn-clock', 'golf-settings-close', 'gh-clubs', 'golf-meeting', 'golf-card', 'golf-wait', 'golf-confirm', 'golf-orientation']) if (this.el[id]) this.el[id].onclick = null;
+    for (const id of ['golf-hud', 'golf-meeting', 'golf-card', 'golf-caption', 'golf-banner', 'golf-skip', 'golf-orientation', 'golf-wait', 'golf-confirm', 'golf-settings']) if (this.el[id]) this.el[id].hidden = true;
+    clearTimeout(this.toastTimer);
+    clearTimeout(this.captionTimer);
     this._clearTasks();
     this.scene_?.dispose();
+    this._clearPerkFx();
     this._disposeArt(this.art);
     this._disposeArt(this.oldArt);
     this.art = this.oldArt = null;
@@ -514,36 +681,59 @@ export class DeskGolfGame {
   _disposeArt(art) {
     if (!art) return;
     this.scene.remove(art.group);
+    const shared = new Set(this.kit.mats.values());
     art.group.traverse((o) => {
-      if (o.isMesh) {
+      if (o.isMesh || o.isLine || o.isLineSegments) {
         o.geometry?.dispose?.();
         const ms = Array.isArray(o.material) ? o.material : [o.material];
-        // Shared kit materials are disposed with the kit; per-mesh clones and one-offs here.
-        for (const m of ms) if (m && (m.userData?.fadeClone || ![...this.kit.mats.values()].includes(m))) m.dispose?.();
+        for (const m of ms) if (m && (m.userData?.fadeClone || !shared.has(m))) m.dispose?.();
       }
     });
     for (const t of art.ownTextures || []) t.dispose();
   }
 
-  /** Load (and draw) a hole. With keepOld, the previous hole stays for a transition. */
-  _loadHole(index, { keepOld = false } = {}) {
+  /** Tee spots for the whole party: a short row square to the opening line. */
+  _teeSpots(hole, n) {
+    const w = this.world;
+    const t = hole.teeCentre;
+    const first = hole.route[1] || hole.goalPoint;
+    const ang = Math.atan2(first.x - t.x, -(first.z - t.z));
+    const rx = Math.cos(ang), rz = Math.sin(ang), fx = Math.sin(ang), fz = -Math.cos(ang);
+    const offs = [[-0.7, 0], [0.7, 0], [-2.1, 0], [2.1, 0], [-1.4, -1.4], [1.4, -1.4], [0, -1.4], [-2.8, -1.4]];
+    const base = groundHeight(w, t.x, t.z);
+    const out = [];
+    for (let i = 0; i < n; i += 1) {
+      const [side, back] = offs[i];
+      let x = t.x + rx * side + fx * back, z = t.z + rz * side + fz * back;
+      let y = groundHeight(w, x, z, base + 1);
+      if (!Number.isFinite(y) || insideSolid(w, [x, y + PHYS.ballRadius + 0.002, z]) || Math.abs(y - base) > 0.3) {
+        const fb = hole.tees[i % hole.tees.length];
+        x = fb.x; z = fb.z; y = groundHeight(w, x, z, base + 1);
+      }
+      out.push([x, y + PHYS.ballRadius, z]);
+    }
+    return out;
+  }
+
+  /** Load (and draw) a course hole. With keepOld, the previous hole stays for a transition. */
+  _loadHole(courseIndex, { keepOld = false } = {}) {
     if (keepOld) { this._disposeArt(this.oldArt); this.oldArt = this.art; }
     else { this._disposeArt(this.art); this._disposeArt(this.oldArt); this.oldArt = null; }
-    const hole = buildHole(index);
+    this._clearPerkFx();
+    const hole = Course.buildHole(courseIndex);
     this.hole = hole;
-    this.world = createWorld({ colliders: hole.colliders, hazards: hole.hazards, drafts: hole.drafts, goal: hole.goal, bounds: hole.bounds, killY: hole.killY });
-    this.art = buildHoleArt(this.kit, hole);
+    this.world = createWorld({ colliders: hole.colliders, hazards: hole.hazards, drafts: hole.drafts, goal: hole.goal, bounds: hole.bounds, killY: hole.killY, cups: hole.cups || [] });
+    this.art = Art.buildHoleArt(this.kit, hole);
     this.scene.add(this.art.group);
     this._lightHole(hole);
-    this.balls = hole.tees.map((t) => {
-      const y = groundHeight(this.world, t.x, t.z) + PHYS.ballRadius;
-      return { p: [t.x, y, t.z], lie: 'carpet', safe: [t.x, y, t.z], holed: false, drop: null, visible: true };
-    });
+    const n = Math.max(1, this.party.length);
+    this.balls = this._teeSpots(hole, n).map((p) => ({ p: [...p], lie: 'carpet', safe: [...p], holed: false, drop: null, visible: true, radius: PHYS.ballRadius }));
     for (const b of this.balls) b.lie = this._surfaceUnder(b.p);
     this.aims = this.balls.map((b) => this._defaultAim(b));
     this.clubs = this.balls.map((b, i) => this._suggest(b, this.aims[i]));
-    this.manualClub = [false, false];
+    this.manualClub = this.balls.map(() => false);
     this.preview.key = '';
+    this._clearGrid();
     this.golfers.forEach((g, i) => {
       g.setClub(this.clubs[i]);
       g.placeAt(this._waitSpot(i, true));
@@ -553,8 +743,16 @@ export class DeskGolfGame {
     this._syncBalls(1);
   }
 
+  /** The elevator scene swaps floors behind closed doors. */
+  _loadNextFloorForScene() {
+    const next = this.match ? this.holeList[this.match.holeIndex + 1] : undefined;
+    if (next === undefined || next === null) return;
+    this._loadHole(next);
+    this.sceneLoadedHole = next;
+  }
+
   _lightHole(hole) {
-    const L = LIGHTS[hole.light] || LIGHTS.warm;
+    const L = LIGHTS[hole.light] || LIGHTS[hole.floor === 'roof' ? 'roof' : 'warm'] || LIGHTS.warm;
     this.hemi.color.setHex(L.hemi[0]); this.hemi.groundColor.setHex(L.hemi[1]); this.hemi.intensity = L.hemi[2];
     this.sun.color.setHex(L.sun[0]); this.sun.intensity = L.sun[1];
     this.scene.background.setHex(L.bg);
@@ -564,18 +762,18 @@ export class DeskGolfGame {
     this.sun.position.set(cx - 18, 46, cz + 26);
     this.sun.target.position.set(cx, 0, cz);
     const sc = this.sun.shadow.camera;
-    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 1; sc.far = 140;
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.near = 1; sc.far = 160;
     sc.updateProjectionMatrix();
     this.fill.position.set(cx + 20, 18, cz - 30);
     this.fill.target.position.set(cx, 0, cz);
   }
 
   _surfaceUnder(p) {
-    // The surface of the collider directly under the ball.
     let best = null, bestY = -Infinity;
     for (const c of this.world.colliders) {
       const a = c.aabb;
       if (p[0] < a[0] || p[0] > a[3] || p[2] < a[2] || p[2] > a[5]) continue;
+      if (c.type === 'heightfield') { if (best === null) best = c.surface; continue; }
       if (a[4] <= p[1] + 0.02 && a[4] > bestY) { bestY = a[4]; best = c.surface; }
     }
     return best || 'carpet';
@@ -583,14 +781,12 @@ export class DeskGolfGame {
 
   _defaultAim(ball) {
     const from = { x: ball.p[0], z: ball.p[2] };
-    const t = this._nextTarget(from);
-    return bearingTo(from, t);
+    return bearingTo(from, this._nextTarget(from));
   }
 
   _nextTarget(from) {
     const h = this.hole;
     const gp = { x: h.goalPoint.x, z: h.goalPoint.z };
-    // The furthest route point we can see in a straight line becomes the target.
     const pts = [...h.route.slice(1, -1), gp];
     const dGoal = Math.hypot(gp.x - from.x, gp.z - from.z);
     let idx = 0, bestD = Infinity;
@@ -598,22 +794,20 @@ export class DeskGolfGame {
       const along = Math.hypot(p.x - from.x, p.z - from.z);
       if (along < bestD) { bestD = along; idx = i; }
     });
-    for (let i = pts.length - 1; i >= idx; i -= 1) {
-      if (this._clearLine(from, pts[i])) return pts[i];
-    }
+    for (let i = pts.length - 1; i >= idx; i -= 1) if (this._clearLine(from, pts[i])) return pts[i];
     return dGoal < 1 ? gp : pts[Math.min(idx + 1, pts.length - 1)];
   }
 
   _clearLine(a, b) {
-    // Rough line-of-sight on the floor: sample points and look for tall solids.
     const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.8);
+    const tall = new Set(['wall', 'partition', 'cabinet', 'elevatorFrame', 'counter', 'copier', 'fridge', 'shelf']);
     for (let i = 1; i < n; i += 1) {
       const t = i / n;
       const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
       for (const c of this.world.colliders) {
         const bb = c.aabb;
         if (x < bb[0] || x > bb[3] || z < bb[2] || z > bb[5]) continue;
-        if (bb[4] - bb[1] > 1.2 && bb[1] < 0.6 && (c.tag === 'wall' || c.tag === 'partition' || c.tag === 'cabinet' || c.tag === 'elevatorFrame' || c.tag === 'counter' || c.tag === 'copier' || c.tag === 'fridge')) return false;
+        if (bb[4] - bb[1] > 1.2 && bb[1] < 0.6 && tall.has(c.tag)) return false;
       }
     }
     return true;
@@ -623,44 +817,37 @@ export class DeskGolfGame {
     const h = this.hole;
     const gp = h.goalPoint;
     const distance = Math.hypot(gp.x - ball.p[0], gp.z - ball.p[2]);
-    const rise = gp.y - (ball.p[1] - PHYS.ballRadius);
+    const rise = gp.y - (ball.p[1] - (ball.radius || PHYS.ballRadius));
     const onGreen = distance < 9 && Math.abs(rise) < 0.06 && this._clearLine({ x: ball.p[0], z: ball.p[2] }, gp);
-    const lip = rise > 0.3 && distance < 16 && h.id !== 'executive';
-    const ceiling = this._ceilingAhead(ball, aim);
-    return suggestClub({ distance, rise, onGreen, lowCeiling: ceiling, lip });
+    const lip = rise > 0.3 && distance < 16;
+    const r = simulate(this.world, ball.p, launchVelocity(clubById('iron'), aim, 0.8, 0), { maxTime: 3, until: 'land' });
+    return suggestClub({ distance, rise, onGreen, lowCeiling: r.ceilingHit, lip });
   }
 
-  _ceilingAhead(ball, aim) {
-    const club = clubById('iron');
-    const r = simulate(this.world, ball.p, launchVelocity(club, aim, 0.8, 0), { maxTime: 3, until: 'land' });
-    return r.ceilingHit;
-  }
-
-  /** Where a player who is not up stands: beside their own ball, out of the line. */
+  /** Where a golfer who is not up stands: near their ball, clear of the shot camera. */
   _waitSpot(i, onTee = false) {
     const b = this.balls[i];
-    const h = this.hole;
-    const aim = this.aims?.[i] ?? 0;
+    if (!b) return { x: 0, y: 0, z: 0, yaw: 0 };
     if (b.holed) return this._finishSpot(i);
+    const aim = this.aims?.[i] ?? 0;
     let rx = Math.cos(aim), rz = Math.sin(aim);
     let fx = Math.sin(aim), fz = -Math.cos(aim);
-    // Near the ball that is up, stand off to its right and a little ahead, out of the shot camera.
-    const up = this.match ? this.match.activePlayer : 1 - i;
-    const ab = this.balls[up];
-    let ox = b.p[0], oz = b.p[2], side = onTee ? (i === 0 ? -1 : 1) : -1, back = 0.9;
-    if (ab && up !== i && Math.hypot(ab.p[0] - b.p[0], ab.p[2] - b.p[2]) < 3) {
+    const up = this.match && this.match.phase !== 'intro' ? this.match.activePlayer : -1;
+    const ab = up >= 0 ? this.balls[up] : null;
+    let ox = b.p[0], oz = b.p[2], side = onTee ? (i % 2 ? 1 : -1) : -1, back = 0.9, spread = 1.0;
+    if (ab && up !== i && Math.hypot(ab.p[0] - b.p[0], ab.p[2] - b.p[2]) < 4) {
       const ua = this.aims?.[up] ?? aim;
       rx = Math.cos(ua); rz = Math.sin(ua); fx = Math.sin(ua); fz = -Math.cos(ua);
-      ox = ab.p[0]; oz = ab.p[2]; side = 1; back = -1.8;
+      // Watchers fan out to the right of the golfer who is up, a little ahead.
+      const k = i - (i > up ? 1 : 0);
+      ox = ab.p[0]; oz = ab.p[2]; side = 1; back = -1.6 - (k % 3) * 0.9; spread = 2.8 + Math.floor(k / 3) * 1.1;
     }
-    const spread = back < 0 ? 3.0 : 1.0;
     const x = ox - fx * back + rx * spread * side;
     const z = oz - fz * back + rz * spread * side;
     const y = groundHeight(this.world, x, z, b.p[1] + 1);
-    const ok = Number.isFinite(y) && Math.abs(y - (b.p[1] - PHYS.ballRadius)) < 0.6;
+    const ok = Number.isFinite(y) && Math.abs(y - (b.p[1] - PHYS.ballRadius)) < 0.6 && !insideSolid(this.world, [x, y + 0.3, z]);
     const p = ok ? { x, y, z } : { x: b.p[0] - fx * 0.7, y: b.p[1] - PHYS.ballRadius, z: b.p[2] - fz * 0.7 };
-    const a = this.match ? this.balls[this.match.activePlayer]?.p : null;
-    const lookAt = a && this.match.activePlayer !== i ? a : [b.p[0] + fx, 0, b.p[2] + fz];
+    const lookAt = ab && up !== i ? ab.p : [b.p[0] + fx, 0, b.p[2] + fz];
     p.yaw = Math.atan2(lookAt[0] - p.x, lookAt[2] - p.z);
     return p;
   }
@@ -668,18 +855,20 @@ export class DeskGolfGame {
   _finishSpot(i) {
     const h = this.hole;
     if (h.elevator && h.cutscene === 'elevator') {
-      // Park inside the cabin, off to one side, facing out of the open doors.
+      const park = h.elevator.park;
+      if (park && park[i % park.length]) { const [x, z] = park[i % park.length]; return { x, y: h.elevator.floorY, z, yaw: 0 }; }
       const [ex, ez] = h.elevator.at;
-      const x = ex + (i === 0 ? -4.6 : 4.6), z = ez - 4.2;
-      return { x, y: h.elevator.floorY, z, yaw: 0 };
+      const xs = [-4.6, 4.6, -3.2, 3.2, -4.6, 4.6, -3.2, 3.2];
+      return { x: ex + xs[i % 8], y: h.elevator.floorY, z: ez - 3.6 - (i >= 4 ? 1.6 : 0), yaw: 0 };
     }
     const gp = h.goalPoint;
     const last = h.route[h.route.length - 2] || h.teeCentre;
     const dx = gp.x - last.x, dz = gp.z - last.z;
     const L = Math.hypot(dx, dz) || 1;
     const px = -dz / L, pz = dx / L;
-    const side = i === 0 ? 1 : -1;
-    const x = gp.x + px * 1.5 * side - (dx / L) * 0.8, z = gp.z + pz * 1.5 * side - (dz / L) * 0.8;
+    const side = i % 2 ? -1 : 1;
+    const ring = 1.5 + Math.floor(i / 2) * 0.7;
+    const x = gp.x + px * ring * side - (dx / L) * 0.8, z = gp.z + pz * ring * side - (dz / L) * 0.8;
     const y = groundHeight(this.world, x, z, gp.y + 1);
     return { x, y: Number.isFinite(y) ? y : gp.y, z, yaw: Math.atan2(gp.x - x, gp.z - z) };
   }
@@ -688,22 +877,25 @@ export class DeskGolfGame {
 
   _holeIntro() {
     const h = this.hole;
-    this._banner(`HOLE ${h.number} OF ${HOLE_COUNT}`, h.name, `PAR ${h.par} · ${h.blurb}`);
+    const m = this.match;
+    const label = this.view === 'orientation' ? 'EMPLOYEE ORIENTATION' : `HOLE ${m.holeIndex + 1} OF ${m.holes.length}`;
+    this._banner(label, h.name, `PAR ${h.par}${h.blurb ? ` · ${h.blurb}` : ''}`);
     const gp = h.goalPoint;
     const t = h.teeCentre;
     const first = h.route[1] || gp;
     const dir = new THREE.Vector2(first.x - t.x, first.z - t.z).normalize();
-    const pts = [];
-    // From high over the target, back along the route, to behind the tee.
-    pts.push({ pos: new THREE.Vector3(gp.x + 6, gp.y + 12, gp.z - 4), look: new THREE.Vector3(gp.x, gp.y, gp.z) });
     const mid = h.route[Math.floor(h.route.length / 2)];
-    pts.push({ pos: new THREE.Vector3(mid.x + 8, 14, mid.z + 6), look: new THREE.Vector3(mid.x, 0, mid.z) });
-    pts.push({ pos: new THREE.Vector3(t.x - dir.x * 5, 3.2, t.z - dir.y * 5), look: new THREE.Vector3(t.x + dir.x * 6, 0.4, t.z + dir.y * 6) });
+    const pts = [
+      { pos: new THREE.Vector3(gp.x + 6, gp.y + 12, gp.z - 4), look: new THREE.Vector3(gp.x, gp.y, gp.z) },
+      { pos: new THREE.Vector3(mid.x + 8, 14, mid.z + 6), look: new THREE.Vector3(mid.x, 0, mid.z) },
+      { pos: new THREE.Vector3(t.x - dir.x * 5, 3.2, t.z - dir.y * 5), look: new THREE.Vector3(t.x + dir.x * 6, 0.4, t.z + dir.y * 6) },
+    ];
     const dur = this.settings.reducedMotion ? 2.4 : 4.6;
     this.introCam = { pts, t: 0, dur };
     this.cam.mode = 'intro';
     if (this.el['golf-skip']) { this.el['golf-skip'].hidden = false; this.el['golf-skip'].textContent = 'Skip intro ▸'; }
     this._syncHud(true);
+    this._broadcast(true);
   }
 
   _skipIntro() {
@@ -711,8 +903,12 @@ export class DeskGolfGame {
     this.introCam = null;
     if (this.el['golf-skip']) this.el['golf-skip'].hidden = true;
     this._hideBanner();
-    const r = M.beginHole(this.match, this.hole.index);
-    if (r.ok) this._startTurn(r.active, true);
+    const r = M.beginHole(this.match, this.match.holeIndex);
+    if (!r.ok) return;
+    const active = this.party.map((_, i) => i).filter((i) => !this.match.dnf[i]);
+    K.planHole(this.perks, this.match.holeIndex, this.hole, active);
+    if (r.empty) { this._holeComplete(); return; }
+    this._startTurn(r.active, true);
   }
 
   _updateIntro(dt) {
@@ -721,7 +917,6 @@ export class DeskGolfGame {
     const u = clamp(ic.t / ic.dur, 0, 1);
     const pts = ic.pts;
     if (this.settings.reducedMotion) {
-      // Two calm cuts instead of a flight.
       const p = u < 0.5 ? pts[0] : pts[pts.length - 1];
       this.cam.pos.copy(p.pos); this.cam.look.copy(p.look);
     } else {
@@ -735,11 +930,10 @@ export class DeskGolfGame {
   }
 
   /** Glide from the finished hole to the next; both are drawn during the move. */
-  _transitionTo(index) {
+  _transitionTo(courseIndex) {
     const from = { pos: this.cam.pos.clone(), look: this.cam.look.clone() };
-    this._loadHole(index, { keepOld: true });
+    this._loadHole(courseIndex, { keepOld: true });
     const h = this.hole;
-    const t = h.teeCentre;
     const to = { pos: new THREE.Vector3(h.goalPoint.x + 6, h.goalPoint.y + 12, h.goalPoint.z - 4), look: new THREE.Vector3(h.goalPoint.x, h.goalPoint.y, h.goalPoint.z) };
     const dur = this.settings.reducedMotion ? 0.01 : 1.8;
     this.cam.mode = 'script';
@@ -754,49 +948,85 @@ export class DeskGolfGame {
 
   _startTurn(player, first = false) {
     const m = this.match;
-    if (!m || m.phase !== 'aim') return;
+    if (!m || m.phase !== 'aim' || player === null || player === undefined) return;
     const b = this.balls[player];
     this.practice = false;
     this.overview = false;
+    this.remotePose = null;
     S.release(this.swing);
     this.aims[player] = this._defaultAim(b);
     if (!this.manualClub[player]) this.clubs[player] = this._suggest(b, this.aims[player]);
     this.manualClub[player] = false;
+    // Paper Jam: the collector's ball grows at a safe lie (penalty-free nudge if it is tight).
+    const mods = K.previewModifiers(this.perks, m.holeIndex, player);
+    if (mods.big && b.radius !== K.BIG_BALL_RADIUS) this._growBall(player);
     const g = this.golfers[player];
     g.setClub(this.clubs[player]);
     g.setMood('idle');
     g.setSwing(0);
-    const addr = g.addressPose({ x: b.p[0], y: b.p[1], z: b.p[2] }, this.aims[player]);
+    const addr = g.addressPose({ x: b.p[0], y: b.p[1] - (b.radius - PHYS.ballRadius), z: b.p[2] }, this.aims[player]);
     if (first || this.settings.reducedMotion) g.placeAt(addr); else g.hopTo(addr, 0.5, 0.3);
     this.golfers.forEach((other, i) => {
       if (i === player) return;
-      const spot = this.balls[i].holed ? this._finishSpot(i) : this._waitSpot(i);
+      const done = this.balls[i].holed || m.scores[i][m.holeIndex].done;
+      const spot = done ? this._finishSpot(i) : this._waitSpot(i);
       const d = Math.hypot(other.root.position.x - spot.x, other.root.position.z - spot.z);
       if (d > 0.05) { if (this.settings.reducedMotion || d > 30) other.placeAt(spot); else other.hopTo(spot, 0.6, 0.3); }
-      other.setMood(this.balls[i].holed ? 'wait' : 'idle');
+      other.setMood(done ? 'wait' : 'idle');
       other.setSwing(0);
-      other.setLabel(other.palette.label, this.balls[i].holed ? (this.hole.cutscene === 'elevator' ? 'WAITING' : 'FINISHED ✓') : 'WATCHING', this.balls[i].holed ? 'done' : 'normal');
+      const p = this.party[i];
+      other.setLabel(other.palette.label, m.dnf[i] ? 'DEPARTED' : done ? (this.hole.cutscene === 'elevator' ? 'WAITING' : 'FINISHED ✓') : p.name, done || m.dnf[i] ? 'done' : 'normal');
     });
-    g.setLabel(g.palette.label, 'UP', 'normal');
+    g.setLabel(g.palette.label, `${this.party[player].name} · UP`, 'normal');
     this.cam.mode = 'address';
     this.preview.key = '';
     this.turnLock = true;
-    this.after(first ? 0.1 : 0.45, () => { this.turnLock = false; }, 'turnlock');
+    this.after(first ? 0.1 : 0.45, () => { this.turnLock = false; this._broadcast(true); }, 'turnlock');
     this.audio.turn();
-    const pal = PLAYERS[player];
+    const pick = K.onTurn(this.perks, m.holeIndex, player);
+    if (pick) this._revealPerk(pick, player);
+    const p = this.party[player];
     const strokes = M.holeTotal(m.scores[player][m.holeIndex]);
-    this._toast(`${pal.label} · ${pal.name.toUpperCase()} IS UP`, `Stroke ${strokes + 1} · ${clubById(this.clubs[player]).name} suggested`);
+    this._toast(`${p.name.toUpperCase()} IS UP`, `Stroke ${strokes + 1} · ${clubById(this.clubs[player]).name} suggested`);
+    this._checkConnections();
     this._syncHud(true);
+    this._broadcast(true);
+  }
+
+  _growBall(player) {
+    const b = this.balls[player];
+    const r = K.BIG_BALL_RADIUS;
+    const lift = (q) => [q[0], groundHeight(this.world, q[0], q[2], q[1] + 0.5) + r, q[2]];
+    let p = lift(b.p);
+    if (!Number.isFinite(p[1]) || insideSolid(this.world, p, 0.001)) {
+      // Tight lie: grow at the nearest safe spot, penalty-free and announced.
+      let found = null;
+      for (let ring = 1; ring <= 8 && !found; ring += 1) {
+        for (let k = 0; k < 12 && !found; k += 1) {
+          const a = (k / 12) * Math.PI * 2;
+          const q = lift([b.p[0] + Math.cos(a) * ring * 0.08, b.p[1], b.p[2] + Math.sin(a) * ring * 0.08]);
+          if (Number.isFinite(q[1]) && !insideSolid(this.world, q, 0.001)) found = q;
+        }
+      }
+      if (found) { p = found; this._toast('PAPER JAM ADJUSTMENT', 'Ball moved slightly so it fits. No penalty.'); }
+      else p = [b.p[0], b.p[1] + (r - b.radius), b.p[2]];
+    }
+    b.p = p;
+    b.safe = [...p];
+    b.radius = r;
   }
 
   _selectClub(id, manual = false) {
     const p = this.match?.activePlayer ?? 0;
+    if (!this.clubs) return;
     this.clubs[p] = id;
     if (manual) this.manualClub[p] = true;
-    this.golfers[p].setClub(id);
+    this.golfers[p]?.setClub(id);
     this.preview.key = '';
     this.audio.ui();
     this._syncHud(true);
+    this._broadcast();
+    this._orientStep('club');
   }
 
   _cycleClub(dir) {
@@ -805,26 +1035,79 @@ export class DeskGolfGame {
     this._selectClub(GOLF_CLUBS[(i + dir + GOLF_CLUBS.length) % GOLF_CLUBS.length].id, true);
   }
 
-  _togglePractice() {
+  _togglePractice(force) {
     if (!this._canAim()) return;
-    this.practice = !this.practice;
+    this.practice = force === undefined ? !this.practice : Boolean(force);
     this.audio.ui();
-    this._toast(this.practice ? 'PRACTICE SWING ON' : 'LIVE SHOT', this.practice ? 'Same swing, the ball will not move. P to go live.' : 'Your next swing counts.');
+    this._toast(this.practice ? 'PRACTICE SWING ON' : 'LIVE SHOT', this.practice ? 'Same swing, the ball will not move.' : 'Your next swing counts.');
     this._syncHud(true);
+    this._broadcast();
   }
 
-  _toggleOverview() {
+  _toggleOverview(force) {
     if (!this.match || this.match.phase !== 'aim' || S.swingActive(this.swing)) return;
-    this.overview = !this.overview;
+    this.overview = force === undefined ? !this.overview : Boolean(force);
     this.cam.mode = this.overview ? 'overview' : 'address';
+    if (this.overview) this._orientStep('slope');
     this._syncHud(true);
+    this._broadcast();
+  }
+
+  _toggleGrid(force) {
+    this.grid = force === undefined ? !this.grid : Boolean(force);
+    if (this.grid) { this._drawGrid(); this._orientStep('slope'); } else this._clearGrid();
+    this._syncHud(true);
+    this._broadcast();
+  }
+
+  /** Green-reading grid: downhill arrows around the ball and the target. */
+  _drawGrid() {
+    this._clearGrid();
+    if (!this.match) return;
+    const b = this.balls[this.match.activePlayer];
+    const gp = this.hole.goalPoint;
+    const cx = (b.p[0] + gp.x) / 2, cz = (b.p[2] + gp.z) / 2;
+    const span = Math.min(14, Math.hypot(gp.x - b.p[0], gp.z - b.p[2]) / 2 + 3);
+    const top = Math.max(b.p[1], gp.y) + 1;
+    const H = (x, z) => groundHeight(this.world, x, z, top);
+    const mat = new THREE.LineBasicMaterial({ color: 0x2a2b3d, transparent: true, opacity: 0.75, depthTest: false });
+    const pts = [];
+    const step = span / 5;
+    for (let x = -span; x <= span + 1e-6; x += step) {
+      for (let z = -span; z <= span + 1e-6; z += step) {
+        const px = cx + x, pz = cz + z;
+        const h0 = H(px, pz);
+        if (!Number.isFinite(h0)) continue;
+        const e = 0.15;
+        const gx = (H(px + e, pz) - H(px - e, pz)) / (2 * e);
+        const gz = (H(px, pz + e) - H(px, pz - e)) / (2 * e);
+        if (!Number.isFinite(gx) || !Number.isFinite(gz) || Math.abs(gx) > 2 || Math.abs(gz) > 2) continue;
+        const s = Math.hypot(gx, gz);
+        const y = h0 + 0.03;
+        if (s < 0.01) { pts.push(new THREE.Vector3(px - 0.08, y, pz), new THREE.Vector3(px + 0.08, y, pz)); continue; }
+        const L = Math.min(0.9, 0.25 + s * 3);
+        const dx = (-gx / s) * L, dz = (-gz / s) * L;
+        const ex = px + dx, ez = pz + dz;
+        pts.push(new THREE.Vector3(px, y, pz), new THREE.Vector3(ex, y, ez));
+        pts.push(new THREE.Vector3(ex, y, ez), new THREE.Vector3(ex - dx * 0.3 + dz * 0.2, y, ez - dz * 0.3 - dx * 0.2));
+        pts.push(new THREE.Vector3(ex, y, ez), new THREE.Vector3(ex - dx * 0.3 - dz * 0.2, y, ez - dz * 0.3 + dx * 0.2));
+      }
+    }
+    if (!pts.length) return;
+    const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat);
+    lines.renderOrder = 22;
+    this.gridGroup.add(lines);
+  }
+
+  _clearGrid() {
+    for (const o of [...this.gridGroup.children]) { this.gridGroup.remove(o); o.geometry?.dispose(); o.material?.dispose(); }
   }
 
   _toggleCard(force) {
     const el = this.el['golf-card'];
     if (!el) return;
     const show = force === undefined ? el.hidden : force;
-    if (show) { this._renderCard(); el.hidden = false; this.onBlur(); el.querySelector('button')?.focus(); }
+    if (show && this.match) { this._renderCard(); el.hidden = false; this.onBlur(); el.querySelector('button')?.focus(); }
     else el.hidden = true;
   }
 
@@ -836,20 +1119,159 @@ export class DeskGolfGame {
     if (show) { this.onBlur(); this.el['golf-vol']?.focus(); }
   }
 
+  /* ── phones ────────────────────────────────────────────────────────────── */
+
+  _playerForSeat(seat) {
+    return this.party.findIndex((p) => p.seat === seat);
+  }
+
+  /** A validated, de-duplicated input from a phone seat. */
+  _onRemoteInput(msg) {
+    const { seat, seq, kind } = msg;
+    const pi = this._playerForSeat(seat);
+    const ack = (ok, reason = null, extra = {}) => this.room.ack(seat, seq, ok, reason, extra);
+    if (kind === 'emote') {
+      if (this.mutedSeats.has(seat)) { ack(false, 'muted'); return; }
+      this._sticker(seat, msg.id);
+      ack(true);
+      return;
+    }
+    if (kind === 'skip' || kind === 'continue') {
+      // Scenes and cutaways are host-controlled (the shared display); phones only watch.
+      ack(false, 'host-only');
+      return;
+    }
+    if (kind === 'mode') { ack(true); return; }
+    if (pi < 0) { ack(false, 'not-in-round'); return; }
+    const m = this.match;
+    const mine = m && m.activePlayer === pi && m.phase === 'aim';
+    if (!mine) { ack(false, m ? 'not-your-turn' : 'no-round'); return; }
+    switch (kind) {
+      case 'aim':
+        if (!this._canAim()) { ack(false, 'busy'); return; }
+        this.aims[pi] = relativeBearing(this.aims[pi] + msg.delta, 0);
+        this.preview.key = '';
+        this._orientStep('aim', Math.abs(msg.delta));
+        ack(true);
+        break;
+      case 'club':
+        if (!this._canAim()) { ack(false, 'busy'); return; }
+        this._selectClub(msg.club, true); ack(true); break;
+      case 'practice': this._togglePractice(msg.on); ack(true); break;
+      case 'overview': this._toggleOverview(msg.on); ack(true); break;
+      case 'grid': this._toggleGrid(msg.on); ack(true); break;
+      case 'arm':
+        this.remoteArmed = true;
+        this.cam.mode = 'swing';
+        this.audio.arm();
+        ack(true);
+        break;
+      case 'pose':
+        // A rate-limited backswing preview from the phone: pose only, never physics.
+        if (this._canSwing()) this.remotePose = { backswing: msg.backswing, at: this.time };
+        ack(true);
+        break;
+      case 'cancel':
+        this.remoteArmed = false;
+        this.remotePose = null;
+        this._cancelled('cancelled on the phone');
+        ack(true);
+        break;
+      case 'swing': {
+        if (msg.turn !== null && msg.turn !== undefined && msg.turn !== m.turn) { ack(false, 'stale-turn'); return; }
+        if (msg.hole !== null && msg.hole !== undefined && msg.hole !== m.holeIndex) { ack(false, 'stale-hole'); return; }
+        if (!this._canSwing()) { ack(false, 'busy'); return; }
+        this.practice = Boolean(msg.practice);
+        const r = S.phoneSwing(this.swing, msg.power);
+        if (!r.commit) { ack(false, 'busy'); return; }
+        r.commit.accuracy = msg.accuracy;
+        r.commit.source = msg.source;
+        this._swingStarted();
+        if (this.remotePose) this.golfers[pi].setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[pi]]);
+        this.remotePose = null;
+        this.remoteArmed = false;
+        const spec = this._commit(r.commit);
+        ack(true, null, { shotId: spec?.shotId || null, practice: this.practice });
+        break;
+      }
+      default: ack(false, 'unknown');
+    }
+    this._broadcast();
+  }
+
+  /** Spectator stickers: a small reserved corner, short-lived, rate limited per seat. */
+  _sticker(seat, id) {
+    const el = this.el['golf-stickers'];
+    const e = EMOTES.find((x) => x.id === id);
+    if (!el || !e) return;
+    const p = this.party.find((x) => x.seat === seat) || (this.roster.seats || []).map((x) => ({ ...x, slot: x.seat })).find((x) => x.seat === seat);
+    const node = document.createElement('div');
+    node.className = 'g-sticker';
+    node.innerHTML = `${swatch(p?.look ?? seat, String((p?.slot ?? seat) + 1))}<b>${esc(e.text)}</b><small>${esc(p?.name || '')}</small>`;
+    el.append(node);
+    while (el.children.length > 4) el.firstChild.remove();
+    this.audio.sticker();
+    setTimeout(() => node.remove(), 2600);
+  }
+
+  /** The active golfer's phone dropped: cancel any gesture and open a visible reconnect window. */
+  _checkConnections() {
+    const m = this.match;
+    if (!m || m.phase !== 'aim' || this.view !== 'match') { this._hideWaiting(); return; }
+    const p = this.party[m.activePlayer];
+    if (!p || p.source !== 'phone' || this.hostAssist === m.turn) { this._hideWaiting(); return; }
+    const seat = (this.roster.seats || []).find((s) => s.seat === p.seat);
+    if (seat && seat.connected) { this._hideWaiting(); return; }
+    if (S.swingActive(this.swing)) { S.cancel(this.swing, 'controller dropped'); this._cancelled('controller dropped'); }
+    this.waiting = { player: m.activePlayer, overdue: Boolean(seat?.overdue || !seat) };
+    const el = this.el['golf-wait'];
+    if (!el) return;
+    el.hidden = false;
+    el.innerHTML = `<div class="gs-sheet" role="alertdialog" aria-labelledby="gw-t"><h2 id="gw-t">Waiting for ${esc(p.name)}…</h2>
+      <p>Their controller disconnected. They can rejoin with the same name or reopen the link on their phone; their seat and score are held.</p>
+      <div class="gc-actions"><button type="button" class="gc-btn" data-act="wait">Keep waiting</button>
+      <button type="button" class="gc-btn${this.waiting.overdue ? ' primary' : ''}" data-act="dnf">Mark departed (DNF)</button>
+      <button type="button" class="gc-btn" data-act="local">Play this turn on this screen</button></div></div>`;
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (!a || !this.waiting) return;
+      if (a === 'dnf') {
+        const who = this.waiting.player;
+        const r = M.markDnf(this.match, who);
+        this._hideWaiting();
+        if (r.ok) {
+          this._toast(`${this.party[who].name.toUpperCase()} DEPARTED`, 'Score to date kept · not placed');
+          if (r.holeComplete || this.match.phase === 'holeResult') this._holeComplete();
+          else this._startTurn(this.match.activePlayer);
+        }
+      } else if (a === 'local') {
+        this.hostAssist = m.turn;
+        this._hideWaiting();
+        this._toast('HOST ASSIST', 'Swing this turn with the mouse or Space');
+      } else this._toast('WAITING', `Holding ${p.name}'s seat`);
+    };
+  }
+
+  _hideWaiting() {
+    this.waiting = null;
+    if (this.el['golf-wait']) this.el['golf-wait'].hidden = true;
+  }
+
   /* ── the swing ─────────────────────────────────────────────────────────── */
 
   _swingStarted() {
     this.cam.mode = 'swing';
     this._syncHud(true);
+    this._broadcast();
   }
 
   _cancelled(reason) {
-    // No stroke, no ball movement: the golfer simply settles back to address.
     this.cancelFlash = { reason, t: 0.9 };
     if (this.match && this.golfers[this.match.activePlayer]) this.golfers[this.match.activePlayer].setSwing(0);
     S.release(this.swing);
     if (this.cam.mode === 'swing') this.cam.mode = 'address';
     this._syncHud(true);
+    this._broadcast();
   }
 
   /** The downswing crossed its commitment threshold: freeze the shot. */
@@ -862,18 +1284,23 @@ export class DeskGolfGame {
       this.strokeAnim = { practice: true, club, power: swingSpec.power, theta0, t: 0, phase: 'down', player, accuracy: swingSpec.accuracy };
       this._windUp(this.strokeAnim, swingSpec);
       this.audio.whoosh(swingSpec.power);
-      return;
+      this._orientStep('practice');
+      return null;
     }
     const res = M.commitShot(m, { player, aim: this.aims[player], club, power: swingSpec.power, accuracy: swingSpec.accuracy, holeIndex: m.holeIndex, turn: m.turn });
-    if (!res.ok) { S.release(this.swing); this._cancelled(res.reason); return; }
+    if (!res.ok) { S.release(this.swing); this._cancelled(res.reason); return null; }
     this.balls[player].safe = [...this.balls[player].p];
+    // The turn toast has done its job; keep the flight view clear.
+    clearTimeout(this.toastTimer); this.el['golf-toast']?.classList.remove('show');
     this.strokeAnim = { practice: false, spec: res.spec, club, power: swingSpec.power, theta0, t: 0, phase: 'down', player, accuracy: swingSpec.accuracy, impacted: false };
     this._windUp(this.strokeAnim, swingSpec);
     this.lastInput = swingSpec;
     this.audio.whoosh(swingSpec.power);
+    this._broadcast(true);
+    return res.spec;
   }
 
-  /** Gestures that arrive finished (a phone flick) still show a real backswing first. */
+  /** Gestures that arrive finished (a phone swing) still show a real backswing first. */
   _windUp(a, swingSpec) {
     const want = -Math.min(1.12, swingSpec.power) * THETA_MAX[a.club];
     if (a.theta0 > want * 0.5) { a.phase = 'back'; a.backFrom = a.theta0; a.theta0 = want; }
@@ -896,7 +1323,7 @@ export class DeskGolfGame {
       if (u >= 1) {
         a.phase = 'follow'; a.t = 0;
         if (!a.practice) this._impact(a);
-        else { this.audio.rustle(0.4); }
+        else this.audio.rustle(0.4);
       }
     } else if (a.phase === 'follow') {
       const target = a.club === 'putter' ? 0.15 + FOLLOW.putter * Math.min(1, a.power) : FOLLOW[a.club] * (0.75 + 0.25 * Math.min(1, a.power));
@@ -913,6 +1340,7 @@ export class DeskGolfGame {
           this.cam.mode = 'address';
           this._toast('PRACTICE', `${Math.round(a.power * 100)}% power${Math.abs(a.accuracy) > 0.05 ? (a.accuracy > 0 ? ' · pushed right' : ' · pulled left') : ' · on line'} · ball untouched`);
           this._syncHud(true);
+          this._broadcast(true);
         }
       } else if (a.t > 0.2 && !this.sim?.moving) {
         g.setSwing(g.theta * 0.92);
@@ -925,34 +1353,41 @@ export class DeskGolfGame {
     if (a.impacted) return;
     a.impacted = true;
     const r = M.impact(this.match, a.spec.shotId);
-    // The stroke is counted exactly once by the match. If that impact already
-    // arrived by another path, still launch the ball once so the shot cannot hang.
     const already = !r.ok && r.reason === 'duplicate' && this.match.pending?.shotId === a.spec.shotId && !this.sim;
     if (!r.ok && !already) return;
     const b = this.balls[a.player];
     const club = clubById(a.spec.club);
-    this.sim = createBall(b.p);
+    const mods = K.shotModifiers(this.perks, this.match.holeIndex, a.player);
+    if (mods.radius && b.radius !== mods.radius) this._growBall(a.player);
+    this.sim = createBall(b.p, { radius: b.radius });
     this.sim.shotId = a.spec.shotId;
     this.sim.player = a.player;
-    strike(this.sim, launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy));
+    const trig = K.liveTrigger(this.perks);
+    this.world.triggers = trig ? [trig] : [];
+    strike(this.sim, launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy, { mult: mods.powerMult }), { bite: club.bite || 1 });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
-    this.socket?.emit('feedback', { type: 'hit', target: a.player });
     this.shotStartedAt = this.time;
-    this.followSince = this.time;
     this.cam.heading.set(Math.sin(a.spec.aim), -Math.cos(a.spec.aim));
     this.after(club.id === 'putter' ? 0.15 : 0.32, () => { if (this.sim) this.cam.mode = 'follow'; }, 'follow');
     if (Math.abs(a.spec.accuracy) > 0.05) this.mishit = { side: a.spec.accuracy > 0 ? 'right' : 'left', amount: Math.abs(a.spec.accuracy), t: 2.2 };
+    if (this.view === 'orientation' && a.spec.club === 'putter' && a.spec.power < 0.6) this._orientStep('putt');
     this._syncHud(true);
+    this._broadcast(true);
   }
 
   _updateBall(dt) {
     const sim = this.sim;
     const { outcome, alpha } = advance(this.world, sim, dt);
-    // Sound follows real contact events only.
     for (const ev of sim.events.splice(0)) {
-      if (ev.type === 'impact') this.audio.impact(SURFACES[ev.surface]?.sound || 'soft', ev.strength);
+      if (ev.type === 'impact') {
+        this.audio.impact(SURFACES[ev.surface]?.sound || 'soft', ev.strength);
+        if (ev.n && Math.abs(ev.n[1]) < 0.4 && ev.strength > 2) this.audio.wallTap();
+      } else if (ev.type === 'trigger') {
+        this._onPerkTrigger(ev, sim);
+      }
     }
+    if (!this.sim) return;
     const speed = Math.hypot(sim.v[0], sim.v[1], sim.v[2]);
     this.audio.roll(sim.grounded ? speed : 0, SURFACES[sim.surface]?.sound);
     const b = this.balls[sim.player];
@@ -962,6 +1397,13 @@ export class DeskGolfGame {
       sim.prev[2] + (sim.p[2] - sim.prev[2]) * alpha,
     ];
     b.spin = (b.spin || 0) + speed * dt * 8;
+    // A lip-out reads as a lip-out: the ball dipped into the mouth and came back out.
+    const goal = this.hole.goal;
+    if (goal.type === 'cup') {
+      const d = Math.hypot(sim.p[0] - goal.x, sim.p[2] - goal.z);
+      if (d < goal.r && sim.p[1] < goal.y + sim.r * 0.6) sim.dipped = true;
+      if (sim.dipped && d > goal.r + sim.r && !sim.lipCalled) { sim.lipCalled = true; this._callout('lipOut'); }
+    }
     if (outcome) this._onOutcome(outcome);
   }
 
@@ -974,13 +1416,17 @@ export class DeskGolfGame {
     const b = this.balls[player];
     const g = this.golfers[player];
     const shotId = sim.shotId;
+    const start = [...b.safe];
     this.sim = null;
+    this.world.triggers = [];
     b.p = [...o.at];
     let beat = 1.0;
     if (o.type === 'holed') {
       b.holed = true;
-      const dropTo = this.hole.goal.type === 'cup' ? this.hole.goal.y - 0.1 : b.p[1];
-      b.drop = { from: [...b.p], to: [this.hole.goal.type === 'cup' ? this.hole.goal.x : b.p[0], dropTo, this.hole.goal.type === 'cup' ? this.hole.goal.z : b.p[2]], t: 0 };
+      const goal = this.hole.goal;
+      const cup = this.world.cups.find((c) => c.goal);
+      const depth = cup?.depth || 0.3;
+      b.drop = { from: [...b.p], to: [goal.x ?? b.p[0], (goal.y ?? b.p[1]) - depth + b.radius, goal.z ?? b.p[2]], t: 0 };
       this.audio.cup();
       beat = 1.8;
     } else if (o.type === 'rest') {
@@ -990,19 +1436,27 @@ export class DeskGolfGame {
     }
     const res = M.resolveShot(this.match, shotId, o);
     if (!res.ok) return;
-    const cell = this.match.scores[player][this.match.holeIndex];
-    const pal = PLAYERS[player];
+    const m = this.match;
+    const cell = m.scores[player][m.holeIndex];
+    const p = this.party[player];
+    // A perk's effect begins after the claiming shot settles (and never leaks past the hole).
+    const fx = K.onShotSettled(this.perks, { holeIndex: m.holeIndex, shotId, holeComplete: res.holeComplete });
     if (o.type === 'holed') {
       const total = M.holeTotal(cell);
       const name = scoreName(total, this.hole.par);
-      const good = total <= this.hole.par;
-      g.setMood(good ? 'cheer' : 'idle');
+      g.setMood(total <= this.hole.par ? 'cheer' : 'idle');
       this.audio.celebrate(total === 1 || total <= this.hole.par - 1);
-      this._toast(`${pal.label} ${name}`, `${total} on a par ${this.hole.par}${res.holeComplete ? '' : ` · ${PLAYERS[1 - player].label} keeps playing`}`);
+      if (total === 1) { this.events[player].holeInOnes += 1; this._callout('holeInOne', p); }
+      else if (total < this.hole.par) this._callout('underPar', p);
+      else if (Math.hypot(o.at[0] - start[0], o.at[2] - start[2]) > 8) this._callout('longPutt', p);
+      if (this.hole.cutscene === 'elevator') this.events[player].elevatorFinish = true;
+      const others = m.scores.filter((row, i) => !row[m.holeIndex].done && !m.dnf[i]).length;
+      this._toast(`${p.name.toUpperCase()} · ${name}`, `${total} on a par ${this.hole.par}${others ? ` · ${others} still playing` : ''}`);
       this.cam.mode = 'result';
     } else if (o.type === 'hazard' || o.type === 'oob') {
       g.setMood('oops');
       this.audio.penalty();
+      this._callout(/coffee|spill/i.test(o.label || '') ? 'coffee' : 'hazard', p);
       this._toast(`PENALTY +1 · ${o.type === 'oob' ? 'OUT OF BOUNDS' : (o.label || 'HAZARD').toUpperCase()}`, 'Back to the last safe lie');
       this.after(0.9, () => { b.p = [...b.safe]; b.lie = this._surfaceUnder(b.p); }, `restore:${shotId}`);
     } else if (o.type === 'fault') {
@@ -1010,34 +1464,48 @@ export class DeskGolfGame {
       this.after(0.6, () => { b.p = [...b.safe]; b.lie = this._surfaceUnder(b.p); }, `restore:${shotId}`);
     } else {
       const d = Math.hypot(this.hole.goalPoint.x - b.p[0], this.hole.goalPoint.z - b.p[2]);
-      if (d < 1.2) g.setMood('cheer'); else if (b.p[1] < this.hole.goalPoint.y - 0.1 && d < 6) g.setMood('oops');
+      if (d < 1.2) g.setMood('cheer');
       this.cam.mode = 'watch';
     }
-    this.after(beat, () => this._afterShot(res), `after:${shotId}`);
+    if (res.pickedUp) {
+      this._callout('pickup', p);
+      this._toast(`${p.name.toUpperCase()} PICKS UP`, `Pickup cap: par + ${m.pickupOver} = ${M.pickupCap(m)}`);
+      b.holed = true;
+      b.visible = false;
+    }
+    if (fx && fx.effect !== 'none') this._applyPerkEffect(fx);
+    this.after(beat + (fx?.effect === 'everything-is-fine' ? 0.4 : 0), () => this._afterShot(res), `after:${shotId}`);
     this._syncHud(true);
+    this._broadcast(true);
+    this._snapshot();
   }
 
   _afterShot(res) {
+    if (this.fine && !this.fine.done) { this.after(0.3, () => this._afterShot(res), 'after-fine'); return; }
     this.strokeAnim = null;
     S.release(this.swing);
     for (const g of this.golfers) if (g.mood !== 'wait') g.setMood('idle');
-    if (res.holeComplete) { this._holeComplete(); return; }
-    this._startTurn(res.next);
+    if (res.holeComplete || this.match.phase === 'holeResult') { this._holeComplete(); return; }
+    this._startTurn(this.match.activePlayer);
   }
 
   _holeComplete() {
-    const r = M.completeHole(this.match, this.hole.index);
+    const m = this.match;
+    if (this.view === 'orientation') { this._finishOrientationHole(); return; }
+    const r = M.completeHole(m, m.holeIndex);
     if (!r.ok) return;
+    const { expired } = K.endHole(this.perks, m.holeIndex);
+    if (expired) this._toast('PERK EXPIRED', 'Nobody claimed it this hole');
+    this._clearPerkFx();
     const h = this.hole;
-    const lines = r.totals.map((t, i) => `${PLAYERS[i].label} ${t} · ${scoreName(t, h.par)}`);
-    this._banner(`HOLE ${h.number} COMPLETE`, h.name, lines.join('   ·   '));
+    const lines = r.totals.map((t, i) => `${this.party[i].name} ${m.dnf[i] ? 'DNF' : `${t}${m.scores[i][m.holeIndex].pickedUp ? ' (pickup)' : ''}`}`);
+    this._banner(`HOLE ${m.holeIndex + 1} COMPLETE`, h.name, lines.join('  ·  '));
     this.cam.mode = 'result';
     this._syncHud(true);
-    if (r.scene === 'elevator') {
-      this.after(2.4, () => { this._hideBanner(); this._startElevator(); }, `scene:${h.index}`);
-    } else {
-      this.after(2.6, () => { this._hideBanner(); this._advance(); }, `advance:${h.index}`);
-    }
+    this._broadcast(true);
+    this._snapshot();
+    if (r.scene === 'elevator') this.after(2.4, () => { this._hideBanner(); this._startElevator(); }, `scene:${m.holeIndex}`);
+    else this.after(2.6, () => { this._hideBanner(); this._advance(); }, `advance:${m.holeIndex}`);
   }
 
   _advance() {
@@ -1045,42 +1513,300 @@ export class DeskGolfGame {
     const r = M.advanceHole(this.match, from);
     if (!r.ok) return;
     if (r.matchOver) { this._matchOver(r.result); return; }
-    // The elevator already brought hole 5 into view.
-    if (this.hole.index === r.holeIndex) { const b = M.beginHole(this.match, r.holeIndex); if (b.ok) this._startTurn(b.active, true); return; }
-    this._transitionTo(r.holeIndex);
+    const next = this.holeList[r.holeIndex];
+    // The elevator already brought the next floor into view.
+    if (this.sceneLoadedHole === next) {
+      this.sceneLoadedHole = null;
+      const b = M.beginHole(this.match, r.holeIndex);
+      if (b.ok) {
+        K.planHole(this.perks, r.holeIndex, this.hole, this.party.map((_, i) => i).filter((i) => !this.match.dnf[i]));
+        this._startTurn(b.active, true);
+      }
+      return;
+    }
+    this._transitionTo(next);
   }
 
   _startElevator() {
-    const s = M.startScene(this.match, this.hole.index);
+    const m = this.match;
+    const s = M.startScene(m, m.holeIndex);
     if (!s.ok) return;
-    this.scene_ = new ElevatorScene(this);
+    // Nothing to ride to (the last hole of a round)? End the scene at once.
+    if (this.holeList[m.holeIndex + 1] === undefined) { M.endScene(m, m.holeIndex, 'skipped'); this._advance(); return; }
+    const live = this.party.map((_, i) => i).filter((i) => !m.dnf[i]);
+    const strokes = live.map((i) => M.holeTotal(m.scores[i][m.holeIndex]));
+    let script;
+    if (live.length <= 1) {
+      script = { speakers: [live[0] ?? 0, null], lines: { solo: SOLO_ELEVATOR.line, display: SOLO_ELEVATOR.display } };
+    } else {
+      // A changing speaker pair: rotate who talks with the match seed.
+      const k = K.seedFrom(m.matchId) % live.length;
+      const ex = this.lines.elevator({ strokes });
+      script = { speakers: [live[k], live[(k + 1) % live.length]], lines: { a: ex.a, b: ex.b } };
+    }
+    // One authoritative choice, shared with every phone.
+    this.room.event({ id: `${m.matchId}:elevator`, type: 'scene', scene: 'elevator', speakers: script.speakers.map((i) => (i === null ? null : this.party[i]?.name)), lines: script.lines });
+    this.scene_ = new ElevatorScene(this, script);
+    this._broadcast(true);
     this.scene_.start(() => {
-      // Natural end and Skip both land here once (the scene guards itself too).
       const how = this.scene_?.skipped ? 'skipped' : 'played';
-      const e = M.endScene(this.match, 3, how);
+      const e = M.endScene(this.match, this.match.holeIndex, how);
       this.scene_?.dispose();
       this.scene_ = null;
       if (e.ok) this._advance();
     });
   }
 
+  flashFloorDisplay(text) { this._banner('FLOOR DISPLAY', text, ''); this.after(1.6, () => this._hideBanner(), 'floor-flash'); }
+
+  broadcastCaption(who, text, playerIndex) {
+    this.room.event({ id: `${this.match?.matchId}:cap:${who}:${text}`, type: 'caption', who, text, seat: playerIndex === null || playerIndex === undefined ? null : (this.party[playerIndex]?.seat ?? null) });
+  }
+
   _matchOver(result) {
     this.cam.mode = 'result';
     this.golfers.forEach((g, i) => {
-      const won = result.winner === i || result.draw;
-      g.setMood(won ? 'cheer' : 'oops');
-      g.setLabel(g.palette.label, result.draw ? 'DRAW' : (result.winner === i ? 'WINNER' : 'GOOD GAME'), result.winner === i ? 'done' : 'normal');
+      const t = result.totals[i];
+      g.setMood(t.place === 1 ? 'cheer' : t.dnf ? 'idle' : 'oops');
+      const ord = t.place ? `${t.tied ? 'T' : ''}${t.place}${['th', 'st', 'nd', 'rd'][t.place % 10 > 3 || [11, 12, 13].includes(t.place) ? 0 : t.place % 10] || 'th'}` : '';
+      g.setLabel(g.palette.label, t.dnf ? 'DNF' : t.place === 1 ? (t.tied ? 'TIED FOR FIRST' : 'WINNER') : ord, t.place === 1 ? 'done' : 'normal');
     });
     this.audio.celebrate(true);
+    this.reviewPage = 0;
+    this._callout('roundComplete');
     this._toggleCard(true);
-    if (!this.reported) {
-      this.reported = true;
-      this.onEnd?.({
-        players: result.totals.map((t, i) => ({ label: PLAYERS[i].label, name: PLAYERS[i].name, strokes: t.strokes, relative: t.relative })),
-        par: result.par, winner: result.winner, draw: result.draw, holes: HOLE_COUNT,
-        duration: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000),
-      });
+    this._reportResult(true);
+    this._broadcast(true);
+    this._snapshot(true);
+  }
+
+  /** Authoritative results to the server (idempotent there) and the shell. */
+  _reportResult(completed) {
+    if (this.reported || !this.match || this.view === 'orientation') return;
+    this.reported = true;
+    const m = this.match;
+    const res = M.matchResult(m);
+    const players = this.party.map((p, i) => ({
+      seat: p.seat, name: p.name, total: res.totals[i].strokes, relative: res.totals[i].relative,
+      place: res.totals[i].place, tied: res.totals[i].tied, dnf: res.totals[i].dnf,
+      holes: m.scores[i].map((c, hi) => ({ id: m.holes[hi].id, par: m.holes[hi].par, strokes: c.shotsTaken, penalties: c.penaltyStrokes, pickedUp: c.pickedUp, done: c.done })),
+      events: this.events[i],
+    }));
+    const phones = players.filter((p) => p.seat !== null);
+    if (phones.length) this.room.result({ matchId: m.matchId, length: m.holes.length, completed, players: phones });
+    this.onEnd?.({
+      players: players.map((p) => ({ seat: p.seat, name: p.name, strokes: p.total, relative: p.relative, place: p.place, tied: p.tied, dnf: p.dnf })),
+      par: res.par, winner: res.winner, draw: res.draw, holes: m.holes.length, completed,
+      duration: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000),
+    });
+  }
+
+  /* ── Office Perks ──────────────────────────────────────────────────────── */
+
+  _revealPerk(pick, player) {
+    const def = pick && K.PERK_DEFS.find((d) => d.id === pick.perkId);
+    if (!def) return;
+    this.perkFx?.dispose();
+    this.perkFx = new PerkPickup(this.scene, { perkId: pick.perkId, at: pick.at });
+    this.audio.perk();
+    const name = this.party[player]?.name || 'Someone';
+    this._banner('OFFICE PERK SPOTTED', def.name, `${name} has the first chance · it stays until someone hits it · expires at the end of the hole`);
+    this.after(2.2, () => this._hideBanner(), 'perk-banner');
+    this.room.event({ id: `${this.match.matchId}:perk:${this.match.holeIndex}:spawn`, type: 'perk-spawn', perk: def.name, text: `${def.name} pickup is out — ${name} has the first chance`, seat: this.party[player]?.seat ?? null });
+  }
+
+  _onPerkTrigger(ev, sim) {
+    const m = this.match;
+    const r = K.claim(this.perks, { holeIndex: m.holeIndex, player: sim.player, shotId: sim.shotId, triggerId: ev.id });
+    if (!r.ok) return;
+    this.perkFx?.claim();
+    this.audio.perk();
+    const p = this.party[sim.player];
+    this.events[sim.player].perks.push(r.perk.id);
+    const line = this.lines.callout('perk') || '';
+    this._banner(`${r.perk.name.toUpperCase()} — CLAIMED`, `${p.name} collected it`, `${r.perk.affects}. Ends at the end of this hole. ${line}`);
+    this.after(2.8, () => this._hideBanner(), 'perk-claim');
+    this.room.event({ id: `${m.matchId}:perk:${m.holeIndex}:claim`, type: 'perk-claim', perk: r.perk.name, who: p.name, seat: p.seat, text: `${p.name} claimed ${r.perk.name}: ${r.perk.affects}.` });
+  }
+
+  _applyPerkEffect(fx) {
+    const p = this.party[fx.player];
+    if (fx.effect === 'double-overtime') this._toast('DOUBLE OVERTIME', '2× power for everyone this hole · tap putts stay gentle');
+    else if (fx.effect === 'paper-jam') this._toast('PAPER JAM', `${p.name}'s ball grows from their next shot`);
+    else if (fx.effect === 'everything-is-fine') {
+      this.fine = new FineCutaway($('view-golf'), { reduced: this.settings.reducedMotion });
+      if (this.el['golf-skip']) { this.el['golf-skip'].hidden = false; this.el['golf-skip'].textContent = 'Skip ▸'; }
+      const anchors = [...(this.hole.fireAnchors || []), ...this._fireNearPlay()];
+      try {
+        this.fire = typeof Art.buildFire === 'function' ? Art.buildFire(this.kit, anchors, { reduced: this.settings.reducedMotion, scale: 1.6 }) : null;
+        if (this.fire?.group && !this.fire.group.parent) this.scene.add(this.fire.group);
+      } catch { this.fire = null; }
+      if (!this.fire) this.fire = simpleFire(this.scene, anchors, { reduced: this.settings.reducedMotion });
+      this.fireLevel = 0;
     }
+    this._broadcast(true);
+  }
+
+  /**
+   * Course fire anchors dress the room, but many sit behind walls from the play camera.
+   * Add flames the golfers can actually see: either side of each remaining golfer's aim
+   * line, dropped onto the surface below (skipped where the ray lands on a wall top or
+   * finds nothing). Purely decorative: no collider, no effect on play.
+   */
+  _fireNearPlay() {
+    if (!this.art?.group || !this.match) return [];
+    const m = this.match;
+    const ray = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const out = [];
+    // Golfers still playing this hole, in turn order: their address views are what the screen shows next.
+    const live = this.balls.map((b, i) => i).filter((i) => !m.scores[i]?.[m.holeIndex]?.done && !m.dnf?.[i]);
+    for (const i of live) {
+      const b = this.balls[i];
+      // The default aim is what this golfer's next turn opens with (their last aim may point anywhere).
+      const v = aimVector(this._defaultAim(b));
+      const sx = -v.z, sz = v.x;
+      for (const [ahead, side] of [[7, 3], [7, -3], [12, 3.6], [12, -3.6], [17, 0]]) {
+        const x = b.p[0] + v.x * ahead + sx * side, z = b.p[2] + v.z * ahead + sz * side;
+        ray.set(new THREE.Vector3(x, b.p[1] + 6, z), down);
+        const hit = ray.intersectObject(this.art.group, true)
+          .find((h) => h.object.visible && h.face && h.face.normal.clone().transformDirection(h.object.matrixWorld).y > 0.5);
+        if (!hit || hit.point.y > b.p[1] + 1.6 || hit.point.y < b.p[1] - 3) continue;
+        if (out.some(([ox, , oz]) => Math.hypot(ox - x, oz - z) < 1.5)) continue;
+        out.push([x, hit.point.y, z]);
+      }
+      if (out.length >= 8) break;
+    }
+    return out.slice(0, 8);
+  }
+
+  _clearPerkFx() {
+    this.perkFx?.dispose(); this.perkFx = null;
+    if (this.fire) {
+      try { this.fire.dispose(); } catch { /* gone */ }
+      if (this.fire.group?.parent) this.fire.group.parent.remove(this.fire.group);
+      this.fire = null;
+    }
+    if (this.fine && !this.fine.done) this.fine.close();
+    this.fine = null;
+  }
+
+  /* ── Employee Orientation ──────────────────────────────────────────────── */
+
+  _startOrientation() {
+    const seats = this._meetingSeats().filter((s) => s.local || (s.connected && !s.benched));
+    if (!seats.length) return;
+    this.trainees = seats;
+    this.traineeIndex = 0;
+    this._beginTrainee();
+  }
+
+  _beginTrainee(keep = null) {
+    const s = this.trainees[this.traineeIndex];
+    this.orient = { step: keep?.step || 0, aimMoved: keep?.aimMoved || 0, trainee: s };
+    this._newMatch(this._partyFromSeats([s]), { ...this.options, perks: false }, { orientation: true });
+    if (this.el['golf-orientation']) this.el['golf-orientation'].hidden = false;
+    if (ORIENTATION_STEPS[this.orient.step]?.id === 'perk') this.after(0.5, () => this._spawnOrientationPerk(), 'orient-perk');
+    this._renderOrientation();
+  }
+
+  _renderOrientation() {
+    const el = this.el['golf-orientation'];
+    if (!el || this.view !== 'orientation' || !this.orient) return;
+    renderOrientation(el, { step: this.orient.step, trainee: this.orient.trainee.name, hasNext: this.traineeIndex < this.trainees.length - 1 });
+    el.onclick = (e) => {
+      const a = e.target.closest('[data-act]')?.dataset.act;
+      if (a === 'next-trainee') { this.traineeIndex += 1; this._clearTasks(); this._beginTrainee(); }
+      else if (a === 'end-orientation') this._endOrientation();
+    };
+  }
+
+  _orientStep(id, amount = 1) {
+    if (this.view !== 'orientation' || !this.orient) return;
+    const cur = ORIENTATION_STEPS[this.orient.step];
+    if (!cur) return;
+    if (id === 'aim') { this.orient.aimMoved += amount; if (this.orient.aimMoved < 0.14) return; }
+    if (cur.id !== id) return;
+    this.orient.step += 1;
+    this.audio.promotion();
+    if (ORIENTATION_STEPS[this.orient.step]?.id === 'perk') this._spawnOrientationPerk();
+    if (this.orient.step >= ORIENTATION_STEPS.length) this._orientationDone();
+    this._renderOrientation();
+  }
+
+  _spawnOrientationPerk() {
+    if (!this.match || this.view !== 'orientation') return;
+    const b = this.balls[0];
+    const fx = Math.sin(this.aims[0]), fz = -Math.cos(this.aims[0]);
+    const at = this.hole.perkAnchors?.[0]?.at || [b.p[0] + fx * 4, b.p[1] + 0.12, b.p[2] + fz * 4];
+    this.perks = K.createPerks({ seed: 1, players: 1, enabled: true, spawnChance: 1 });
+    K.planHole(this.perks, this.match.holeIndex, { perkEligible: true, perkAnchors: [{ id: 'orientation', at }] }, [0]);
+    this.perks.plan.perkId = 'double-overtime';
+    const pick = K.onTurn(this.perks, this.match.holeIndex, 0);
+    if (pick) this._revealPerk(pick, 0);
+  }
+
+  _orientationDone() {
+    const s = this.orient.trainee;
+    if (!s.local) this.room.progress(s.seat, 'orientation');
+    this._toast('ORIENTATION COMPLETE', `${s.name} is officially on payroll`);
+  }
+
+  _finishOrientationHole() {
+    // Claiming the perk or holing out both finish the perk step; the sandbox resets.
+    if (this.perks?.claims?.length) this._orientStep('perk');
+    this.after(1.2, () => { if (this.view === 'orientation' && this.orient) { this._clearTasks(); this._beginTrainee({ step: this.orient.step, aimMoved: this.orient.aimMoved }); } }, 'orient-reset');
+  }
+
+  _endOrientation() {
+    if (this.el['golf-orientation']) this.el['golf-orientation'].hidden = true;
+    this.orient = null;
+    this.match = null;
+    this._clearTasks();
+    this._clearPerkFx();
+    this._buildParty([]);
+    this._loadHole(0);
+    this._showMeeting();
+  }
+
+  /* ── snapshot / resume (display refresh) ───────────────────────────────── */
+
+  _snapshot(final = false) {
+    if (!this.match || this.view !== 'match' || !this.room.available) return;
+    if (final) { this.room.snapshot(null); return; }
+    const m = this.match;
+    if (!['aim', 'holeResult', 'intro'].includes(m.phase) || this.sim) return;
+    this.room.snapshot({
+      v: 1, at: Date.now(), options: this.matchOptions, party: this.party, holeList: this.holeList,
+      match: { ...m, applied: [...m.applied], pending: null }, perks: { seed: this.perks.seed, claims: this.perks.claims, opportunities: this.perks.opportunities },
+      balls: this.balls.map((b) => ({ p: b.p, holed: b.holed, radius: b.radius, lie: b.lie })), events: this.events,
+      courseIndex: this.hole.index,
+    });
+  }
+
+  /** Rebuild a round from the server's cached snapshot after a display refresh. */
+  _resume(snap) {
+    if (!snap?.match) return;
+    this.resumeSnapshot = null;
+    this.startedAt = performance.now();
+    this._newMatch(snap.party, snap.options);
+    this._clearTasks();
+    this.introCam = null;
+    this._hideBanner();
+    if (this.el['golf-skip']) this.el['golf-skip'].hidden = true;
+    this.match = { ...snap.match, applied: new Set(snap.match.applied) };
+    this.holeList = snap.holeList;
+    this.events = snap.events || this.events;
+    this.perks = K.createPerks({ seed: snap.perks?.seed || 1, players: snap.party.length, enabled: snap.options?.perks });
+    if (snap.perks?.opportunities) this.perks.opportunities = snap.perks.opportunities;
+    this._loadHole(snap.courseIndex);
+    snap.balls.forEach((b, i) => { if (this.balls[i]) Object.assign(this.balls[i], { p: [...b.p], safe: [...b.p], holed: b.holed, lie: b.lie, visible: !b.holed, radius: b.radius || PHYS.ballRadius }); });
+    const m = this.match;
+    this._toast('ROUND RESUMED', `Hole ${m.holeIndex + 1} · scores restored from the room`);
+    if (m.phase === 'holeResult') { this._holeComplete(); return; }
+    if (m.phase === 'intro') { this._holeIntro(); return; }
+    m.phase = 'aim';
+    this._startTurn(m.activePlayer, true);
   }
 
   /* ── frame ─────────────────────────────────────────────────────────────── */
@@ -1099,49 +1825,61 @@ export class DeskGolfGame {
     this.time += dt;
     this._runTasks();
     const m = this.match;
-
     if (this.introCam) this._updateIntro(dt);
     if (this.scene_?.active) this.scene_.update(dt);
-
+    // update() also reports a cutaway already closed by Skip/Esc, so the button always hides.
+    if (this.fine && this.fine.update(dt)) { this.fine = null; if (this.el['golf-skip']) this.el['golf-skip'].hidden = true; }
+    if (this.fire) {
+      this.fireLevel = Math.min(1, (this.fireLevel || 0) + dt * 0.35);
+      this.fire.update?.(dt, this.time, this.fireLevel);
+      // Never let a flame fill the screen: hide any that the current camera is standing next to.
+      const cam = this.camera.position;
+      for (const f of this.fire.group?.children || []) if (!f.isLight) f.visible = f.position.distanceTo(cam) > 7;
+    }
+    this.perkFx?.update(dt, this.time, this.settings.reducedMotion);
     if (m && m.phase === 'aim' && !this.strokeAnim) this._updateAim(dt);
     if (this.strokeAnim) this._updateStroke(dt);
     if (this.sim?.moving) this._updateBall(dt);
-
     for (const g of this.golfers) g.update(dt, this.time);
-    if (this.art) animateArt(this.art.animated, dt, this.time);
-    if (this.oldArt) animateArt(this.oldArt.animated, dt, this.time);
+    // Name flags are drawn over everything; fade them out when the camera brushes past a golfer.
+    const camPos = this.camera.position;
+    for (const g of this.golfers) {
+      if (g.label?.material) g.label.material.opacity = Math.max(0, Math.min(1, (g.root.position.distanceTo(camPos) - 1.8) / 1.5));
+    }
+    if (this.art) Art.animateArt(this.art.animated, dt, this.time);
+    if (this.oldArt) Art.animateArt(this.oldArt.animated, dt, this.time);
     this._animateDoors(dt);
     this._syncBalls(dt);
     this._updateCamera(dt);
     if ((this.frameCount = (this.frameCount || 0) + 1) % 3 === 0) this._fadeOccluders();
     if (this.cancelFlash) { this.cancelFlash.t -= dt; if (this.cancelFlash.t <= 0) { this.cancelFlash = null; this._syncHud(true); } }
     if (this.mishit) { this.mishit.t -= dt; if (this.mishit.t <= 0) { this.mishit = null; this._syncHud(true); } }
-    if (this.time - (this.lastHud || 0) > 0.1) { this.lastHud = this.time; this._syncHud(); }
+    if (this.time - (this.lastHud || 0) > 0.1) { this.lastHud = this.time; this._syncHud(); this._broadcast(); }
   }
 
   _updateAim(dt) {
     const p = this.match.activePlayer;
     const g = this.golfers[p];
     const b = this.balls[p];
-    if (!S.swingActive(this.swing) && !this.turnLock) {
+    if (!g || !b) return;
+    if (!S.swingActive(this.swing) && !this.turnLock && !this.waiting) {
       const fine = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 0.25 : 1;
       let d = 0;
       if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) d -= 1;
       if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) d += 1;
-      if (performance.now() - this.phoneAt[p] < 450) d += clamp(this.phoneTilt[p], -1, 1) * 1.2;
       if (d) {
-        this.aims[p] = relativeBearing(this.aims[p] + d * 0.9 * fine * dt, 0);
-        if (!this.manualClub[p] && Math.abs(d) > 0) { /* keep the suggested club while aiming */ }
+        const delta = d * 0.9 * fine * dt;
+        this.aims[p] = relativeBearing(this.aims[p] + delta, 0);
+        this._orientStep('aim', Math.abs(delta));
       }
     }
-    // The golfer re-addresses as the aim turns (unless mid-hop).
-    if (!g.hopping) g.placeAt(g.addressPose({ x: b.p[0], y: b.p[1], z: b.p[2] }, this.aims[p]));
-    // The pose tracks the backswing exactly.
+    if (!g.hopping) g.placeAt(g.addressPose({ x: b.p[0], y: b.p[1] - (b.radius - PHYS.ballRadius), z: b.p[2] }, this.aims[p]));
     if (S.swingActive(this.swing)) {
       if (this.swing.source === 'space') S.spaceTick(this.swing, performance.now());
-      const bs = this.swing.backswing;
-      const tmax = THETA_MAX[this.clubs[p]];
-      g.setSwing(-Math.min(1.12, bs) * tmax);
+      g.setSwing(-Math.min(1.12, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
+    } else if (this.remotePose && this.time - this.remotePose.at < 0.6) {
+      // Mirror the phone's backswing (limited-rate preview; the physics never reads it).
+      g.setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
     } else {
       g.setSwing(Math.sin(this.time * 2.2) * 0.04);
     }
@@ -1154,14 +1892,16 @@ export class DeskGolfGame {
     const b = this.balls[p];
     const club = clubById(this.clubs[p]);
     const live = S.swingActive(this.swing);
-    const power = live ? clamp(this.swing.backswing, 0.02, 1.1) : 1;
-    const key = `${b.p.map((v) => v.toFixed(2)).join(',')}|${this.aims[p].toFixed(3)}|${club.id}|${power.toFixed(2)}`;
+    const remote = this.remotePose && this.time - this.remotePose.at < 0.6;
+    const power = live ? clamp(this.swing.backswing, 0.02, 1.1) : remote ? clamp(this.remotePose.backswing, 0.02, 1.1) : 1;
+    const mods = K.previewModifiers(this.perks, m.holeIndex, p);
+    const key = `${b.p.map((v) => v.toFixed(2)).join(',')}|${this.aims[p].toFixed(3)}|${club.id}|${power.toFixed(2)}|${mods.powerMult}|${mods.radius}`;
     if (key === this.preview.key) return;
-    if (this.time - this.preview.at < 0.05 && live) return;
+    if (this.time - this.preview.at < 0.05 && (live || remote)) return;
     this.preview.key = key;
     this.preview.at = this.time;
     const putter = club.id === 'putter';
-    const r = simulate(this.world, b.p, launchVelocity(club, this.aims[p], power, 0), { record: true, every: putter ? 3 : 2, until: putter ? null : 'land', maxTime: putter ? 8 : 6 });
+    const r = simulate(this.world, b.p, launchVelocity(club, this.aims[p], power, 0, { mult: mods.powerMult }), { record: true, every: putter ? 3 : 2, until: putter ? null : 'land', maxTime: putter ? 8 : 6, radius: mods.radius || b.radius, bite: club.bite || 1 });
     let pts = r.path || [];
     if (putter && pts.length) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * 0.5)));
     const arr = this.previewLine.geometry.attributes.position.array;
@@ -1176,9 +1916,11 @@ export class DeskGolfGame {
     this.preview.carry = Math.hypot(land[0] - b.p[0], land[2] - b.p[2]);
     this.preview.ceiling = r.ceilingHit;
     this.preview.rise = land[1] - b.p[1];
-    this.preview.draft = this.hole.drafts.length > 0 && !putter;
+    this.preview.draft = (this.hole.drafts || []).length > 0 && !putter;
     this.preview.power = power;
-    this.landRing.position.set(land[0], land[1] - PHYS.ballRadius + 0.012, land[2]);
+    this.preview.mult = mods.powerMult;
+    this.preview.slope = this.hole.colliders.some((c) => c.type === 'heightfield');
+    this.landRing.position.set(land[0], land[1] - (mods.radius || b.radius) + 0.012, land[2]);
     this.landRing.material.color.setHex(r.ceilingHit ? 0xff5a4a : (putter ? 0x9ad1ff : 0xffffff));
     this.previewLine.material.color.setHex(r.ceilingHit ? 0xff8a7a : 0xffffff);
   }
@@ -1187,38 +1929,44 @@ export class DeskGolfGame {
     const m = this.match;
     this.balls?.forEach((b, i) => {
       const mesh = this.ballMeshes[i];
+      if (!mesh) return;
       if (b.drop) {
         b.drop.t += dt;
-        const u = clamp(b.drop.t / 0.4, 0, 1);
+        const u = clamp(b.drop.t / 0.45, 0, 1);
         b.p = [b.drop.from[0] + (b.drop.to[0] - b.drop.from[0]) * u, b.drop.from[1] + (b.drop.to[1] - b.drop.from[1]) * u * u, b.drop.from[2] + (b.drop.to[2] - b.drop.from[2]) * u];
         if (u >= 1) { b.drop = null; b.visible = false; }
       }
+      // Holed balls are parked out of play (and out of collision: only the live ball simulates).
       const show = Boolean(m) && b.visible && !(b.holed && !b.drop);
       mesh.grp.visible = show;
       mesh.ring.visible = show && !this.sim?.moving;
       mesh.shadow.visible = show;
       if (!show) return;
+      const r = b.radius || PHYS.ballRadius;
+      const k = r / PHYS.ballRadius;
       mesh.grp.position.set(b.p[0], b.p[1], b.p[2]);
+      mesh.grp.scale.setScalar(k);
       mesh.ball.rotation.x = -(b.spin || 0);
-      const gy = this.sim?.player === i && this.sim.moving ? groundHeight(this.world, b.p[0], b.p[2], b.p[1]) : b.p[1] - PHYS.ballRadius;
-      const hgt = Number.isFinite(gy) ? b.p[1] - PHYS.ballRadius - gy : 0;
+      const gy = this.sim?.player === i && this.sim.moving ? groundHeight(this.world, b.p[0], b.p[2], b.p[1]) : b.p[1] - r;
+      const hgt = Number.isFinite(gy) ? b.p[1] - r - gy : 0;
       mesh.shadow.position.set(b.p[0], (Number.isFinite(gy) ? gy : 0) + 0.006, b.p[2]);
-      mesh.shadow.scale.setScalar(1 + hgt * 0.25);
+      mesh.shadow.scale.setScalar((1 + hgt * 0.25) * k);
       mesh.shadow.material.opacity = clamp(0.38 - hgt * 0.06, 0.08, 0.38);
-      mesh.ring.position.set(b.p[0], b.p[1] - PHYS.ballRadius + 0.008, b.p[2]);
+      mesh.ring.position.set(b.p[0], b.p[1] - r + 0.008, b.p[2]);
+      mesh.ring.scale.setScalar(k);
     });
-    // Chevron and aim preview only for the ball that is up, while aiming.
     const aiming = m && m.phase === 'aim' && !this.strokeAnim && !this.introCam;
     const p = m?.activePlayer ?? 0;
     const b = this.balls?.[p];
-    this.chevron.visible = Boolean(aiming && b);
-    if (aiming && b) {
+    const pp = this.party[p];
+    this.chevron.visible = Boolean(aiming && b && pp);
+    if (aiming && b && pp) {
       const dist = this.camera.position.distanceTo(this.tmpV.set(b.p[0], b.p[1], b.p[2]));
       const s = clamp(dist * 0.12, 0.6, 6);
       this.chevron.scale.setScalar(s);
       this.chevron.position.set(b.p[0], b.p[1] + 0.14 * s + Math.sin(this.time * 4) * 0.02 * s, b.p[2]);
       this.chevron.quaternion.copy(this.camera.quaternion);
-      this.chevron.material.color.setHex(PLAYERS[p].color);
+      this.chevron.material.color.setHex(SEAT_LOOKS[pp.look % 8].color);
     }
     this.previewLine.visible = Boolean(aiming);
     this.landRing.visible = Boolean(aiming && this.preview.land);
@@ -1226,7 +1974,7 @@ export class DeskGolfGame {
 
   _animateDoors(dt) {
     if (!this.art) return;
-    for (const d of Object.values(this.art.doors)) {
+    for (const d of Object.values(this.art.doors || {})) {
       if (Math.abs(d.open - d.target) > 0.001) { d.open += Math.sign(d.target - d.open) * Math.min(Math.abs(d.target - d.open), dt / 1.4); d.apply(); }
     }
   }
@@ -1246,7 +1994,7 @@ export class DeskGolfGame {
       c.tLook.copy(ctr);
       rate = 1.2;
     } else if (c.mode === 'intro' || c.mode === 'scene') {
-      this._applyCamera(dt, 0);
+      this._applyCamera(dt);
       return;
     } else if (c.mode === 'script' && c.script) {
       const s = c.script;
@@ -1255,10 +2003,10 @@ export class DeskGolfGame {
       c.pos.lerpVectors(s.from.pos, s.to.pos, u);
       c.pos.y += Math.sin(u * Math.PI) * (reduced ? 0 : 10);
       c.look.lerpVectors(s.from.look, s.to.look, u);
-      this._applyCamera(dt, 0);
+      this._applyCamera(dt);
       if (s.t >= s.dur) { c.script = null; c.mode = 'free'; s.done?.(); }
       return;
-    } else if (m && (c.mode === 'address' || c.mode === 'swing')) {
+    } else if (m && (c.mode === 'address' || c.mode === 'swing') && this.balls[m.activePlayer]) {
       const p = m.activePlayer;
       const b = this.balls[p];
       const aim = this.aims[p];
@@ -1271,7 +2019,7 @@ export class DeskGolfGame {
       const ahead = putt ? 2.6 : 4.0;
       c.tLook.set(b.p[0] + fx * ahead, b.p[1] - 0.15, b.p[2] + fz * ahead);
       rate = reduced ? 12 : 4;
-    } else if (m && c.mode === 'overview') {
+    } else if (m && c.mode === 'overview' && this.balls[m.activePlayer]) {
       const p = m.activePlayer;
       const b = this.balls[p];
       const gp = this.hole.goalPoint;
@@ -1298,13 +2046,11 @@ export class DeskGolfGame {
       c.tPos.set(bp[0] - c.heading.x * 3.0, bp[1] + 1.2 + Math.min(2.5, height * 0.45), bp[2] - c.heading.y * 3.0);
       c.tLook.set(bp[0] + c.heading.x * 1.2, bp[1], bp[2] + c.heading.y * 1.2);
       rate = reduced ? 6 : 3.4;
-      // Once it is rolling slowly on the ground, hold the camera and just watch.
       if (s.grounded && hs < 2.2 && this.time - this.shotStartedAt > 0.8) c.mode = 'watch';
     } else if (c.mode === 'watch') {
       const b = this.sim ? this.balls[this.sim.player] : this.balls[m?.lastResolved?.player ?? 0];
       if (b) c.tLook.set(b.p[0], b.p[1], b.p[2]);
       rate = reduced ? 6 : 2.2;
-      // Position holds; only the look follows.
       c.tPos.copy(c.pos);
     } else if (c.mode === 'result') {
       const gp = this.hole.goalPoint;
@@ -1315,7 +2061,7 @@ export class DeskGolfGame {
     }
     c.pos.lerp(c.tPos, damp(rate, dt));
     c.look.lerp(c.tLook, damp(rate * 1.2, dt));
-    this._applyCamera(dt, 0);
+    this._applyCamera(dt);
   }
 
   _applyCamera(dt) {
@@ -1335,9 +2081,9 @@ export class DeskGolfGame {
     const m = this.match;
     let focus = null;
     if (this.sim) focus = this.balls[this.sim.player].p;
-    else if (m && this.balls) focus = this.balls[m.activePlayer].p;
+    else if (m && this.balls[m.activePlayer]) focus = this.balls[m.activePlayer].p;
     if (this.scene_?.active) focus = this.scene_.focus?.() || focus;
-    const fadeables = this.art.fadeables;
+    const fadeables = this.art.fadeables || [];
     const hits = new Set();
     if (focus) {
       const target = this.tmpV.set(focus[0], focus[1] + 0.2, focus[2]);
@@ -1347,13 +2093,13 @@ export class DeskGolfGame {
       this.raycaster.set(from, dir.normalize());
       this.raycaster.far = dist - 0.25;
       for (const h of this.raycaster.intersectObjects(fadeables, false)) hits.add(h.object);
-      // Also fade anything right in front of the lens.
       this.raycaster.far = 1.2;
       for (const h of this.raycaster.intersectObjects(fadeables, false)) hits.add(h.object);
     }
     for (const f of fadeables) {
       const want = hits.has(f) ? 0.16 : 1;
       const mat = f.material;
+      if (!mat || mat.opacity === undefined) continue;
       mat.opacity += (want - mat.opacity) * 0.35;
       mat.depthWrite = mat.opacity > 0.9;
     }
@@ -1372,11 +2118,27 @@ export class DeskGolfGame {
     this.toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
 
+  _callout(trigger, player = null) {
+    const line = this.lines.callout(trigger);
+    if (!line) return;
+    this._showCaption('', line, null, 2600);
+    this.room.event({ id: `${this.match?.matchId}:${trigger}:${this.match?.shotSeq}`, type: 'callout', trigger, text: line, who: player?.name || null });
+  }
+
+  _showCaption(who, line, playerIndex, ms) {
+    this.caption(who, line, playerIndex);
+    clearTimeout(this.captionTimer);
+    if (ms) this.captionTimer = setTimeout(() => { if (!this.scene_?.active) this.caption('', ''); }, ms);
+  }
+
   _banner(kicker, title, sub) {
     const el = this.el['golf-banner'];
     if (!el) return;
-    el.innerHTML = `<p class="gb-kicker">${esc(kicker)}</p><h2>${esc(title)}</h2><p class="gb-sub">${esc(sub)}</p>`;
+    el.innerHTML = `<p class="gb-kicker">${esc(kicker)}</p><h2>${esc(title)}</h2>${sub ? `<p class="gb-sub">${esc(sub)}</p>` : ''}`;
     el.hidden = false;
+    // A banner supersedes any toast: the two share the top-centre of the screen.
+    clearTimeout(this.toastTimer);
+    this.el['golf-toast']?.classList.remove('show');
   }
 
   _hideBanner() { if (this.el['golf-banner']) this.el['golf-banner'].hidden = true; }
@@ -1384,9 +2146,12 @@ export class DeskGolfGame {
   caption(who, line, playerIndex = null) {
     const el = this.el['golf-caption'];
     if (!el) return;
-    if (!line) { el.hidden = true; return; }
+    // Dialogue in scenes is always captioned; callouts follow the captions setting.
+    if (!line || (!this.settings.captions && !this.scene_?.active)) { el.hidden = true; return; }
     el.hidden = false;
-    el.dataset.player = playerIndex === null ? '' : String(playerIndex + 1);
+    const p = playerIndex === null || playerIndex === undefined ? null : this.party[playerIndex];
+    el.dataset.player = p ? String(p.slot + 1) : '';
+    el.style.setProperty('--speaker', p ? hexColor(SEAT_LOOKS[p.look % 8].color) : '');
     if (this.el['golf-caption-who']) this.el['golf-caption-who'].textContent = who;
     if (this.el['golf-caption-line']) this.el['golf-caption-line'].textContent = line;
   }
@@ -1398,74 +2163,93 @@ export class DeskGolfGame {
     if (el) el.innerHTML = html;
   }
 
+  _status() {
+    const m = this.match;
+    if (!m) return 'Waiting in the Meeting Room';
+    if (this.scene_?.active) return 'Going up…';
+    if (this.waiting) return `Waiting for ${this.party[this.waiting.player]?.name}…`;
+    if (m.phase === 'matchOver') return 'Performance Review';
+    if (m.phase === 'holeResult') return 'Hole complete';
+    if (this.introCam || m.phase === 'intro') return 'Next hole';
+    if (this.sim) return 'Ball in play';
+    if (m.phase === 'aim') return this.practice ? 'Practice' : 'Ready to swing';
+    return 'Ball in play';
+  }
+
   _syncHud(force = false) {
     if (force) this.hudCache = {};
     const m = this.match;
     const h = this.hole;
-    if (!m || !h || !this.el['golf-hud']) return;
+    if (!m || !h || !this.el['golf-hud'] || !this.party.length) return;
     const p = m.activePlayer;
     const b = this.balls[p];
-    this._set('gh-num', String(h.number));
+    if (!b) return;
+    this._set('gh-num', `${m.holeIndex + 1}/${m.holes.length}`);
     this._set('gh-floor', String(h.floor));
     this._set('gh-name', esc(h.name));
     this._set('gh-par', `PAR ${h.par}`);
     const dist = Math.hypot(h.goalPoint.x - b.p[0], h.goalPoint.z - b.p[2]);
-    this._set('gh-dist', `${formatDistance(dist)} to the ${h.goal.type === 'cup' ? 'cup' : (h.goal.label || 'target').toLowerCase()}`);
-
-    // Players: running totals, this hole, state.
-    const cards = PLAYERS.map((pal, i) => {
+    this._set('gh-dist', `${formatDistance(dist)} to the ${h.goal.pocket ? 'elevator pocket' : h.goal.type === 'cup' ? 'cup' : (h.goal.label || 'target').toLowerCase()} · pickup at ${M.pickupCap(m)}`);
+    const order = M.remainingOrder(m);
+    const cards = this.party.map((pp, i) => {
       const cell = m.scores[i][m.holeIndex];
       const tot = M.playerTotals(m, i);
       const live = M.holeTotal(cell);
       let state = 'waiting';
-      if (cell.done) state = 'finished';
-      else if (i === p) state = this.sim?.player === i ? 'ball moving' : (S.swingActive(this.swing) || this.strokeAnim ? 'swinging' : 'thinking');
+      if (m.dnf[i]) state = 'departed';
+      else if (cell.pickedUp) state = 'picked up';
+      else if (cell.done) state = 'holed out';
+      else if (i === p) state = this.sim?.player === i ? 'ball in play' : (S.swingActive(this.swing) || this.strokeAnim ? 'swinging' : this.practice ? 'practice' : 'thinking');
+      else { const k = order.indexOf(i); state = k === 1 ? 'next' : k > 1 ? `up in ${k}` : 'waiting'; }
+      const seat = pp.source === 'phone' ? (this.roster.seats || []).find((s) => s.seat === pp.seat) : null;
+      const off = seat && !seat.connected;
       const runTot = tot.strokes + (cell.done ? 0 : live);
-      return `<div class="gh-pcard${i === p && m.phase !== 'matchOver' ? ' up' : ''}${cell.done ? ' done' : ''}" data-p="${i + 1}">
-        <span class="gh-ptag" aria-hidden="true">${pal.label}</span>
-        <div class="gh-pname"><b>${esc(pal.name)}</b><small>${pal.accessory === 'tie' ? 'necktie · ruled' : 'visor · graph'}</small></div>
-        <div class="gh-pnums"><span><b>${live}</b><small>this hole</small></span><span><b>${runTot}</b><small>total ${M.formatRelative(tot.relative)}</small></span></div>
-        <p class="gh-pstate">${state}</p></div>`;
+      return `<div class="gh-pcard${i === p && m.phase !== 'matchOver' ? ' up' : ''}${cell.done || m.dnf[i] ? ' done' : ''}${off ? ' off' : ''}" data-p="${pp.slot + 1}">
+        ${swatch(pp.look, String(pp.slot + 1))}
+        <div class="gh-pname"><b>${esc(pp.name)}</b><small>${off ? 'reconnecting…' : esc(state)}</small></div>
+        <div class="gh-pnums"><span><b>${live}</b><small>hole</small></span><span><b>${runTot}</b><small>${M.formatRelative(tot.relative)}</small></span></div></div>`;
     }).join('');
     this._set('gh-players', cards);
-
-    // Clubs.
-    const sug = this._suggestCache?.key === `${p}|${b.p.join(',')}|${this.aims[p].toFixed(2)}` ? this._suggestCache.id : null;
-    const suggested = sug || this._suggest(b, this.aims[p]);
-    this._suggestCache = { key: `${p}|${b.p.join(',')}|${this.aims[p].toFixed(2)}`, id: suggested };
-    const clubs = GOLF_CLUBS.map((c) => `<button type="button" data-club="${c.id}" class="${c.id === this.clubs[p] ? 'on' : ''}" aria-pressed="${c.id === this.clubs[p]}"><kbd>${c.key}</kbd>${c.name}${c.id === suggested ? '<i>suggested</i>' : ''}</button>`).join('');
+    if (this.el['gh-players']) this.el['gh-players'].dataset.n = String(this.party.length);
+    const sugKey = `${p}|${b.p.join(',')}|${this.aims[p].toFixed(2)}`;
+    if (this._suggestCache?.key !== sugKey) this._suggestCache = { key: sugKey, id: this._suggest(b, this.aims[p]) };
+    const suggested = this._suggestCache.id;
+    const clubs = GOLF_CLUBS.map((c) => `<button type="button" data-club="${c.id}" class="${c.id === this.clubs[p] ? 'on' : ''}" aria-pressed="${c.id === this.clubs[p]}" title="${esc(c.object)} — ${esc(c.role)}"><kbd>${c.key}</kbd>${esc(c.name)}${c.id === suggested ? '<i>suggested</i>' : ''}</button>`).join('');
     this._set('gh-clubs', clubs);
     this._set('gh-lie', `Lie: <b>${esc(SURFACES[b.lie]?.label || 'Carpet')}</b>`);
-    this._set('gh-suggest', esc(clubById(this.clubs[p]).blurb));
-
-    // Power meter.
+    this._set('gh-suggest', esc(clubById(this.clubs[p]).role));
     const live = S.swingActive(this.swing) || this.swing.phase === 'committed';
-    const power = this.swing.phase === 'committed' && this.swing.spec ? this.swing.spec.power : (live ? this.swing.backswing : (this.strokeAnim ? this.strokeAnim.power : 0));
+    const remote = this.remotePose && this.time - this.remotePose.at < 0.6;
+    const power = this.swing.phase === 'committed' && this.swing.spec ? this.swing.spec.power : (live ? this.swing.backswing : remote ? this.remotePose.backswing : (this.strokeAnim ? this.strokeAnim.power : 0));
     if (this.el['gh-fill']) {
       this.el['gh-fill'].style.height = `${clamp(power / 1.12, 0, 1) * 100}%`;
       this.el['gh-fill'].classList.toggle('over', power > 1);
     }
-    this._set('gh-power', live || this.strokeAnim ? `${Math.round(power * 100)}%` : '—');
+    this._set('gh-power', live || remote || this.strokeAnim ? `${Math.round(power * 100)}%` : (this.remoteArmed ? 'ARMED' : '—'));
     const club = clubById(this.clubs[p]);
-    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.12) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total)}</span>`).join('');
+    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.12) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total * (this.preview.mult || 1))}</span>`).join('');
     this._set('gh-marks', marks);
     const pv = this.preview;
     let carry = '';
     if (pv.land && m.phase === 'aim') {
-      const what = club.id === 'putter' ? 'Roll line' : 'Carry';
-      carry = `${what} ≈ <b>${formatDistance(pv.carry)}</b> at ${Math.round((pv.power || 1) * 100)}%`;
+      carry = `${club.id === 'putter' ? 'Roll line' : 'Carry'} ≈ <b>${formatDistance(pv.carry)}</b> at ${Math.round((pv.power || 1) * 100)}%`;
       const notes = [];
+      if (pv.mult > 1) notes.push('2× power (Double Overtime)');
+      if (K.previewModifiers(this.perks, m.holeIndex, p).big) notes.push('big ball');
       if (pv.draft) notes.push('includes the vent draft');
+      if (pv.slope) notes.push('slopes change the roll');
       if (Math.abs(pv.rise) > 0.15 && club.id !== 'putter') notes.push(pv.rise > 0 ? 'lands higher' : 'lands lower');
-      notes.push('roll not shown');
+      notes.push(`${SURFACES[b.lie]?.label || 'Carpet'} lie`);
       carry += `<small>${notes.join(' · ')}</small>`;
     }
     this._set('gh-carry', carry);
-    this.el['gh-practice'] && (this.el['gh-practice'].hidden = !this.practice);
+    if (this.el['gh-practice']) this.el['gh-practice'].hidden = !this.practice;
     if (this.el['gh-btn-practice']) { this.el['gh-btn-practice'].setAttribute('aria-pressed', String(this.practice)); this.el['gh-btn-practice'].classList.toggle('on', this.practice); }
     if (this.el['gh-btn-view']) this.el['gh-btn-view'].setAttribute('aria-pressed', String(Boolean(this.overview)));
-
-    // Warnings and mishit feedback.
+    if (this.el['gh-btn-grid']) this.el['gh-btn-grid'].setAttribute('aria-pressed', String(Boolean(this.grid)));
+    const perk = K.perkStatus(this.perks, m.holeIndex, this.party.map((x) => x.name));
+    this._set('gh-perk', perk ? `<b>${esc(perk.name)}</b><span>${esc(perk.text)}</span>` : '');
+    if (this.el['gh-perk']) this.el['gh-perk'].hidden = !perk;
     let warn = '';
     if (pv.ceiling && m.phase === 'aim') warn = 'LOW CLEARANCE — this flight hits the furniture above. Try a lower club or a putt.';
     else if (this.overview) warn = 'OVERVIEW — press V to return to your shot view before swinging.';
@@ -1476,20 +2260,23 @@ export class DeskGolfGame {
     else if (this.mishit) mis = `Mishit: ${this.mishit.side === 'right' ? 'pushed right ➜' : '⬅ pulled left'} · ${Math.round(this.mishit.amount * 100)}% off line`;
     this._set('gh-mishit', mis);
     if (this.el['gh-mishit']) this.el['gh-mishit'].hidden = !mis;
-
-    // Contextual controls.
     let hint = '';
+    const pp = this.party[p];
     if (this.introCam) hint = '<b>Click</b> / <b>Enter</b> skip the flyover';
     else if (m.phase === 'aim' && !this.strokeAnim) {
-      hint = S.swingActive(this.swing)
-        ? (this.swing.source === 'space' ? 'Release <b>Space</b> to swing · <b>Esc</b> cancels' : 'Pull <b>down</b> to wind up, push <b>up</b> through the ball · release or <b>Esc</b> cancels')
-        : '<b>A/D</b> aim (Shift fine) · <b>hold mouse</b>, pull down, push up to swing · or hold <b>Space</b> · <b>1–4</b> club · <b>P</b> practice · <b>V</b> overview · <b>Tab</b> card';
+      hint = pp?.source === 'phone' && !S.swingActive(this.swing)
+        ? `${esc(pp.name)} swings on their phone · host assist: hold mouse, pull down, push up · <b>Tab</b> scorecard`
+        : S.swingActive(this.swing)
+          ? (this.swing.source === 'space' ? 'Release <b>Space</b> to swing · <b>Esc</b> cancels' : 'Pull <b>down</b> to wind up, push <b>up</b> through the ball · release or <b>Esc</b> cancels')
+          : '<b>A/D</b> aim (Shift fine) · <b>hold mouse</b>, pull down, push up · or hold <b>Space</b> · <b>1–5</b> club · <b>P</b> practice · <b>V</b> overview · <b>G</b> slope grid · <b>Tab</b> card';
     } else if (this.sim) hint = 'Ball in play…';
     else if (m.phase === 'cutscene') hint = '<b>Enter</b> / <b>S</b> skip scene';
     this._set('gh-hint', hint);
-    const turnTxt = m.phase === 'matchOver' ? 'MATCH OVER' : `${PLAYERS[p].label} ${PLAYERS[p].name.toUpperCase()} ${this.practice ? '· PRACTICE' : '· UP'}`;
+    const next = order[1] !== undefined && order[1] !== p ? this.party[order[1]]?.name : null;
+    const turnTxt = m.phase === 'matchOver' ? 'PERFORMANCE REVIEW' : `${pp ? pp.name.toUpperCase() : ''} ${this.practice ? '· PRACTICE' : '· UP'}${next ? ` — next: ${next}` : ''}`;
     this._set('gh-turn', esc(turnTxt));
-    if (this.el['gh-turn']) this.el['gh-turn'].dataset.p = String(p + 1);
+    if (this.el['gh-turn'] && pp) this.el['gh-turn'].style.setProperty('--seat', hexColor(SEAT_LOOKS[pp.look % 8].color));
+    this._set('gh-status', esc(this._status()));
     if (this.el['golf-hud']) this.el['golf-hud'].dataset.phase = m.phase;
   }
 
@@ -1498,7 +2285,7 @@ export class DeskGolfGame {
     if (this._ranges[club.id]) return this._ranges[club.id];
     const w = createWorld({ colliders: [{ type: 'box', c: [0, -0.5, -150], h: [80, 0.5, 300], surface: 'carpet' }] });
     const out = [0.25, 0.5, 0.75, 1].map((pw) => {
-      const r = simulate(w, [0, PHYS.ballRadius, 0], launchVelocity(club, 0, pw, 0), { maxTime: 15 });
+      const r = simulate(w, [0, PHYS.ballRadius, 0], launchVelocity(club, 0, pw, 0), { maxTime: 15, bite: club.bite || 1 });
       return { p: pw, total: -r.outcome.at[2] };
     });
     this._ranges[club.id] = out;
@@ -1511,47 +2298,77 @@ export class DeskGolfGame {
     if (!el || !m) return;
     const over = m.phase === 'matchOver';
     const res = M.matchResult(m);
-    const head = COURSE.map((h, i) => `<th scope="col" class="${i === m.holeIndex && !over ? 'cur' : ''}"><b>${h.number}</b><small>${esc(h.name.split(' ')[0])}</small></th>`).join('');
-    const pars = COURSE.map((h) => `<td>${h.par}</td>`).join('');
-    const rows = PLAYERS.map((pal, pi) => {
-      const cells = m.scores[pi].map((c, hi) => {
-        if (c.done) {
-          const t = M.holeTotal(c);
-          const d = t - COURSE[hi].par;
-          return `<td class="${d < 0 ? 'under' : d > 0 ? 'over' : 'par'}">${t}${c.penaltyStrokes ? `<sup title="penalty strokes">+${c.penaltyStrokes}p</sup>` : ''}</td>`;
-        }
-        if (hi === m.holeIndex && c.played && !over) return `<td class="live">${M.holeTotal(c) || '·'}</td>`;
-        return '<td class="unplayed" aria-label="not played">–</td>';
-      }).join('');
-      const t = res.totals[pi];
-      const win = over && res.winner === pi;
-      return `<tr class="${win ? 'win' : ''}" data-p="${pi + 1}"><th scope="row"><span class="gh-ptag">${pal.label}</span> ${esc(pal.name)}</th>${cells}<td class="tot">${t.strokes}</td><td class="rel">${t.holesDone ? M.formatRelative(t.relative) : '–'}</td></tr>`;
-    }).join('');
     let verdict = '';
     if (over) {
-      verdict = res.draw
-        ? `<p class="gc-verdict">A draw at ${res.totals[0].strokes} strokes each. Nobody gets the corner office.</p>`
-        : `<p class="gc-verdict"><b>${PLAYERS[res.winner].label} ${esc(PLAYERS[res.winner].name)} wins</b> with ${res.totals[res.winner].strokes} (${M.formatRelative(res.totals[res.winner].relative)}) to ${res.totals[1 - res.winner].strokes}.</p>`;
+      const firsts = res.totals.map((t, i) => (t.place === 1 ? this.party[i].name : null)).filter(Boolean);
+      verdict = firsts.length > 1 ? `Tie for first: ${firsts.join(' & ')}` : firsts.length ? `${firsts[0]} wins` : '';
     }
-    el.innerHTML = `<div class="gc-clip" role="dialog" aria-modal="true" aria-labelledby="gc-title">
-      <div class="gc-top"><h2 id="gc-title">${over ? 'Final scorecard' : 'Scorecard'}</h2><p>Stroke play · ${HOLE_COUNT} holes · par ${COURSE_PAR}</p></div>
-      <div class="gc-scroll"><table class="gc-table"><thead><tr><th scope="col">Hole</th>${head}<th scope="col">Total</th><th scope="col">±</th></tr>
-      <tr class="par"><th scope="row">Par</th>${pars}<td class="tot">${COURSE_PAR}</td><td></td></tr></thead><tbody>${rows}</tbody></table></div>
-      ${verdict}
-      <div class="gc-actions">${over ? '<button type="button" class="gc-btn primary" data-act="rematch">Rematch</button><button type="button" class="gc-btn" data-act="menu">Back to the menu</button>' : '<button type="button" class="gc-btn primary" data-act="close">Back to the course (Tab)</button>'}</div>
-    </div>`;
+    renderReview(el, { holes: m.holes.map((h, i) => ({ ...h, number: i + 1 })), party: this.party, cells: m.scores, totals: res.totals, over, current: m.holeIndex, page: this.reviewPage, verdict });
     el.onclick = (e) => {
-      const act = e.target.closest('button[data-act]')?.dataset.act;
-      if (!act) return;
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
       e.stopPropagation();
       this.audio.ui();
+      const act = b.dataset.act;
       if (act === 'close') this._toggleCard(false);
+      else if (act === 'page') { this.reviewPage = Number(b.dataset.page); this._renderCard(); }
       else if (act === 'rematch') this.restart();
-      else if (act === 'menu') this.onExit?.();
+      else if (act === 'meeting') { this.match = null; this._toggleCard(false); this._buildParty([]); this._loadHole(0); this._showMeeting(); }
+      else if (act === 'clock-out') this._clockOut();
     };
   }
 
-  hud() { return null; }
+  /* ── room broadcast ────────────────────────────────────────────────────── */
+
+  /** Acknowledged room state for every phone (throttled and de-duplicated by the room client). */
+  _broadcast() {
+    if (!this.room?.available) return;
+    if (this.view === 'meeting') { this._broadcastLobby(); return; }
+    const m = this.match;
+    if (!m || !this.hole) return;
+    const res = M.matchResult(m);
+    const order = M.remainingOrder(m).map((i) => this.party[i]?.seat ?? null);
+    const phase = this.view === 'orientation' ? 'orientation' : m.phase === 'matchOver' ? 'review' : this.introCam ? 'intro' : m.phase;
+    const state = {
+      matchId: m.matchId, phase, turn: m.turn, length: m.holes.length, holeIndex: m.holeIndex, holeCount: m.holes.length,
+      hole: { number: m.holeIndex + 1, name: this.hole.name, par: this.hole.par, floor: this.hole.floor, pickupCap: M.pickupCap(m) },
+      active: m.phase === 'aim' || m.phase === 'committed' || m.phase === 'moving' ? (this.party[m.activePlayer]?.seat ?? null) : null,
+      order, status: this._status(),
+      players: this.party.map((p, i) => {
+        const c = m.scores[i][m.holeIndex];
+        return { seat: p.seat, name: p.name, preset: p.preset, look: p.look, local: p.source === 'local', holeStrokes: M.holeTotal(c), penalties: c.penaltyStrokes, total: res.totals[i].strokes, relative: res.totals[i].relative, done: c.done, pickedUp: c.pickedUp, dnf: m.dnf[i], place: res.totals[i].place, tied: res.totals[i].tied };
+      }),
+      perk: K.perkStatus(this.perks, m.holeIndex, this.party.map((x) => x.name)),
+      scene: this.scene_?.active ? { id: 'elevator' } : (this.fine && !this.fine.done ? { id: 'everything-is-fine' } : null),
+    };
+    if (phase === 'review') {
+      state.review = {
+        totals: this.party.map((p, i) => ({ seat: p.seat, name: p.name, total: res.totals[i].strokes, relative: res.totals[i].relative, place: res.totals[i].place, tied: res.totals[i].tied, dnf: res.totals[i].dnf })),
+        rows: this.party.map((p, i) => ({ seat: p.seat, holes: m.scores[i].map((c, hi) => ({ strokes: M.holeTotal(c), penalties: c.penaltyStrokes, par: m.holes[hi].par, pickedUp: c.pickedUp, done: c.done })) })),
+      };
+    }
+    this.room.state(state);
+    const clubs = GOLF_CLUBS.map((c) => ({ id: c.id, name: c.name, object: c.object, role: c.role, range: `up to ${formatDistance(this._rangeMarks(c)[3].total * (this.preview.mult || 1))} on carpet` }));
+    this.party.forEach((p, i) => {
+      if (p.seat === null || p.seat === undefined) return;
+      const mine = i === m.activePlayer && m.phase === 'aim';
+      const b = this.balls[i];
+      const cell = m.scores[i][m.holeIndex];
+      const perk = K.previewModifiers(this.perks, m.holeIndex, i);
+      this.room.you(p.seat, {
+        yourTurn: mine, canSwing: mine && this._canSwing(), practice: mine ? this.practice : false,
+        club: this.clubs?.[i], clubs, suggested: mine ? this._suggestCache?.id : null,
+        aimDeg: Math.round(((this.aims?.[i] || 0) * 180) / Math.PI), lie: SURFACES[b?.lie]?.label || 'Carpet',
+        carry: mine && this.preview.land ? formatDistance(this.preview.carry) : null,
+        carryNote: mine ? [this.preview.mult > 1 ? '2× power' : null, perk.big ? 'big ball' : null, (this.hole.drafts || []).length ? 'vent draft' : null].filter(Boolean).join(' · ') : null,
+        overview: mine ? Boolean(this.overview) : false, grid: Boolean(this.grid),
+        holeStrokes: M.holeTotal(cell), done: cell.done, pickedUp: cell.pickedUp, dnf: m.dnf[i],
+        perk: perk.powerMult > 1 ? '2× power this hole' : perk.big ? 'Paper Jam: big ball' : null,
+        turn: m.turn, hole: m.holeIndex,
+        result: cell.done ? { text: cell.pickedUp ? 'Picked up' : scoreName(M.holeTotal(cell), this.hole.par), strokes: M.holeTotal(cell) } : null,
+      });
+    });
+  }
 
   /* ── development-only observation hook (never shown in the normal UI) ─── */
 
@@ -1565,19 +2382,21 @@ export class DeskGolfGame {
       state() {
         const m = game.match;
         return m ? {
-          matchId: m.matchId, phase: m.phase, hole: m.holeIndex, holeId: game.hole?.id, active: m.activePlayer, turn: m.turn,
+          matchId: m.matchId, phase: m.phase, view: game.view, hole: m.holeIndex, holeId: game.hole?.id, courseIndex: game.hole?.index,
+          holeCount: m.holes.length, active: m.activePlayer, turn: m.turn, dnf: [...m.dnf],
+          party: game.party.map((p) => ({ name: p.name, seat: p.seat, source: p.source })),
           scores: m.scores.map((r) => r.map((c) => ({ ...c, total: M.holeTotal(c) }))),
-          balls: game.balls.map((b) => ({ p: b.p.map((v) => +v.toFixed(3)), holed: b.holed, lie: b.lie })),
+          balls: game.balls.map((b) => ({ p: b.p.map((v) => +v.toFixed(3)), holed: b.holed, lie: b.lie, radius: b.radius })),
           moving: Boolean(game.sim), stroke: Boolean(game.strokeAnim), swing: game.swing.phase, practice: game.practice,
           scene: game.scene_ ? { active: game.scene_.active, t: game.scene_.t } : null, sceneState: [...m.sceneState],
           intro: Boolean(game.introCam), clubs: [...game.clubs], aims: game.aims.map((a) => +a.toFixed(3)),
-          log: m.log.slice(-12), result: m.result,
-        } : { phase: 'start' };
+          perk: K.perkStatus(game.perks, m.holeIndex), perkClaims: game.perks.claims, fine: Boolean(game.fine && !game.fine.done),
+          waiting: game.waiting, log: m.log.slice(-12), result: m.result, orientStep: game.orient?.step ?? null,
+        } : { phase: 'meeting', view: game.view, roster: game.roster, local: game.localSeats.length };
       },
       aimAt(x, z) { const b = game.balls[game.match.activePlayer]; game.aims[game.match.activePlayer] = bearingTo({ x: b.p[0], z: b.p[2] }, { x, z }); game.preview.key = ''; },
       setAim(a) { game.aims[game.match.activePlayer] = a; game.preview.key = ''; },
       setClub(id) { game._selectClub(id, true); },
-      /** A synthetic swing through the same commit path as real input. */
       swing(power, accuracy = 0) {
         if (!game._canSwing()) return false;
         game.swing.phase = 'committed'; game.swing.backswing = power;
@@ -1597,9 +2416,12 @@ export class DeskGolfGame {
         game._selectClub(plan.club, true);
         return this.swing(Math.max(0.05, Math.min(1.1, plan.power * (1 + jitter(noise)))), 0) ? plan : null;
       },
+      addLocal(name) { game.localSeats.push({ seat: `local-dev-${game.localSeats.length}`, name, preset: 'new-hire', input: 'local' }); game._renderMeeting(); },
+      start(opts = {}) { Object.assign(game.options, opts); game.begin(); },
       skipIntro() { game._skipIntro(); },
-      skipScene() { game.scene_?.skip(); },
+      skipScene() { game.scene_?.skip(); if (game.fine && !game.fine.done) game.fine.close(); },
       fast(k = 1) { game.timeScale = k; },
+      forcePerk(perkId) { if (game.perks.plan) game.perks.plan.perkId = perkId; return game.perks.plan; },
     };
   }
 }
