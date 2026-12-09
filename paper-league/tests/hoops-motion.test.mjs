@@ -70,7 +70,8 @@ test('a deliberate down-and-out dip grabs, returning through the grip lifts, and
   assert.equal(reading.release.timing, 0);
   assert.equal(reading.release.clean, true);
   assert.equal(reading.release.label, 'CLEAN');
-  assert.equal(motion.state, 'ready');
+  // The follow-through has to calm before the next gesture can arm.
+  assert.equal(motion.state, 'recover');
   assert.equal(motion.lastRelease.liftMs, 420);
 });
 
@@ -132,7 +133,7 @@ test('duplicate timestamps and repeat flicks with empty hands can never fire twi
 
   const repeat = feed(motion, 4500, { beta: 60, rate: 300 });
   assert.equal(repeat.release, undefined, 'empty hand has nothing to release');
-  assert.equal(repeat.phase, 'ready');
+  assert.equal(repeat.phase, 'recover', 'the follow-through has not calmed yet');
 });
 
 test('a long lift relaxes to held; a snap still requires a fresh lift', () => {

@@ -826,6 +826,12 @@ body.playing { overflow: hidden; }
   text-transform: uppercase; color: var(--ink-soft);
 }
 .hoops-end-reason.shots { border-color: rgba(42, 43, 61, 0.24); background: rgba(255, 253, 247, 0.5); }
+.hoops-result-level {
+  display: inline-block; margin: 2px 0 6px; padding: 3px 10px 2px; border-radius: 999px;
+  font: 800 11px/1.2 var(--display); letter-spacing: 0.08em; text-transform: uppercase;
+  background: rgba(255, 106, 61, 0.14); color: var(--orange-deep);
+}
+.hoops-result-level[data-difficulty="easy"] { background: rgba(44, 143, 158, 0.16); color: #155d68; }
 .hoops-tallies { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin: 0 0 10px; }
 .hoops-tally {
   border: 2px solid rgba(42, 43, 61, 0.14); border-radius: 12px;
@@ -1436,6 +1442,30 @@ body.kaleido-open { overflow: hidden; }
 .hoops-ball-pill[data-type="splash"] { background: #bff4f6; border-color: #155d68; color: #11333a; }
 .hoops-grip-pill[data-locked="0"] { background: rgba(141, 183, 199, 0.28); }
 .hoops-grip-pill[data-locked="1"] { background: rgba(255, 201, 77, 0.36); }
+
+/* Easy / Hard, picked before the round. The card's copy follows the choice. */
+.hoops-level { margin-top: 12px; }
+.hoops-level .eyebrow { margin: 0 0 5px; color: var(--orange-deep); }
+.hoops-level-keys { margin-left: 6px; color: var(--ink-soft); font-size: 0.85em; letter-spacing: 0.12em; }
+.hoops-level .fine { margin: 5px 0 0; font-size: 10.5px; color: var(--ink-soft); }
+.hoops-level-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hoops-level-btn {
+  display: grid; gap: 2px; justify-items: start; cursor: pointer; text-align: left;
+  padding: 7px 10px 6px; border-radius: 10px;
+  border: 2px solid rgba(42, 43, 61, 0.16);
+  background: rgba(255, 253, 246, 0.72); color: var(--ink-soft);
+  font-family: var(--sans); transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.hoops-level-btn b { font: 800 13px/1 var(--display); letter-spacing: 0.06em; color: var(--ink); }
+.hoops-level-btn span { font: 700 10px/1.15 var(--sans); color: var(--ink); }
+.hoops-level-btn em { font: 800 8px/1.1 var(--sans); font-style: normal; letter-spacing: 0.08em; color: var(--orange-deep); }
+.hoops-level-btn:hover, .hoops-level-btn:focus-visible { transform: translateY(-1px); border-color: var(--orange-deep); outline: none; }
+.hoops-level-btn.on { background: var(--sun); border-color: var(--ink); box-shadow: 0 2px 0 rgba(42, 43, 61, 0.24); }
+.hoops-start[data-difficulty="easy"] .hard-only,
+.hoops-start[data-difficulty="hard"] .easy-only { display: none; }
+.hoops-tut-steps i { font-style: normal; }
+.hoops-pill[data-difficulty="easy"] { box-shadow: inset 3px 0 0 #7fd6dd; }
+.hoops-pill[data-difficulty="hard"] { box-shadow: inset 3px 0 0 var(--orange-deep); }
 
 .hoops-money { margin-top: 12px; }
 .hoops-money .eyebrow { margin: 0 0 5px; color: var(--orange-deep); }
