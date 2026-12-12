@@ -23,6 +23,7 @@
 | Timer and refresh | Browser confirmed first expiry passes without a stroke, a display refresh restores the turn, and host extension resumes the golfer after a second expiry. Near-expiry was set from the local development hook. |
 | Office Perks | Three separate rendered tests selected a seed to expose each perk, searched a normal shot input, then hit and collected it via live physics. Confirmed collector ownership, fire rebound on the next shot, and radius 0.13 for Big Promotion. |
 | Office worker contact | A rendered shot bounced off the receptionist, triggered the caption, and kept a purple paper mark through the next turn. Unit tests cover the identity and stronger reaction; the temporary obstacle has no rendered recovery recording. |
+| Existing sports | The native tennis court and Paper Hoops opened in Chrome. Kaleydo tennis, bowling and sword duel reached their sport setup screens. The existing regression suite passed. Full controller rounds in those sports remain untested in this pass. |
 | Existing arcade build | `npm ci`, Vite `npm run build`, browser and Cloudflare `typecheck` passed inside `kaleydo`. The package emitted its Rapier chunk size warning. The root package has no separate build, lint or type-check command. |
 | Physical devices and deployment | iOS Safari and Android Chrome devices were unavailable. Testing used a LAN-capable dev server and desktop Chrome. The integration branch is the GitHub delivery target. |
 
