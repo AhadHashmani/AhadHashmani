@@ -129,6 +129,9 @@ export class TVLink {
     let q = 'role=tv';
     if (this.role === 'guest') q = `role=guest&room=${this.room}&gid=${this.guestId()}&name=${encodeURIComponent(this.guestName)}`;
     else if (this.cloud) q = `role=tv&room=${this.room}&key=${this.key}`;
+    const party = new URLSearchParams(location.search).get('party');
+    const partyHost = new URLSearchParams(location.hash.slice(1)).get('partyHost');
+    if (party && partyHost) q += `&${new URLSearchParams({ party, partyHost })}`;
     const ws = new WebSocket(`${proto}//${location.host}/ws?${q}`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;

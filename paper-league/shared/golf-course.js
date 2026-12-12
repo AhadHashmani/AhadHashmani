@@ -65,6 +65,18 @@ function floor(x0, z0, x1, z1, { y = 0, surface = 'carpet', mat = 'carpet', thic
   return box([(x0 + x1) / 2, y - thick / 2, (z0 + z1) / 2], [Math.abs(x1 - x0) / 2, thick / 2, Math.abs(z1 - z0) / 2], mat, { surface, cast: false, tag: 'floor' });
 }
 
+// Shallow bowls and crests in the fairway. The falloff leaves the tee, walls,
+// and neighboring ramps at their authored elevations.
+function contouredFloor(x0, z0, x1, z1, contours, { mat, surface = 'fairway', base = -1 } = {}) {
+  return heightfield(x0, z0, x1, z1, (x, z) => {
+    let y = 0;
+    for (const [cx, cz, width, length, rise] of contours) {
+      y += rise * (1 - ss(0, 1, Math.hypot((x - cx) / width, (z - cz) / length)));
+    }
+    return y * ss(0, 1.5, Math.min(x - x0, x1 - x, z - z0, z1 - z));
+  }, { cell: 0.5, surface, mat, base, tag: 'fairway' });
+}
+
 function wall(x0, z0, x1, z1, { h = 26, t = 0.6, y = 0, mat = 'wall', fade = true, surface = 'plastic', tag = 'wall' } = {}) {
   const dx = x1 - x0, dz = z1 - z0;
   const L = Math.hypot(dx, dz);
@@ -238,7 +250,7 @@ const HOLE_DEFS = [
     perks: [{ id: 'reception-side', x: 4.8, z: -10, lift: 0.25 }],
     fire: [[-8, 11, -19], [8.5, 11, -17], [11.5, 4.6, 4.5], [-10.5, 4.9, -4], [10, 11, -20.6]],
     build: () => [
-      floor(-14, -44, 14, 8, { mat: 'carpetBlue' }),
+      contouredFloor(-14, -44, 14, 8, [[0, -7, 7, 4, 0.24], [0.8, -13, 9, 6, -0.43], [-1, -19, 6, 4, 0.23]], { mat: 'carpetBlue' }),
       ...room(-14, -44, 14, 8, { mat: 'wallWarm' }),
       // The reception desk: a canopy with a modesty panel the ball rolls under.
       ...desk({ x: 0, z: -18, w: 22, d: 6.4, h: 11, top: 0.6, leg: 0.9, inset: 0.3, mat: 'woodLight', extraLegs: [[-3.8, -2.6], [3.8, -2.6], [-3.8, 2.6], [3.8, 2.6]] }),
@@ -281,7 +293,7 @@ const HOLE_DEFS = [
         return 1.15 * ss(6.5, 11.3, r) * ss(-22, -28, z) * (1 - ss(10, 16, x));
       };
       return [
-        floor(-6, -42, 34, 4, { mat: 'carpetGrey' }),
+        contouredFloor(-6, -42, 34, 4, [[-0.5, -5.5, 5.2, 3.8, 0.21], [-3.7, -12.5, 3.5, 5.7, -0.31], [11, -18, 4.3, 3.5, 0.17]], { mat: 'carpetGrey' }),
         heightfield(-6, -42, 5.5, -22, bank, { mat: 'carpetGrey', tag: 'camber' }),
         heightfield(5.5, -42, 16, -29.5, bank, { mat: 'carpetGrey', tag: 'camber' }),
         prop('camberChevrons', [0, 0, 0], { pts: [[-2.5, -33.5], [-1, -38], [3.5, -39.2]] }),
@@ -327,7 +339,7 @@ const HOLE_DEFS = [
     perks: [{ id: 'past-the-spill', x: -2, z: -31, lift: 0.25 }],
     fire: [[-10.6, 9, -5.5], [-10.6, 9, 1.2], [10.6, 18, -46.5], [-8.4, 7.4, -43.5], [10.6, 0, 2]],
     build: () => [
-      floor(-12, -50, 12, 4, { mat: 'tileCheck', surface: 'tile' }),
+      contouredFloor(-12, -50, 12, 4, [[1, -5, 5, 3.7, 0.17], [6.8, -13.8, 5.0, 6.5, -0.29], [8.6, -24.2, 4.0, 6.3, 0.16]], { mat: 'tileCheck', surface: 'tile' }),
       ...room(-12, -50, 12, 4, { mat: 'wallMint' }),
       // The napkin-stack green with a vertical lip, and a folded-paper ramp on the right.
       stack({ x: 2, z: -43, w: 14, d: 14, h: 0.45, mat: 'napkin', surface: 'felt', tag: 'green' }), // back edge meets the wall: no slot behind the green
@@ -381,7 +393,7 @@ const HOLE_DEFS = [
     perks: [{ id: 'call-button-side', x: 3.1, z: -12.4, lift: 0.25 }],
     fire: [[-4.6, 4.4, -12], [4.6, 0, 2.6], [-5, 0, -20], [5, 0, -24]],
     build: () => [
-      floor(-6, -31, 6, 4, { mat: 'carpetGrey' }),
+      contouredFloor(-6, -31, 6, 4, [[0, -7, 5.8, 4.5, 0.2], [0.4, -13.5, 5.4, 6, -0.32], [-0.6, -21.2, 5.2, 6, 0.18]], { mat: 'carpetGrey' }),
       wall(-6, 4, 6, 4, { mat: 'wallCool' }), wall(-6, -31, -6, 4, { mat: 'wallCool' }), wall(6, -31, 6, 4, { mat: 'wallCool' }),
       // Elevator lobby wall with the open doors, a tall office door frame round them.
       wall(-8, -31, -4, -31, { t: 0.8, mat: 'steelWall', surface: 'metal', fade: false, tag: 'elevatorFrame' }),
@@ -426,7 +438,7 @@ const HOLE_DEFS = [
     fire: [[-7.2, 9.2, -3.8], [7.6, 1.5, -30], [-7.4, 1.0, -36], [6.5, 0, -57], [-6, 0, -62]],
     build: () => [
       floor(-10, -12, 10, 3.5, { mat: 'carpetWarm', thick: 1.6 }),
-      floor(-10, -64, 10, -20, { mat: 'carpetWarm', thick: 1.6 }),
+      contouredFloor(-10, -64, 10, -20, [[0, -28, 8.5, 6, 0.21], [-1.0, -36, 8.5, 8, -0.44], [1.0, -44.8, 7, 6.3, 0.19]], { mat: 'carpetWarm', base: -1.6 }),
       floor(-10, -20, 10, -12, { y: -1.2, mat: 'shred', surface: 'paper', thick: 0.4 }),
       wall(-10, -64, -10, 3.5, { mat: 'wallWarm' }), wall(10, -64, 10, 3.5, { mat: 'wallWarm' }),
       wall(-10, -64, 10, -64, { mat: 'wallWarm' }),
@@ -479,7 +491,7 @@ const HOLE_DEFS = [
         return 2 + along * prof;
       };
       return [
-        floor(-10, -24, 10, 4, { mat: 'carpetGrey' }),
+        contouredFloor(-10, -24, 10, 4, [[-2.3, -6, 6.5, 4, 0.18], [-2.1, -12, 7, 5.4, -0.33], [2, -17, 5.5, 4.5, 0.17]], { mat: 'carpetGrey' }),
         // Tier 1: an open drawer, 10 cm up, reached by a folder ramp on the left.
         ramp([-5.5, -19.8, 0], [-5.5, -24, 1.0], 7.4, { mat: 'manila', surface: 'paper' }),
         box([0, 0.5, -36], [10, 0.5, 12], 'drawer', { surface: 'paper', tag: 'tier' }),
@@ -522,7 +534,7 @@ const HOLE_DEFS = [
     perks: [{ id: 'low-and-right', x: 4.5, z: -21, lift: 0.25 }],
     fire: [[-7, 0, -24], [6.4, 0, 2.4], [-6.6, 0, -28.6], [6.8, 0, -28.4]],
     build: () => [
-      floor(-8, -30, 8, 4, { mat: 'carpetBlue' }),
+      contouredFloor(-8, -30, 8, 4, [[0, -6, 5, 3.8, 0.22], [0.6, -13, 6.3, 5.5, -0.35]], { mat: 'carpetBlue' }),
       ...room(-8, -30, 8, 4, { mat: 'wallCool' }),
       prop('vent', [-7.65, 2.2, -13], { yaw: Math.PI / 2, w: 8, h: 3 }),
       prop('streamers', [-7.5, 2.2, -13], { count: 5, length: 3.2, dir: [1, 0, 0] }),
@@ -549,7 +561,7 @@ const HOLE_DEFS = [
     fire: [[-12, 0, 4.4], [-13.5, 0, -10], [-14, 0, -96], [10, 5.5, -94], [-9.6, 5.5, -86]],
     build: () => {
       const out = [
-        floor(-16, -102, 16, 12, { mat: 'carpetDark' }),
+        contouredFloor(-16, -102, 16, 12, [[8.2, -7.7, 6.9, 7.1, 0.27], [11.2, -19, 6.5, 8.5, -0.45], [12.7, -48, 4.7, 14, -0.38], [12.5, -65, 4.8, 9.4, 0.22]], { mat: 'carpetDark' }),
         ...room(-16, -102, 16, 12, { mat: 'wallBoard' }),
         // The table: a ceiling to a paper golfer, and a fast wooden fairway on top.
         box([0, 5.4, -53], [5.5, 0.2, 25], 'woodDark', { surface: 'wood', fade: true, tag: 'table' }),
@@ -597,7 +609,7 @@ const HOLE_DEFS = [
     perks: [{ id: 'rug-side', x: 5.8, z: -18, lift: 0.25 }],
     fire: [[-9.5, 8, -40], [-11.5, 8, -48], [12.6, 20, -48], [12.6, 20, -56], [11, 0, -10]],
     build: () => [
-      floor(-14, -106, 14, 4, { mat: 'hardwood', surface: 'wood' }),
+      contouredFloor(-14, -106, 14, 4, [[-1, -6, 8, 4.5, 0.18], [1, -13.1, 10, 6.6, -0.32], [-7.7, -66, 5.1, 5.5, -0.34]], { mat: 'hardwood', surface: 'wood' }),
       ...room(-14, -106, 14, 4, { mat: 'wallExec' }),
       box([0, 0.02, -40], [9, 0.02, 20], 'rug', { surface: 'rug', cast: false, tag: 'rug' }),
       // Book step and its sticky-note side ramp.
@@ -1061,6 +1073,20 @@ for (const d of HOLE_DEFS) {
 
 const ORIGINS = layoutOrigins(HOLE_DEFS);
 
+// Each front-nine fan sweeps across a route. The stand is off the direct
+// putt line so timing a chip and staying low are both viable.
+const FAN_POSITIONS = {
+  reception: [-2.3, -11.5, 1.85],
+  cubicles: [-2.8, -10.7, 1.90],
+  breakroom: [9.5, -15, -1.22],
+  'going-up': [2.45, -15.4, -1.24],
+  'copy-room': [-3.3, -32.2, 1.92],
+  filing: [0.9, -13.1, -1.32],
+  vent: [3.0, -11.8, -1.50],
+  boardroom: [8.3, -10, 1.85],
+  executive: [-2.6, -13.0, 1.76],
+};
+
 function shiftPrim(p, ox, oz) {
   const s = { ...p };
   if (p.prim === 'box' || p.prim === 'cyl') s.c = [p.c[0] + ox, p.c[1], p.c[2] + oz];
@@ -1086,7 +1112,21 @@ export function buildHole(index) {
   const d = HOLE_DEFS[index];
   if (!d) throw new Error(`no hole ${index}`);
   const [ox, oz] = ORIGINS[index];
-  const prims = d.build().map((p) => shiftPrim(p, ox, oz));
+  const local = d.build();
+  const fanPosition = FAN_POSITIONS[d.id];
+  let fan = null;
+  if (fanPosition) {
+    const [x, z, yaw] = fanPosition;
+    const y = surfaceY(local, x, z, 1);
+    fan = { id: 'paper-fan', shape: 'fan', c: [x + ox, y + 0.8, z + oz], yaw, sweep: 0.45, phase: index * 0.73, range: 6.5, label: 'Oscillating fan' };
+    local.push(
+      cyl([x, y + 0.09, z], 0.55, 0.13, 'fanBase', { surface: 'plastic', tag: 'fan' }),
+      cyl([x, y + 0.42, z], 0.19, 0.33, 'chrome', { surface: 'metal', tag: 'fan' }),
+      cyl([x, y + 0.8, z], 0.36, 0.43, 'chrome', { surface: 'metal', tag: 'fan', hidden: true }),
+      prop('paperFan', [x, y + 0.8, z], fan),
+    );
+  }
+  const prims = local.map((p) => shiftPrim(p, ox, oz));
   const g = d.goal;
   const goal = g.type === 'cup'
     ? { ...g, x: g.x + ox, z: g.z + oz }
@@ -1095,6 +1135,7 @@ export function buildHole(index) {
     ? { ...h, circles: h.circles.map(([x, z, r]) => [x + ox, z + oz, r]) }
     : { ...h, c: [h.c[0] + ox, h.c[1], h.c[2] + oz] }));
   const drafts = (d.drafts || []).map((f) => ({ ...f, c: [f.c[0] + ox, f.c[1], f.c[2] + oz] }));
+  if (fan) drafts.push(fan);
   const goalPoint = g.type === 'cup' ? { x: goal.x, y: goal.y, z: goal.z } : { x: goal.c[0], y: goal.c[1] - goal.h[1], z: goal.c[2] };
   // Two tee spots side by side, square to the opening line.
   const route = d.route.map(([x, z]) => ({ x: x + ox, z: z + oz }));

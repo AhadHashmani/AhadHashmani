@@ -21,6 +21,8 @@ import { lookOf, swatchSVG, golferSVG, clubSVG, CLUB_INFO, ICONS } from './golf-
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+const party = params.get('party');
+const partySession = new URLSearchParams(location.hash.slice(1)).get('partySession');
 const MOCK = params.get('mock') === '1';
 
 /* ── small DOM helper: text only, never HTML, for anything typed ─────────── */
@@ -175,6 +177,9 @@ function turnStamp() {
 function sendReady(fields) {
   if (!socket || !S.online || !S.joined) return;
   socket.emit(EVENTS.ready, fields);
+  if (party && window.parent !== window && typeof fields.ready === 'boolean') {
+    window.parent.postMessage({ type: 'paper:pad-ready', ready: fields.ready }, location.origin);
+  }
 }
 
 /* ── derived helpers ─────────────────────────────────────────────────────── */
@@ -1442,7 +1447,11 @@ async function boot() {
   socket.on('connect', () => {
     S.online = true; S.everOnline = true; S.attempt = 0;
     S.pending.clear(); // pending indicators never survive a reconnect
-    if (S.token && S.room) {
+    if (party && partySession && S.room) {
+      S.joining = !S.joined;
+      S.reclaiming = S.joined;
+      socket.emit(EVENTS.join, { room: S.room, party, partySession, preset: S.preset });
+    } else if (S.token && S.room) {
       S.reclaiming = true;
       socket.emit(EVENTS.reclaim, { room: S.room, token: S.token, name: S.name });
     }

@@ -912,6 +912,15 @@ export class DeskGolfGame {
 
   /* ── hole intro / transitions ──────────────────────────────────────────── */
 
+  _courseView(point) {
+    const h = this.hole;
+    const height = clamp((h.bounds[3] - h.bounds[1]) * 0.44, 34, 48);
+    return {
+      pos: new THREE.Vector3(point.x + 4, height, point.z + 5),
+      look: new THREE.Vector3(point.x, point.y ?? 0, point.z),
+    };
+  }
+
   _holeIntro() {
     const h = this.hole;
     const m = this.match;
@@ -921,15 +930,18 @@ export class DeskGolfGame {
     const t = h.teeCentre;
     const first = h.route[1] || gp;
     const dir = new THREE.Vector2(first.x - t.x, first.z - t.z).normalize();
-    const mid = h.route[Math.floor(h.route.length / 2)];
-    const pts = [
-      { pos: new THREE.Vector3(gp.x + 6, gp.y + 12, gp.z - 4), look: new THREE.Vector3(gp.x, gp.y, gp.z) },
-      { pos: new THREE.Vector3(mid.x + 8, 14, mid.z + 6), look: new THREE.Vector3(mid.x, 0, mid.z) },
-      { pos: new THREE.Vector3(t.x - dir.x * 5, 3.2, t.z - dir.y * 5), look: new THREE.Vector3(t.x + dir.x * 6, 0.4, t.z + dir.y * 6) },
-    ];
-    const dur = this.settings.reducedMotion ? 2.4 : 4.6;
+    const look = new THREE.Vector3(t.x + dir.x * 4, 0.4, t.z + dir.y * 4);
+    const pos = new THREE.Vector3(t.x - dir.x * 2.6, 1.6, t.z - dir.y * 2.6);
+    const overTee = this._courseView(t);
+    overTee.pos.x = pos.x;
+    overTee.pos.z = pos.z;
+    overTee.look.copy(look);
+    const pts = [this._courseView(gp), this._courseView(h.route[Math.floor(h.route.length / 2)]), overTee, { pos, look }];
+    const dur = this.settings.reducedMotion ? 1.2 : 3.9;
     this.introCam = { pts, t: 0, dur };
     this.cam.mode = 'intro';
+    this.cam.pos.copy(pts[0].pos);
+    this.cam.look.copy(pts[0].look);
     if (this.el['golf-skip']) { this.el['golf-skip'].hidden = false; this.el['golf-skip'].textContent = 'Skip intro ▸'; }
     this._syncHud(true);
     this._broadcast(true);
@@ -946,6 +958,8 @@ export class DeskGolfGame {
     K.planHole(this.perks, this.match.holeIndex, this.hole, active);
     if (r.empty) { this._holeComplete(); return; }
     this._startTurn(r.active, true);
+    // The first aim frame after a flyover belongs to the actual active tee.
+    this._updateCamera(0, true);
     this._snapshot();
   }
 
@@ -971,11 +985,12 @@ export class DeskGolfGame {
   _transitionTo(courseIndex) {
     const from = { pos: this.cam.pos.clone(), look: this.cam.look.clone() };
     this._loadHole(courseIndex, { keepOld: true });
-    const h = this.hole;
-    const to = { pos: new THREE.Vector3(h.goalPoint.x + 6, h.goalPoint.y + 12, h.goalPoint.z - 4), look: new THREE.Vector3(h.goalPoint.x, h.goalPoint.y, h.goalPoint.z) };
-    const dur = this.settings.reducedMotion ? 0.01 : 1.8;
+    const to = this._courseView(this.hole.goalPoint);
+    const above = from.pos.clone();
+    above.y = Math.max(from.pos.y, to.pos.y);
+    const dur = this.settings.reducedMotion ? 0.01 : 1.65;
     this.cam.mode = 'script';
-    this.cam.script = { from, to, t: 0, dur, done: () => {
+    this.cam.script = { from, above, to, t: 0, dur, done: () => {
       this._disposeArt(this.oldArt);
       this.oldArt = null;
       this._holeIntro();
@@ -1421,7 +1436,7 @@ export class DeskGolfGame {
     const speed = (Math.hypot(...velocity) * 0.36).toFixed(1); // 10 cm per simulation unit
     this.hitStats[a.player] = `${speed} km/h launch · ${Math.round(a.spec.power * 100)}% input · ${Math.abs(deviation) < 0.5
       ? 'on line' : `${Math.abs(deviation).toFixed(1)}° ${deviation < 0 ? 'left' : 'right'}`}`;
-    strike(this.sim, velocity, { bite: club.bite || 1 });
+    strike(this.sim, velocity, { bite: club.bite || 1, windTime: this.time });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
     this.shotStartedAt = this.time;
@@ -1449,6 +1464,8 @@ export class DeskGolfGame {
         if (ev.n && Math.abs(ev.n[1]) < 0.4 && ev.strength > 2) this.audio.wallTap();
       } else if (ev.type === 'trigger') {
         this._onPerkTrigger(ev, sim);
+      } else if (ev.type === 'fanLift') {
+        this._toast('FAN LIFT', 'Airflow is carrying the ball');
       }
     }
     if (!this.sim) return;
@@ -1588,21 +1605,11 @@ export class DeskGolfGame {
     if (!r.ok) return;
     if (r.matchOver) { this._matchOver(r.result); return; }
     const next = this.holeList[r.holeIndex];
-    // The elevator already brought the next floor into view.
+    // The elevator loads the next room. Its flyover begins above the walls
+    // and ends at the tee before swinging is enabled.
     if (this.sceneLoadedHole === next) {
       this.sceneLoadedHole = null;
-      const b = M.beginHole(this.match, r.holeIndex);
-      if (b.ok) {
-        K.planHole(this.perks, r.holeIndex, this.hole, this.party.map((_, i) => i).filter((i) => !this.match.dnf[i]));
-        if (b.empty) this._holeComplete();
-        else {
-          this._startTurn(b.active, true);
-          // The elevator camera belongs to the previous room. Never lerp it
-          // across the intervening walls while the next tee accepts input.
-          this._updateCamera(0, true);
-          this._snapshot();
-        }
-      }
+      this._holeIntro();
       return;
     }
     this._transitionTo(next);
@@ -1983,7 +1990,8 @@ export class DeskGolfGame {
     for (const g of this.golfers) {
       if (g.label?.material) g.label.material.opacity = Math.max(0, Math.min(1, (g.root.position.distanceTo(camPos) - 1.8) / 1.5));
     }
-    if (this.art) Art.animateArt(this.art.animated, dt, this.time);
+    const windTime = this.sim?.moving ? this.sim.windTime + this.sim.time : this.time;
+    if (this.art) Art.animateArt(this.art.animated, dt, this.time, windTime);
     if (this.oldArt) Art.animateArt(this.oldArt.animated, dt, this.time);
     this._animateDoors(dt);
     this.workers?.update(dt, this.time, Boolean(this.strokeAnim || this.sim), this.balls, this.settings.reducedMotion);
@@ -2034,13 +2042,15 @@ export class DeskGolfGame {
     const remote = this.remotePose && this.time - this.remotePose.at < 0.6;
     const power = live ? clamp(this.swing.backswing, 0.02, 1.1) : remote ? clamp(this.remotePose.backswing, 0.02, 1.1) : 1;
     const mods = K.previewModifiers(this.perks, m.holeIndex, p);
-    const key = `${b.p.map((v) => v.toFixed(2)).join(',')}|${this.aims[p].toFixed(3)}|${club.id}|${power.toFixed(2)}|${mods.powerMult}|${mods.radius}|${mods.bounce}`;
+    const putter = club.id === 'putter';
+    const hasFan = !putter && this.hole.drafts.some((d) => d.shape === 'fan');
+    const windTime = hasFan ? Math.floor(this.time * 5) / 5 : 0;
+    const key = `${b.p.map((v) => v.toFixed(2)).join(',')}|${this.aims[p].toFixed(3)}|${club.id}|${power.toFixed(2)}|${mods.powerMult}|${mods.radius}|${mods.bounce}|${windTime}`;
     if (key === this.preview.key) return;
     if (this.time - this.preview.at < 0.05 && (live || remote)) return;
     this.preview.key = key;
     this.preview.at = this.time;
-    const putter = club.id === 'putter';
-    const r = simulate(this.world, b.p, launchVelocity(club, this.aims[p], power, 0, { mult: mods.powerMult }), { record: true, every: putter ? 3 : 2, until: putter ? null : 'land', maxTime: putter ? 8 : 6, radius: mods.radius || b.radius, bounce: mods.bounce, bite: club.bite || 1 });
+    const r = simulate(this.world, b.p, launchVelocity(club, this.aims[p], power, 0, { mult: mods.powerMult }), { record: true, every: putter ? 3 : 2, until: putter ? null : 'land', maxTime: putter ? 8 : 6, radius: mods.radius || b.radius, bounce: mods.bounce, bite: club.bite || 1, windTime });
     let pts = r.path || [];
     if (putter && pts.length) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * 0.5)));
     const arr = this.previewLine.geometry.attributes.position.array;
@@ -2055,7 +2065,7 @@ export class DeskGolfGame {
     this.preview.carry = Math.hypot(land[0] - b.p[0], land[2] - b.p[2]);
     this.preview.ceiling = r.ceilingHit;
     this.preview.rise = land[1] - b.p[1];
-    this.preview.draft = (this.hole.drafts || []).length > 0 && !putter;
+    this.preview.draft = r.ball.windInfluenced;
     this.preview.power = power;
     this.preview.mult = mods.powerMult;
     this.preview.slope = this.hole.colliders.some((c) => c.type === 'heightfield');
@@ -2138,10 +2148,11 @@ export class DeskGolfGame {
     } else if (c.mode === 'script' && c.script) {
       const s = c.script;
       s.t += dt;
-      const u = ease(clamp(s.t / s.dur, 0, 1));
-      c.pos.lerpVectors(s.from.pos, s.to.pos, u);
-      c.pos.y += Math.sin(u * Math.PI) * (reduced ? 0 : 10);
-      c.look.lerpVectors(s.from.look, s.to.look, u);
+      const u = clamp(s.t / s.dur, 0, 1);
+      const travel = reduced ? 1 : ease((u - 0.37) / 0.63);
+      if (u < 0.37 && !reduced) c.pos.lerpVectors(s.from.pos, s.above, ease(u / 0.37));
+      else c.pos.lerpVectors(s.above, s.to.pos, travel);
+      c.look.lerpVectors(s.from.look, s.to.look, travel);
       this._applyCamera(dt);
       if (s.t >= s.dur) { c.script = null; c.mode = 'free'; s.done?.(); }
       return;
@@ -2154,7 +2165,20 @@ export class DeskGolfGame {
       const putt = this.clubs[p] === 'putter';
       const back = putt ? 1.9 : 2.8, side = putt ? 0.2 : 0.3, up = putt ? 0.85 : 1.3;
       const push = c.mode === 'swing' ? 0.85 : 1;
-      c.tPos.set(b.p[0] - fx * back * push + rx * side, b.p[1] + up * push, b.p[2] - fz * back * push + rz * side);
+      const dx = -fx * back * push + rx * side, dz = -fz * back * push + rz * side;
+      const lift = up * push - 0.20;
+      // Rear tee rows and drop lies can put a wall behind the golfer. Keep
+      // the whole sightline on the ball's side of it, including elevator doors.
+      const probe = [0, 0, 0];
+      let room = 1;
+      for (let i = 2; i <= 24; i += 1) {
+        const u = i / 24;
+        probe[0] = b.p[0] + dx * u;
+        probe[1] = b.p[1] + 0.20 + lift * u;
+        probe[2] = b.p[2] + dz * u;
+        if (insideSolid(this.world, probe, 0.14)) { room = (i - 1) / 24; break; }
+      }
+      c.tPos.set(b.p[0] + dx * room, b.p[1] + 0.20 + lift * room, b.p[2] + dz * room);
       const ahead = putt ? 2.6 : 4.0;
       c.tLook.set(b.p[0] + fx * ahead, b.p[1] - 0.15, b.p[2] + fz * ahead);
       rate = reduced ? 12 : 4;
@@ -2384,7 +2408,7 @@ export class DeskGolfGame {
       const notes = [];
       if (pv.mult > 1) notes.push('2× power (Double Overtime)');
       if (K.previewModifiers(this.perks, m.holeIndex, p).big) notes.push('big ball');
-      if (pv.draft) notes.push('includes the vent draft');
+      if (pv.draft) notes.push('airflow changes this shot');
       if (pv.slope) notes.push('slopes change the roll');
       if (Math.abs(pv.rise) > 0.15 && club.id !== 'putter') notes.push(pv.rise > 0 ? 'lands higher' : 'lands lower');
       notes.push(`${SURFACES[b.lie]?.label || 'Carpet'} lie`);
@@ -2509,7 +2533,7 @@ export class DeskGolfGame {
         club: this.clubs?.[i], clubs, suggested: mine ? this._suggestCache?.id : null,
         aimDeg: Math.round(((this.aims?.[i] || 0) * 180) / Math.PI), lie: SURFACES[b?.lie]?.label || 'Carpet',
         carry: mine && this.preview.land ? formatDistance(this.preview.carry) : null,
-        carryNote: mine ? [this.preview.mult > 1 ? '2× power' : null, perk.big ? 'big ball' : null, (this.hole.drafts || []).length ? 'vent draft' : null].filter(Boolean).join(' · ') : null,
+        carryNote: mine ? [this.preview.mult > 1 ? '2× power' : null, perk.big ? 'big ball' : null, this.preview.draft ? 'airflow changes this shot' : null].filter(Boolean).join(' · ') : null,
         lastHit: this.hitStats?.[i] || null,
         overview: mine ? Boolean(this.overview) : false, grid: Boolean(this.grid),
         holeStrokes: M.holeTotal(cell), done: cell.done, pickedUp: cell.pickedUp, dnf: m.dnf[i],

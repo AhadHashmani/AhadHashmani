@@ -215,7 +215,7 @@ test('heightfield holes really slope: a ball released at rest on the camber roll
   }
   for (const h of sloped) {
     const w = worldOf(h, { hazards: [], goal: null });
-    for (const c of h.colliders.filter((q) => q.type === 'heightfield')) {
+    for (const c of h.colliders.filter((q) => q.type === 'heightfield' && q.tag !== 'fairway')) {
       // The steepest vertex-centred spot on this terrain.
       let best = null;
       for (let iz = 1; iz < c.nz; iz += 1) {
@@ -237,6 +237,19 @@ test('heightfield holes really slope: a ball released at rest on the camber roll
       const moved = Math.hypot(ball.p[0] - best.x, ball.p[2] - best.z);
       assert.ok(moved > 0.25, `${h.name}/${c.tag}: a ball at rest on the slope rolls (${moved.toFixed(2)})`);
     }
+  }
+});
+
+test('each front-nine fairway has real dips and a fan that can block a ball', () => {
+  for (const h of HOLES.slice(0, 9)) {
+    const fairway = h.colliders.find((c) => c.tag === 'fairway');
+    assert.ok(fairway.h.some((y) => y < -0.24), `${h.name} has a bowl below grade`);
+    assert.ok(fairway.h.some((y) => y > 0.12), `${h.name} has a crest above grade`);
+    const fan = h.drafts.find((draft) => draft.shape === 'fan');
+    assert.ok(fan, `${h.name} has moving airflow`);
+    const art = h.prims.find((p) => p.name === 'paperFan');
+    assert.deepEqual(art.at, fan.c, 'fan grille sits at the source of its airflow');
+    assert.ok(h.colliders.some((p) => p.tag === 'fan' && p.c[0] === fan.c[0] && p.c[2] === fan.c[2]));
   }
 });
 

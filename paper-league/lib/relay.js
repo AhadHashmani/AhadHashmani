@@ -12,19 +12,25 @@
  * iteration, and it works identically across both transports.
  */
 import * as accounts from './accounts.js';
+import { randomToken } from '../shared/golf-protocol.js';
+import { KALEYDO_SPORTS } from '../shared/kaleydo.js';
 
 const sockets = new Set();
 const rooms = new Map();
 const slotOf = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PARTY_MODES = new Set(['lobby', 'tennis', 'flight', 'race', 'isles', 'hoops', 'hockey', 'golf', 'arcade']);
+const ARCADE_GAMES = new Set(KALEYDO_SPORTS.map(({ id }) => id));
 export const MAX_PLAYERS = 4;
+const MAX_PARTY_PLAYERS = 8;
 
-export function createRoom({ golfHostToken = null } = {}) {
+export function createRoom({ golfHostToken = null, hostToken = null } = {}) {
   let code = '';
   do {
     code = Array.from({ length: 4 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
   } while (rooms.has(code));
-  rooms.set(code, { code, createdAt: Date.now(), phones: new Set(), golfHostToken });
+  const selection = { mode: 'lobby', game: null, golfRoom: null, revision: 0 };
+  rooms.set(code, { code, createdAt: Date.now(), phones: new Set(), golfHostToken, hostToken, selection, members: new Map() });
   return code;
 }
 
@@ -34,6 +40,32 @@ export function roomExists(code) {
 
 export function ownsGolfRoom(code, token) {
   return typeof token === 'string' && rooms.get(String(code || '').toUpperCase())?.golfHostToken === token;
+}
+
+export function isPartyRoom(code) {
+  return Boolean(rooms.get(code)?.hostToken);
+}
+
+export function ownsPartyRoom(code, token) {
+  return Boolean(token && rooms.get(code)?.hostToken === token);
+}
+
+export function resolveGolfPartySeat(code, session, golfRoom) {
+  const entry = rooms.get(code);
+  if (entry?.selection.mode !== 'golf' || entry.selection.golfRoom !== golfRoom) return null;
+  return partySeat(code, session);
+}
+
+export function resolveArcadePartySeat(code, session) {
+  if (rooms.get(code)?.selection.mode !== 'arcade') return null;
+  return partySeat(code, session);
+}
+
+function partySeat(code, session) {
+  if (!session) return null;
+  const phone = phonesIn(code).find((s) => s.data.member?.session === session);
+  if (!phone) return null;
+  return { id: phone.data.member.id, name: phone.data.account?.handle || `Player ${phone.data.slot + 1}` };
 }
 
 function phonesIn(room) {
@@ -50,6 +82,8 @@ function presenceFor(room) {
       slot: s.data.slot,
       handle: s.data.account?.handle || null,
       avatar: s.data.account?.avatar || null,
+      member: s.data.member?.id,
+      ready: Boolean(s.data.member?.ready),
       connected: true,
     }))
     .sort((a, b) => a.slot - b.slot);
@@ -69,12 +103,20 @@ export function broadcastPresence(room) {
 function forward(socket, event, data) {
   const room = socket.data.room;
   if (!room) return;
+  if (isPartyRoom(room) && (event === 'motion' || event === 'command')) {
+    if (socket.data.role === 'phone' && !socket.data.member?.ready) return;
+    if (socket.data.role === 'screen' && !socket.data.partyHost) return;
+  }
   const toRole = socket.data.role === 'phone' ? 'screen' : 'phone';
   const payload = { ...data, slot: socket.data.slot };
   for (const peer of sockets) {
     if (peer === socket || peer.data.room !== room || peer.data.role !== toRole) continue;
     peer.emit(event, payload);
   }
+}
+
+function sendSelection(socket, entry) {
+  socket.emit('party:state', { ...entry.selection, ready: Boolean(socket.data.member?.ready) });
 }
 
 export function attachRelay(io) {
@@ -86,35 +128,62 @@ export function attachRelay(io) {
     socket.data.account = null;
 
     socket.on('register', async (payload = {}) => {
+      if (!payload || typeof payload !== 'object') return;
       const role = payload.role === 'phone' || payload.role === 'screen' ? payload.role : null;
       if (!role) return;
       const room = String(payload.room || '').toUpperCase().slice(0, 6);
+      const entry = rooms.get(room);
+      const previousRoom = socket.data.room;
+      const partyHost = role === 'screen' && ownsPartyRoom(room, payload.hostToken);
+      if (role === 'screen' && entry?.hostToken && !partyHost) return;
 
       if (role === 'phone') {
-        if (!rooms.has(room)) {
+        if (!entry) {
           socket.emit('room-missing', { room });
           return;
         }
-        const taken = new Set(phonesIn(room).map((s) => s.data.slot));
-        const slot = [0, 1, 2, 3].find((n) => !taken.has(n));
+        const phones = phonesIn(room);
+        let member = previousRoom === room ? socket.data.member : null;
+        if (!member && entry.hostToken) member = entry.members.get(payload.partySession);
+        const duplicate = member && phones.find((s) => s !== socket && s.data.member === member);
+        const taken = new Set(phones.filter((s) => s !== socket && s !== duplicate).map((s) => s.data.slot));
+        const limit = entry.hostToken ? MAX_PARTY_PLAYERS : MAX_PLAYERS;
+        const preferred = member?.slot ?? (previousRoom === room ? socket.data.slot : null);
+        const slot = Number.isInteger(preferred) && !taken.has(preferred)
+          ? preferred : Array.from({ length: limit }, (_, i) => i).find((n) => !taken.has(n));
         if (slot === undefined) {
-          socket.emit('slot-denied', { reason: 'All four player slots are full.' });
+          socket.emit('slot-denied', { reason: `All ${limit} player slots are full.` });
           return;
         }
+        if (entry.hostToken) {
+          if (!member) {
+            member = { id: randomToken(), session: randomToken(), slot, ready: false };
+            entry.members.set(member.session, member);
+          }
+          member.slot = slot;
+          socket.data.member = member;
+          if (duplicate) {
+            duplicate.data.role = null;
+            duplicate.data.member = null;
+            duplicate.emit('party:replaced');
+          }
+        } else socket.data.member = null;
         socket.data.slot = slot;
-      }
+      } else Object.assign(socket.data, { member: null, slot: null });
 
+      socket.data.partyHost = partyHost;
       socket.data.role = role;
       socket.data.room = room;
       slotOf.set(socket.id, socket.data.slot);
 
+      const registration = Symbol();
+      socket.data.registration = registration;
+      let account = null;
       if (payload.token) {
-        try {
-          socket.data.account = await accounts.findByToken(String(payload.token));
-        } catch {
-          socket.data.account = null;
-        }
+        try { account = await accounts.findByToken(String(payload.token)); } catch { /* guest */ }
       }
+      if (socket.data.registration !== registration || !sockets.has(socket)) return;
+      socket.data.account = account;
 
       socket.emit('registered', {
         role,
@@ -122,8 +191,39 @@ export function attachRelay(io) {
         slot: socket.data.slot,
         handle: socket.data.account?.handle || null,
         avatar: socket.data.account?.avatar || null,
+        ...(socket.data.member ? { partySession: socket.data.member.session } : {}),
       });
+      if (role === 'phone' && entry?.hostToken) sendSelection(socket, entry);
+      if (previousRoom && previousRoom !== room) broadcastPresence(previousRoom);
       broadcastPresence(room);
+    });
+
+    socket.on('party:select', (payload = {}) => {
+      if (!payload || typeof payload !== 'object') return;
+      const entry = rooms.get(socket.data.room);
+      if (!socket.data.partyHost || socket.data.role !== 'screen' || !entry?.hostToken || !PARTY_MODES.has(payload.mode)) return;
+      const mode = payload.mode;
+      const game = mode === 'arcade' && ARCADE_GAMES.has(payload.game) ? payload.game : null;
+      const golfRoom = mode === 'golf' && ownsGolfRoom(payload.golfRoom, payload.golfHostToken)
+        ? payload.golfRoom : null;
+      if ((mode === 'golf' && !golfRoom) || (mode === 'arcade' && !game)) return;
+      const prev = entry.selection;
+      if (prev.mode === mode && prev.game === game && prev.golfRoom === golfRoom) return;
+      entry.selection = { mode, game, golfRoom, revision: prev.revision + 1 };
+      for (const member of entry.members.values()) member.ready = false;
+      for (const phone of phonesIn(entry.code)) sendSelection(phone, entry);
+      broadcastPresence(entry.code);
+    });
+
+    socket.on('party:ready', (payload = {}) => {
+      if (!payload || typeof payload !== 'object') return;
+      const entry = rooms.get(socket.data.room);
+      const ready = payload.ready !== false;
+      if (socket.data.role !== 'phone' || !socket.data.member || !entry || entry.selection.mode === 'lobby'
+        || entry.selection.revision !== payload.revision || socket.data.member.ready === ready) return;
+      socket.data.member.ready = ready;
+      sendSelection(socket, entry);
+      broadcastPresence(entry.code);
     });
 
     socket.on('motion', (data) => forward(socket, 'motion', data));

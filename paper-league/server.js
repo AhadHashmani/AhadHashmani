@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Server } from 'socket.io';
 import { ensureCert, localAddresses } from './lib/cert.js';
-import { attachRelay, createRoom, roomExists, ownsGolfRoom } from './lib/relay.js';
+import {
+  attachRelay, createRoom, roomExists, ownsGolfRoom, isPartyRoom, ownsPartyRoom, resolveArcadePartySeat,
+} from './lib/relay.js';
 import { attachKaleydoHub } from './lib/kaleydo-hub.js';
 import { attachGolf } from './lib/golf-room.js';
 import * as accounts from './lib/accounts.js';
@@ -102,7 +104,8 @@ app.get('/api/kaleydo/pad', async (req, res) => {
   const base = PUBLIC_ORIGIN || local
     ? PUBLIC_ORIGIN || (tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`)
     : origin.replace(/\/+$/, '');
-  const url = `${base}/controller.html?kaleydo=1`;
+  const room = String(req.query.room || '').toUpperCase();
+  const url = `${base}/controller.html?${isPartyRoom(room) ? `room=${room}` : 'kaleydo=1'}`;
   try {
     const qr = await QRCode.toDataURL(url, {
       margin: 1,
@@ -139,7 +142,9 @@ app.get('/kaleido.mobileconfig', (_req, res) => {
 });
 
 app.post('/api/rooms', (_req, res) => {
-  res.status(201).json({ code: createRoom() });
+  const hostToken = randomToken();
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(201).json({ code: createRoom({ hostToken }), hostToken });
 });
 
 app.post('/api/golf/rooms', (_req, res) => {
@@ -246,7 +251,9 @@ if (tls) {
 
 const lan = localAddresses()[0] || 'localhost';
 const localJoinBase = tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`;
-attachKaleydoHub([httpServer, httpsServer], { fallbackOrigin: PUBLIC_ORIGIN || localJoinBase });
+attachKaleydoHub([httpServer, httpsServer], {
+  fallbackOrigin: PUBLIC_ORIGIN || localJoinBase, isPartyRoom, ownsPartyRoom, resolveArcadePartySeat,
+});
 
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log('\n  ✂  PAPER LEAGUE');

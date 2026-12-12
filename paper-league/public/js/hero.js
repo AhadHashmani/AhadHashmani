@@ -467,6 +467,108 @@ function sceneHoops(ctx, w, h, t) {
   ctx.restore();
 }
 
+function sceneGolf(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#91c8f1', '#daf3f7', '#fff4cd']);
+  sun(ctx, w * .76, h * .21, h * .09, t);
+  mountains(ctx, w, h, h * .64, t * 3, ['#a4c4ba', '#bed6c0', '#73998e']);
+
+  const fold = (points, fill) => facet(ctx, points.map(([x, y]) => [w * x, h * y]), { fill, ink: null });
+  fold([[0, .68], [.4, .48], [.74, .61], [1, .48], [1, 1], [0, 1]], '#638e61');
+  fold([[0, .79], [.34, .55], [.53, .69], [.69, .62], [1, .76], [1, 1], [0, 1]], '#93bc70');
+  fold([[0, .79], [.36, .73], [.5, .85], [.76, .69], [1, .76], [1, 1], [0, 1]], '#78a863');
+  fold([[.14, .88], [.44, .63], [.65, .61], [.75, .72], [.62, .87], [.37, .95]], '#c4d985');
+  fold([[.14, .88], [.37, .95], [.62, .87], [.75, .72], [.66, .89], [.37, .97]], '#466e48');
+  fold([[.14, .88], [.42, .69], [.51, .78], [.68, .76], [.62, .87], [.37, .95]], '#b0cb79');
+  fold([[.05, .8], [.19, .75], [.27, .78], [.22, .83], [.09, .85]], '#ffe0a4');
+
+  const pinX = w * .63;
+  const pinY = h * .72;
+  ctx.fillStyle = '#375341';
+  ctx.beginPath();
+  ctx.ellipse(pinX, pinY, w * .029, h * .018, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff5e0';
+  ctx.fillRect(pinX - 1.5, h * .43, 3, h * .29);
+  const flutter = Math.sin(t * 3) * .016;
+  fold([[.63, .43], [.81 + flutter, .46], [.63, .52]], '#ff784b');
+  fold([[.63, .43], [.72, .468], [.63, .52]], '#d55438');
+
+  const roll = .2 + .23 * Math.sin(t * 1.24) ** 2;
+  const x = w * (.31 + roll * .46);
+  const y = h * (.88 - roll * .18);
+  facet(ctx, [[x, y], [x + h * .059, y + 2], [x + h * .034, y + h * .021]], {
+    fill: '#597d50', ink: null,
+  });
+  const ballY = y - h * .021;
+  const r = h * .024;
+  facet(ctx, [[x - r, ballY], [x - r * .63, ballY - r * .84], [x, ballY - r],
+    [x + r * .8, ballY - r * .58], [x + r, ballY + r * .17],
+    [x + r * .43, ballY + r * .86], [x - r * .38, ballY + r * .8]], {
+    fill: '#fffdf3', lit: '#fffefb', dim: '#c1cabc', ink: '#748c69', width: 1.1,
+  });
+}
+
+function sceneBowling(ctx, w, h, t) {
+  skyWash(ctx, w, h, ['#34285c', '#5a387b', '#a86b90']);
+  const fold = (points, fill) => facet(ctx, points.map(([x, y]) => [w * x, h * y]), { fill, ink: null });
+  fold([[0, .13], [.5, .34], [1, .13], [1, .2], [.5, .39], [0, .2]], '#ff84a2');
+  fold([[.09, 1], [.4, .45], [.6, .45], [.91, 1]], '#281b49');
+  fold([[.17, 1], [.42, .45], [.58, .45], [.83, 1]], '#f5bf7b');
+  for (let i = 1; i < 7; i += 1) {
+    const rail = i / 7;
+    fold([
+      [.17 + rail * .66, 1], [.42 + rail * .16, .45],
+      [.425 + rail * .16, .45], [.182 + rail * .66, 1],
+    ], i % 2 ? '#ca8659' : '#f9d298');
+  }
+
+  const roll = (t / 2.8 + .13) % 1;
+  const x = w * (.44 + Math.sin(roll * 2.3) * .07);
+  const y = h * (.89 - roll * .45);
+  const r = h * (.094 - roll * .065);
+  ctx.fillStyle = '#995b57';
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * .7, r * 1.23, r * .38, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(roll * Math.PI * 4);
+  for (let i = 0; i < 8; i += 1) {
+    const a = i * Math.PI / 4;
+    const b = a + Math.PI / 4;
+    facet(ctx, [[0, 0], [Math.cos(a) * r, Math.sin(a) * r], [Math.cos(b) * r, Math.sin(b) * r]], {
+      fill: ['#6b4daf', '#9173ce', '#533990'][i % 3], ink: null,
+    });
+  }
+  ctx.fillStyle = '#35254f';
+  for (const [dx, dy] of [[-.2, -.29], [.14, -.29], [-.04, .08]]) {
+    ctx.beginPath();
+    ctx.arc(r * dx, r * dy, r * .092, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  if (roll > .8) {
+    const hit = Math.min(1, (roll - .8) / .17);
+    for (let i = 0; i < 8; i += 1) {
+      const a = i * Math.PI / 4;
+      const px = .5 + Math.cos(a) * hit * .16;
+      const py = .47 + Math.sin(a) * hit * .14;
+      fold([[px, py], [px + .018, py - .009], [px + .012, py + .018]], i % 2 ? '#ffe7ab' : '#ff9a9d');
+    }
+  }
+
+  for (const [i, px] of [.448, .5, .552, .473, .527, .5].entries()) {
+    const py = .45 + Math.floor(i / 3) * .033 + (i === 5 ? .035 : 0);
+    const sway = roll > .8 ? (i - 2.5) * (roll - .8) * .16 : 0;
+    fold([[px - .014, py], [px - .019, py - .03], [px - .011 + sway, py - .067],
+      [px - .008 + sway, py - .091], [px + .008 + sway, py - .091], [px + .011 + sway, py - .067],
+      [px + .019, py - .03], [px + .014, py]], '#fff8df');
+    fold([[px - .012 + sway, py - .064], [px + .012 + sway, py - .064],
+      [px + .01 + sway, py - .073], [px - .01 + sway, py - .073]], '#ff5572');
+  }
+}
+
 const SCENES = {
   world: sceneWorld,
   tennis: sceneTennis,
@@ -474,6 +576,8 @@ const SCENES = {
   race: sceneRace,
   isles: sceneIsles,
   hoops: sceneHoops,
+  golf: sceneGolf,
+  bowling: sceneBowling,
 };
 
 /**
@@ -485,7 +589,7 @@ export function startArt(root = document) {
   const pieces = [...root.querySelectorAll('[data-art]')].map((canvas) => ({
     canvas,
     ctx: canvas.getContext('2d'),
-    kind: SCENES[canvas.dataset.art] ? canvas.dataset.art : 'world',
+    lastStill: null,
     w: 0,
     h: 0,
     dpr: 1,
@@ -497,7 +601,9 @@ export function startArt(root = document) {
     const t = now / 1000;
     for (const p of pieces) {
       const rect = p.canvas.getBoundingClientRect();
-      if (rect.width < 4 || rect.height < 4) continue;
+      if (rect.width < 4 || rect.height < 4 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      const kind = p.canvas.dataset.art;
+      const still = p.canvas.hasAttribute('data-art-still');
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (p.w !== Math.round(rect.width) || p.h !== Math.round(rect.height) || p.dpr !== dpr) {
         p.w = Math.round(rect.width);
@@ -505,10 +611,13 @@ export function startArt(root = document) {
         p.dpr = dpr;
         p.canvas.width = Math.round(p.w * dpr);
         p.canvas.height = Math.round(p.h * dpr);
+        p.lastStill = null;
       }
+      if (still && p.lastStill === kind) continue;
+      p.lastStill = still ? kind : null;
       p.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       p.ctx.clearRect(0, 0, p.w, p.h);
-      SCENES[p.kind](p.ctx, p.w, p.h, t);
+      (SCENES[kind] || sceneWorld)(p.ctx, p.w, p.h, still ? 0 : t);
     }
     raf = requestAnimationFrame(frame);
   };

@@ -357,28 +357,62 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
     ctx.scale(1, 0.06 + 0.94 * fold);
   }
 
+  // Only the Locker canvas supplies an exploded-view amount.
+  const exploded = clamp(Number(ctx.canvas?.dataset?.foldExplode) || 0, 0, 1);
+  if (exploded) {
+    const fit = 1 - exploded * 0.2;
+    ctx.translate(0, 0.23 * exploded);
+    ctx.scale(fit, fit);
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(83, 58, 38, 0.46)';
+    ctx.lineWidth = 0.009;
+    ctx.setLineDash([0.022, 0.019]);
+    ctx.beginPath();
+    for (const [joint, x, y] of [
+      [sk.shoulderL, -0.37, 0.04],
+      [sk.shoulderR, 0.37, 0.04],
+      [sk.hipL, -0.22, -0.24],
+      [sk.hipR, 0.22, -0.24],
+      [sk.neck, 0, 0.31],
+    ]) {
+      ctx.moveTo(joint.x, joint.y);
+      ctx.lineTo(joint.x + x * exploded, joint.y + y * exploded);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const drawPart = (x, y, draw, ...args) => {
+    if (!exploded) return draw(ctx, ...args);
+    ctx.save();
+    ctx.translate(x * exploded, y * exploded);
+    draw(ctx, ...args);
+    ctx.restore();
+  };
+
   const nearSide = front ? 1 : -1;
   const far = (part) => part * nearSide < 0;
 
   // Moth wings and the tortoise shell sit behind the torso and are the first
   // silhouette cue from across the room.
-  if (look.back === 'wings') drawWings(ctx, sk, p, view, detail);
-  if (look.back === 'shell') drawShell(ctx, sk, p, view, detail, number, playerName);
-  if (look.back === 'brush') drawTail(ctx, sk, p, view);
-  if (look.back === 'tuft') drawTail(ctx, sk, p, view, true);
+  if (look.back === 'wings') drawPart(-0.16, 0.18, drawWings, sk, p, view, detail);
+  if (look.back === 'shell') drawPart(-0.46, 0.29, drawShell, sk, p, view, detail, number, playerName);
+  if (look.back === 'brush') drawPart(-0.44, -0.02, drawTail, sk, p, view);
+  if (look.back === 'tuft') drawPart(-0.44, -0.02, drawTail, sk, p, view, true);
 
   // Hips and shorts.
   drawShorts(ctx, sk, look, p, widthScale, detail);
 
   // Far leg, far arm; the painter's order changes with the view.
   const leftFar = far(-1);
-  drawLeg(ctx, sk, -1, leftFar, look, p, detail);
-  drawLeg(ctx, sk, 1, !leftFar, look, p, detail);
+  drawPart(-0.22, -0.24, drawLeg, sk, -1, leftFar, look, p, detail);
+  drawPart(0.22, -0.24, drawLeg, sk, 1, !leftFar, look, p, detail);
   drawShortsLegs(ctx, sk, p, widthScale);
   const rightFar = far(1);
-  drawArm(ctx, sk, -1, leftFar, look, p, detail, flip);
+  drawPart(-0.37, 0.04, drawArm, sk, -1, leftFar, look, p, detail, flip);
   drawTorso(ctx, sk, look, p, widthScale, detail, front, back, number, flip, playerName);
-  drawArm(ctx, sk, 1, !leftFar, look, p, detail, flip);
+  drawPart(0.37, 0.04, drawArm, sk, 1, !leftFar, look, p, detail, flip);
 
   // Neck and head. A long crane neck uses the extra neck panel stored in the
   // look, so the head still attaches to the same Neck joint.
@@ -402,7 +436,7 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
   } else {
     crease(ctx, sk.neck.x, sk.neck.y + 0.015, neckTop.x - sk.neck.x, neckTop.y - sk.neck.y, 0.05, 0.26, ink, paper);
   }
-  drawHead(ctx, neckTop, look, p, view, front, back, side, detail, flip);
+  drawPart(0, 0.31, drawHead, neckTop, look, p, view, front, back, side, detail, flip);
 
   if (animated.racket) {
     const racket = leftHanded ? sk.racketL : sk.racket;

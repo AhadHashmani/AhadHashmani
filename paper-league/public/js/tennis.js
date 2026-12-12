@@ -17,6 +17,7 @@ import { Camera, Clock, Debris, Floaters, Sfx, clamp, easeOutBack, rand } from '
 import { FoldFx } from './fold/fx.js';
 import { PaperGrade } from './fold/forge.js';
 import { createFlock, updateFlock, drawFlock } from './fold/birds.js';
+import { TENNIS_ARENAS, canChangeTennisCourt, makeTennisCourtChange, tennisCourtLift, drawTennisCourtChange } from './fold/tennis-court.js';
 
 // Solved numerically for a 16:9 view: the near baseline sits just off the
 // bottom edge, the far baseline high on the screen, and the whole court fits
@@ -144,6 +145,7 @@ export class TennisGame {
     // The extra show-court motion: paper shockwaves at contact, speed lines on
     // the heavy shots, a trembling net and a readable pace line.
     this.impactRings = [];
+    this.courtCreases = [];
     this.speedLines = 0;
     this.netRipple = 0;
     this.serveFlash = 0;
@@ -151,6 +153,11 @@ export class TennisGame {
     this.serveAt = -9;
     this.serveBy = null;
     this.lastPace = null;
+    this.arenaNumber = 0;
+    this.arena = TENNIS_ARENAS[0];
+    this.arenaChange = null;
+    this.changedThisRally = false;
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     this.match.onEvent = (e) => this.handleEvent(e);
     // Keep the opening serve until the intro card has cleared, otherwise the
@@ -309,6 +316,7 @@ export class TennisGame {
   }
 
   usePowerup(slot = 0) {
+    if (this.arenaChange) return false;
     const power = this.match.usePowerup(slot < 2 ? 0 : 1);
     if (!power) return false;
     this.sfx.chime([520, 780], { dur: 0.14, vol: 0.1 });
@@ -317,7 +325,7 @@ export class TennisGame {
   }
 
   swing(power, { stroke = null, kind = null, slot = 0 } = {}) {
-    if (this.ended) return;
+    if (this.ended || this.arenaChange) return;
     this.unlockAudio();
     const reader = this.readerFor(slot);
     const tilt = this.phoneLive(slot) ? reader.tilt : (slot === 0 ? this.currentTilt() : this.match.seatOf(slot).tilt);
@@ -400,6 +408,13 @@ export class TennisGame {
       if (perfect || pace > 0.65) this.clock.slowmo(0.35, 0.1 + pace * 0.12);
       this.speedLines = Math.max(this.speedLines, pace);
       this.netRipple = 1;
+      if (perfect || pace > 0.65) {
+        const length = Math.hypot(b.vx, b.vz) || 1;
+        this.courtCreases.push({
+          x: b.x, z: b.z, dx: b.vx / length, dz: b.vz / length,
+          at: this.time, strength: pace, torn: perfect,
+        });
+      }
       if (at) {
         // A perfect strike folds the air: a crease boom with ink and stars.
         // A normal hit just kicks up paper dust, so perfect still reads as
@@ -415,8 +430,10 @@ export class TennisGame {
         this.impactRings.push({ x: at.x, y: at.y, life: 0.52, max: 0.52, color: perfect ? GOLD : ACCENT, pace });
         const ahead = this.project(b.x + b.vx * 0.035, b.y + b.vy * 0.035, b.z + b.vz * 0.035);
         if (ahead) {
+          const angle = Math.atan2(ahead.y - at.y, ahead.x - at.x);
+          this.impactRings.at(-1).crease = angle;
           this.debris.burst(at.x, at.y, {
-            count: perfect ? 12 : 6, angle: Math.atan2(ahead.y - at.y, ahead.x - at.x),
+            count: perfect ? 12 : 6, angle,
             spread: 0.64, speed: 180 + pace * 260, size: [2, 5], life: [0.14, 0.28],
             gravity: 0, colors: perfect ? [GOLD, PAPER] : [PAPER, '#b3f5df'],
           });
@@ -432,7 +449,11 @@ export class TennisGame {
         this.ballSquash = 1;
         if (perfect) this.floaters.add(at.x, at.y - 26, 'PERFECT', { color: ACCENT, size: Math.max(16, this.w * 0.018) });
       }
+      if (canChangeTennisCourt({ rally: this.match.rally, ball: b, hit: e, alreadyChanged: this.changedThisRally })) {
+        this.changeArena(at?.x);
+      }
     } else if (e.type === 'serve') {
+      this.changedThisRally = false;
       // A serve has no wind-up state in the rules (the ball launches from the
       // point reset), so the figure plays the toss/follow-through beat here,
       // after the launch. The timing still matches the ball leaving the hand.
@@ -567,6 +588,28 @@ export class TennisGame {
     }
   }
 
+  captureArena() {
+    const snapshot = document.createElement('canvas');
+    snapshot.width = this.w;
+    snapshot.height = this.h;
+    const main = this.ctx;
+    this.ctx = snapshot.getContext('2d');
+    try { this.drawArena(); }
+    finally { this.ctx = main; }
+    return snapshot;
+  }
+
+  changeArena(impactX = this.w / 2) {
+    this.changedThisRally = true;
+    this.arenaNumber += 1;
+    const change = makeTennisCourtChange(this.arenaNumber, this.reducedMotion.matches, impactX / this.w);
+    change.previous = this.captureArena();
+    this.arena = TENNIS_ARENAS[this.arenaNumber % TENNIS_ARENAS.length];
+    if (change.style === 'shred' && !change.reducedMotion) change.incoming = this.captureArena();
+    this.arenaChange = change;
+    this.sfx.chime([392, 523, 784], { dur: 0.2, vol: 0.12 });
+  }
+
   /* ── loop ──────────────────────────────────────────────────────────────── */
 
   loop(now) {
@@ -593,6 +636,7 @@ export class TennisGame {
     this.serveAnim = Math.max(0, this.serveAnim - raw);
     for (const ring of this.impactRings) ring.life -= raw;
     this.impactRings = this.impactRings.filter((ring) => ring.life > 0);
+    this.courtCreases = this.courtCreases.filter((crease) => this.time - crease.at < 1.1);
     this.zoom += (1 + this.pointFlash * 0.04 - this.zoom) * Math.min(1, raw * 7);
     this.debris.update(dt || raw * 0.3);
     this.floaters.update(raw);
@@ -607,7 +651,10 @@ export class TennisGame {
       // The opening card is a real pause: the first serve is still on the
       // strings when it clears, so its speed reading is current, not a replay
       // from underneath a rally that already started.
-      if (this.intro <= 0) {
+      if (this.arenaChange) {
+        this.arenaChange.elapsed += raw;
+        if (this.arenaChange.elapsed >= this.arenaChange.duration) this.arenaChange = null;
+      } else if (this.intro <= 0) {
         if (this.openingEvents) {
           const opening = this.openingEvents;
           this.openingEvents = null;
@@ -628,8 +675,10 @@ export class TennisGame {
       }
     }
 
-    this.trail.push({ x: this.match.ball.x, y: this.match.ball.y, z: this.match.ball.z });
-    if (this.trail.length > 16) this.trail.shift();
+    if (!this.arenaChange) {
+      this.trail.push({ x: this.match.ball.x, y: this.match.ball.y, z: this.match.ball.z });
+      if (this.trail.length > 16) this.trail.shift();
+    }
 
     this.draw();
     this.raf = requestAnimationFrame(this.loop);
@@ -648,7 +697,7 @@ export class TennisGame {
     return {
       game: 'tennis · 2v2',
       big: `${p1} – ${p2}`,
-      small: `rally ${m.rally}`,
+      small: this.arenaChange ? `New court · ${this.arena.name}` : `rally ${m.rally}`,
       detail: m.games[0] === m.games[1] ? `games ${m.games[0]}–${m.games[1]}` : `games ${m.games[0]}–${m.games[1]}`,
       progress: clamp(m.rally / 12, 0, 1),
       hand: m.player.hand,
@@ -672,57 +721,13 @@ export class TennisGame {
       ctx.translate(-w / 2, -h * 0.56);
     }
 
-    this.drawSky();
-    this.drawHills();
-
-    // Paper apron: wide enough to cover the sides at any aspect, and the court
-    // sits on top. (A "real" ground plane can't work here — at this focal length
-    // the horizon is above the frame, so the diorama look is the honest one.)
-    this.quad(
-      [[-12, 0, -COURT.length - 4], [12, 0, -COURT.length - 4],
-        [12, 0, COURT.length + 4], [-12, 0, COURT.length + 4]],
-      '#b6c8a3', null,
-    );
-    // Folded berms are projected from world-space vertices outside the lines.
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 5; i++) {
-        const z = -22 + i * 7;
-        const inner = side * 10;
-        const outer = side * 16;
-        const ridge = [side * 13, 1.3 + (i % 3) * 0.6, z - 2];
-        this.quad([[inner, 0, z - 5], [outer, 0, z - 5], ridge], '#91ac85', null);
-        this.quad([[inner, 0, z - 5], ridge, [inner, 0, z + 2]], '#b9cf9b', null);
-        this.quad([[inner, 0, z + 2], ridge, [outer, 0, z + 2]], '#a6bd91', null);
-      }
-    }
-    this.quad(
-      [[-COURT.half - 3.4, 0, -COURT.length - 3], [COURT.half + 3.4, 0, -COURT.length - 3],
-        [COURT.half + 3.4, 0, COURT.length + 3.2], [-COURT.half - 3.4, 0, COURT.length + 3.2]],
-      '#e7d4ad', null,
-    );
-    this.quad(
-      [[-5.48, 0, -COURT.length], [5.48, 0, -COURT.length],
-        [5.48, 0, COURT.length], [-5.48, 0, COURT.length]],
-      '#f0e0bf', null,
-    );
-    // A paper hard court: the teal is the strongest colour in the room, so the
-    // white lines, the ball and both athletes read instantly against it.
-    this.quad(
-      [[-COURT.half, 0, -COURT.length], [COURT.half, 0, -COURT.length],
-        [COURT.half, 0, COURT.length], [-COURT.half, 0, COURT.length]],
-      '#8fc7b6', null,
-    );
-    // Fill whatever is left below the apron with the same paper, so a tall or
-    // narrow window never shows a strip of sky under the player.
-    const nearEdge = this.project(0, 0, -COURT.length - 4);
-    if (nearEdge && nearEdge.y < h) {
-      ctx.fillStyle = '#b6c8a3';
-      ctx.fillRect(0, nearEdge.y - 1, w, h - nearEdge.y + 1);
-    }
-
-    this.drawPaperWorld();
-    this.drawLines();
-    this.drawTokens();
+    this.drawArena();
+    this.drawCourtCreases();
+    const change = this.arenaChange;
+    const furniture = change && !change.reducedMotion
+      ? Math.pow(Math.abs(1 - 2 * change.elapsed / change.duration), 2.4) : 1;
+    drawTennisCourtChange(ctx, change, w, h, this.arena.card, this.arena.court);
+    this.drawTokens(furniture);
     this.drawForeground();
     drawFlock(ctx, this.pigeons, this.project, this.time);
 
@@ -733,7 +738,7 @@ export class TennisGame {
       for (const seat of seats.filter((x) => x.slot >= 2)) {
         this.drawPlayer(seat.x, COURT.length - 2.7, seat.avatar || this.rival, true, (seat.swingAnim || 0) > 0, seat);
       }
-      this.drawNet();
+      this.drawNet(furniture);
       this.drawBall();
       this.drawImpactFx();
       for (const seat of seats.filter((x) => x.slot < 2)) {
@@ -741,7 +746,7 @@ export class TennisGame {
       }
     } else {
       this.drawPlayer(this.match.ai.x, COURT.length - 2.7, this.rival, true, false, null);
-      this.drawNet();
+      this.drawNet(furniture);
       this.drawBall();
       this.drawImpactFx();
       this.drawPlayer(this.match.player.x, -COURT.length + 2.9, this.avatar, false, this.swingAnim > 0, null);
@@ -763,13 +768,127 @@ export class TennisGame {
     this.gradeFx.draw(ctx, w, h, { source: this.canvas });
 
     this.drawHud();
-    this.drawGrade();
+    if (!change) this.drawGrade();
     this.drawIntro();
+    this.drawArenaTitle();
 
     if (this.paused) {
       ctx.fillStyle = 'rgba(26,16,40,0.42)';
       ctx.fillRect(0, 0, w, h);
     }
+  }
+
+  drawCourtCreases() {
+    const { ctx } = this;
+    for (const crease of this.courtCreases) {
+      const t = (this.time - crease.at) / 1.1;
+      const lift = Math.sin(Math.PI * Math.min(1, t * 1.2)) * (0.12 + crease.strength * 0.16);
+      const span = 0.4 + t * 1.1;
+      const point = (along, side, y = 0) => [
+        crease.x + crease.dx * along + crease.dz * side, y,
+        crease.z + crease.dz * along - crease.dx * side,
+      ];
+      const start = point(-span * 0.45, 0);
+      const end = point(span, 0);
+      const ridge = point(0.08, 0, lift);
+      ctx.save();
+      ctx.globalAlpha *= (1 - t) * Math.min(1, t * 9) * 0.83;
+      this.quad([start, point(0, 0.3), end, ridge], 'rgba(34,28,42,0.35)', null);
+      this.quad([start, ridge, end, point(0, -0.28)], 'rgba(255,249,220,0.72)', null);
+      if (crease.torn) {
+        const edge = [start, point(-0.1, 0.02, lift * 0.72), ridge, point(0.34, -0.05, lift * 0.55), end]
+          .map(([x, y, z]) => this.project(x, y, z));
+        if (edge.every(Boolean)) {
+          ctx.beginPath();
+          ctx.moveTo(edge[0].x, edge[0].y);
+          for (const p of edge.slice(1)) ctx.lineTo(p.x, p.y);
+          ctx.strokeStyle = PAPER;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  drawArenaTitle() {
+    if (!this.arenaChange) return;
+    const { ctx, w, h, arenaChange: change } = this;
+    const t = change.elapsed / change.duration;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, t * 6, (1 - t) * 7);
+    ctx.font = `800 ${Math.min(34, Math.max(16, w * 0.027))}px ui-rounded, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(41,27,39,0.84)';
+    ctx.fillStyle = PAPER;
+    const y = h * (change.style === 'shred' ? 0.18 : 0.24);
+    ctx.strokeText(this.arena.name.toUpperCase(), w / 2, y);
+    ctx.fillText(this.arena.name.toUpperCase(), w / 2, y);
+    if (this.lastPace) {
+      const pace = `${this.lastPace.mph} MPH · ${this.lastPace.kmh} KM/H`;
+      const size = Math.min(16, Math.max(12, w * 0.018));
+      ctx.font = `700 ${size}px ui-rounded, system-ui, sans-serif`;
+      ctx.lineWidth = 3;
+      ctx.strokeText(pace, w / 2, y + size + 8);
+      ctx.fillText(pace, w / 2, y + size + 8);
+    }
+    ctx.restore();
+  }
+
+  drawArena() {
+    const { ctx, w, h, arena } = this;
+    this.drawSky();
+    this.drawHills();
+
+    // Paper apron: wide enough to cover the sides at any aspect, and the court
+    // sits on top. (A "real" ground plane can't work here — at this focal length
+    // the horizon is above the frame, so the diorama look is the honest one.)
+    this.quad(
+      [[-12, 0, -COURT.length - 4], [12, 0, -COURT.length - 4],
+        [12, 0, COURT.length + 4], [-12, 0, COURT.length + 4]],
+      arena.grass, null,
+    );
+    // Folded berms are projected from world-space vertices outside the lines.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const z = -22 + i * 7;
+        const inner = side * 10;
+        const outer = side * 16;
+        const ridge = [side * 13, 1.3 + (i % 3) * 0.6, z - 2];
+        this.quad([[inner, 0, z - 5], [outer, 0, z - 5], ridge], arena.berm[0], null);
+        this.quad([[inner, 0, z - 5], ridge, [inner, 0, z + 2]], arena.berm[1], null);
+        this.quad([[inner, 0, z + 2], ridge, [outer, 0, z + 2]], arena.berm[2], null);
+      }
+    }
+    this.quad(
+      [[-COURT.half - 3.4, 0, -COURT.length - 3], [COURT.half + 3.4, 0, -COURT.length - 3],
+        [COURT.half + 3.4, 0, COURT.length + 3.2], [-COURT.half - 3.4, 0, COURT.length + 3.2]],
+      arena.apron, null,
+    );
+    this.quad(
+      [[-5.48, 0, -COURT.length], [5.48, 0, -COURT.length],
+        [5.48, 0, COURT.length], [-5.48, 0, COURT.length]],
+      arena.trim, null,
+    );
+    // A paper hard court: the teal is the strongest colour in the room, so the
+    // white lines, the ball and both athletes read instantly against it.
+    this.quad(
+      [[-COURT.half, 0, -COURT.length], [COURT.half, 0, -COURT.length],
+        [COURT.half, 0, COURT.length], [-COURT.half, 0, COURT.length]],
+      arena.court, null,
+    );
+    // Fill whatever is left below the apron with the same paper, so a tall or
+    // narrow window never shows a strip of sky under the player.
+    const nearEdge = this.project(0, 0, -COURT.length - 4);
+    if (nearEdge && nearEdge.y < h) {
+      ctx.fillStyle = arena.grass;
+      ctx.fillRect(0, nearEdge.y - 1, w, h - nearEdge.y + 1);
+    }
+
+    this.drawPaperWorld();
+    this.drawLines();
   }
 
   drawIntro() {
@@ -795,9 +914,9 @@ export class TennisGame {
   drawSky() {
     const { ctx, w, h } = this;
     const sky = ctx.createLinearGradient(0, 0, 0, h * 0.72);
-    sky.addColorStop(0, '#9ed6ec');
-    sky.addColorStop(0.55, '#cfeaf3');
-    sky.addColorStop(1, '#f6f0dd');
+    sky.addColorStop(0, this.arena.sky[0]);
+    sky.addColorStop(0.55, this.arena.sky[1]);
+    sky.addColorStop(1, this.arena.sky[2]);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
@@ -815,7 +934,7 @@ export class TennisGame {
       ctx.lineTo(Math.cos(a0) * r * 1.6, Math.sin(a0) * r * 1.6);
       ctx.lineTo(Math.cos(a1) * r * 1.6, Math.sin(a1) * r * 1.6);
       ctx.closePath();
-      ctx.fillStyle = i % 2 ? '#f4dcab' : '#f7e9cd';
+      ctx.fillStyle = i % 2 ? this.arena.sun[0] : this.arena.sun[1];
       ctx.fill();
     }
     ctx.beginPath();
@@ -827,7 +946,7 @@ export class TennisGame {
       else ctx.lineTo(x, y);
     }
     ctx.closePath();
-    ctx.fillStyle = '#f9f1d8';
+    ctx.fillStyle = this.arena.sun[2];
     ctx.fill();
     ctx.strokeStyle = 'rgba(190,148,72,0.5)';
     ctx.lineWidth = 1.2;
@@ -916,9 +1035,9 @@ export class TennisGame {
     ctx.scale(p.s, -p.s);
     ctx.rotate(Math.sin(this.time * 0.7 + x) * 0.02);
     folded(ctx, [[-0.08 * s, 0], [0.08 * s, 0], [0.06 * s, 0.9 * s], [-0.06 * s, 0.9 * s]], '#c9b18a');
-    folded(ctx, [[-0.72 * s, 0.66 * s], [0.72 * s, 0.66 * s], [0, 2.24 * s]], '#cbdcc0');
-    folded(ctx, [[-0.56 * s, 1.18 * s], [0.56 * s, 1.18 * s], [0, 2.56 * s]], '#bad0aa');
-    folded(ctx, [[-0.38 * s, 1.66 * s], [0.38 * s, 1.66 * s], [0, 2.86 * s]], '#a9c29a');
+    folded(ctx, [[-0.72 * s, 0.66 * s], [0.72 * s, 0.66 * s], [0, 2.24 * s]], this.arena.leaves[0]);
+    folded(ctx, [[-0.56 * s, 1.18 * s], [0.56 * s, 1.18 * s], [0, 2.56 * s]], this.arena.leaves[1]);
+    folded(ctx, [[-0.38 * s, 1.66 * s], [0.38 * s, 1.66 * s], [0, 2.86 * s]], this.arena.leaves[2]);
     ctx.beginPath();
     ctx.moveTo(0.01 * s, 0.7 * s);
     ctx.lineTo(0.01 * s, 2.78 * s);
@@ -1082,17 +1201,18 @@ export class TennisGame {
   drawHills() {
     const { ctx, w, h } = this;
     const base = h * 0.36;
+    const ridgeHeight = this.arena.ridge;
     const hills = [
-      [[-0.1, base], [0.16, base - h * 0.1], [0.36, base]],
-      [[0.28, base], [0.5, base - h * 0.055], [0.72, base]],
-      [[0.64, base], [0.86, base - h * 0.125], [1.08, base]],
+      [[-0.1, base], [0.16, base - h * 0.1 * ridgeHeight], [0.36, base]],
+      [[0.28, base], [0.5, base - h * 0.055 * ridgeHeight], [0.72, base]],
+      [[0.64, base], [0.86, base - h * 0.125 * ridgeHeight], [1.08, base]],
     ];
     for (const [i, pts] of hills.entries()) {
       ctx.beginPath();
       ctx.moveTo(pts[0][0] * w, pts[0][1]);
       for (const [x, y] of pts.slice(1)) ctx.lineTo(x * w, y);
       ctx.closePath();
-      ctx.fillStyle = i % 2 ? '#c9d6c0' : '#d4dec7';
+      ctx.fillStyle = i % 2 ? this.arena.hills[1] : this.arena.hills[0];
       ctx.fill();
     }
     // Two folded clouds: a stack of paper wedges.
@@ -1170,7 +1290,7 @@ export class TennisGame {
     this.line(0, L, 0, L - 0.4, '#fdfaf2', 2);
   }
 
-  drawNet() {
+  drawNet(opacity = 1) {
     const { ctx } = this;
     const x0 = COURT.half + 0.9;
     const z = 0;
@@ -1182,6 +1302,8 @@ export class TennisGame {
     const bl = corner(-x0, 0);
     if (!tl || !tr || !br || !bl) return;
 
+    ctx.save();
+    ctx.globalAlpha *= opacity;
     // Mesh.
     ctx.beginPath();
     ctx.moveTo(tl.x, tl.y);
@@ -1239,19 +1361,22 @@ export class TennisGame {
       ctx.fillStyle = ACCENT;
       ctx.fill();
     }
+    ctx.restore();
   }
 
   drawPlayer(x, z, avatar, far, swinging, seat = null) {
-    const p = this.project(x, 0, z);
-    if (!p) return;
+    const lift = tennisCourtLift(this.arenaChange, seat?.slot ?? (far ? 2 : 0));
+    const ground = this.project(x, 0, z);
+    const p = lift ? this.project(x, lift, z) : ground;
+    if (!p || !ground) return;
     const { ctx } = this;
     const scale = p.s * (far ? 1.12 : 1);
 
-    // Contact shadow.
+    // Keep the shadow on the playing surface while the avatar lifts away.
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 2, scale * 0.34, scale * 0.09, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(60,58,48,0.18)';
+    ctx.ellipse(ground.x, ground.y + 2, scale * (0.34 + lift * 0.1), scale * 0.09, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(60,58,48,${0.18 / (1 + lift * 2)})`;
     ctx.fill();
     ctx.restore();
 
@@ -1318,6 +1443,16 @@ export class TennisGame {
       pose.wristR += wrist.x * 0.5;
       pose.armR += wrist.y * 0.36;
       pose.elbowR -= Math.abs(wrist.y) * 0.15;
+    }
+
+    if (lift > 0) {
+      const sway = Math.sin(this.time * 4 + (seat?.slot ?? 0)) * 0.17;
+      const floated = { lean: sway, armR: 1.08, armL: -1.1, elbowR: 0.8, elbowL: 0.7, crouch: 0.1 };
+      const blend = Math.min(1, lift * 1.8);
+      for (const [joint, target] of Object.entries(floated)) {
+        const value = pose[joint] || 0;
+        pose[joint] = value + (target - value) * blend;
+      }
     }
 
     // Seat-aware identity so a doubles pair with the same display name gets
@@ -1469,7 +1604,7 @@ export class TennisGame {
     ctx.fillText('PAPER LEAGUE', w - 16, top + 26);
     ctx.fillStyle = 'rgba(248,242,226,0.4)';
     ctx.font = `700 ${Math.max(9, Math.round(w * 0.018))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-    ctx.fillText('FIRST FOLD · CENTRE COURT', w - 16, top + 26 + Math.max(14, w * 0.028));
+    ctx.fillText(this.arena.name.toUpperCase(), w - 16, top + 26 + Math.max(14, w * 0.028));
     ctx.restore();
   }
 
@@ -1478,7 +1613,7 @@ export class TennisGame {
    * one and it folds into your tray. They are drawn on the ground plane so the
    * bounce and the collection read as the same event.
    */
-  drawTokens() {
+  drawTokens(opacity = 1) {
     const { ctx } = this;
     for (const token of this.match.tokens) {
       if (token.taken) continue;
@@ -1493,7 +1628,7 @@ export class TennisGame {
       // A ring lying on the court.
       ctx.translate(p.x, p.y);
       ctx.scale(1, 0.34);
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha *= 0.85 * opacity;
       ctx.beginPath();
       ctx.arc(0, 0, r * pulse, 0, Math.PI * 2);
       ctx.strokeStyle = power.color;
@@ -1510,7 +1645,7 @@ export class TennisGame {
 
       // A small column of chevrons, so it is findable above the court.
       ctx.save();
-      ctx.globalAlpha = 0.75;
+      ctx.globalAlpha *= 0.75 * opacity;
       for (let i = 1; i <= 3; i += 1) {
         const q = this.project(token.x, (i / 4) * 1.35, token.z);
         if (!q) continue;
@@ -1529,6 +1664,7 @@ export class TennisGame {
       if (tag) {
         const s = Math.max(9, tag.s * 0.05);
         ctx.save();
+        ctx.globalAlpha *= opacity;
         ctx.translate(tag.x, tag.y);
         ctx.beginPath();
         ctx.roundRect(-s * 1.6, -s * 1.1, s * 3.2, s * 1.7, s * 0.35);
@@ -1564,6 +1700,17 @@ export class TennisGame {
       ctx.beginPath();
       ctx.ellipse(ring.x, ring.y, r * 0.55, r * 0.22, 0, 0, Math.PI * 2);
       ctx.stroke();
+      if (Number.isFinite(ring.crease)) {
+        ctx.save();
+        ctx.translate(ring.x, ring.y);
+        ctx.rotate(ring.crease);
+        ctx.globalAlpha *= 0.62;
+        const length = r * (0.56 + ring.pace * 0.27);
+        const depth = r * 0.13;
+        folded(ctx, [[-length, 0], [0, -depth], [length, 0], [0, depth]], 'rgba(41,31,42,0.35)', null);
+        folded(ctx, [[-length, 0], [0, -depth], [length, 0], [0, -depth * 0.18]], PAPER, null);
+        ctx.restore();
+      }
     }
     if (latest && this.speedLines > 0.01) {
       const cx = latest.x;

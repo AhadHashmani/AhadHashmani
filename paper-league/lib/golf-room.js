@@ -16,6 +16,7 @@ import {
   EVENTS, JOIN_ERRORS, MAX_SEATS, ROOM_TTL_MS, RECONNECT_GRACE_MS, EMOTE_COOLDOWN_MS,
   cleanName, profileKey, cleanInput, cleanOptions, presetById, randomToken, SEAT_LOOKS,
 } from '../shared/golf-protocol.js';
+import { resolveGolfPartySeat } from './relay.js';
 
 export class GolfRooms {
   constructor({ now = () => Date.now(), roomExists = () => true } = {}) {
@@ -53,25 +54,34 @@ export class GolfRooms {
   }
 
   /** Live controller seats are separate from name-based guest profiles. */
-  join(code, { name, preset, token } = {}) {
+  join(code, { name, preset, token, partyId } = {}) {
     const key = String(code || '').toUpperCase();
     if (!this.roomExists(key)) return this._err('room-missing');
     const r = this.rooms.get(key);
     if (!r) return this._err('room-missing');
     if (this._expired(r)) return this._err('room-expired');
+    if (partyId) {
+      const seat = r.seats.find((x) => x?.partyId === partyId);
+      if (seat) return this._seated(r, seat, true);
+    }
     if (token) {
       const seat = r.seats.find((x) => x && x.token === token);
       return seat ? this._seated(r, seat, true) : this._err('seat-missing');
     }
-    const clean = cleanName(name);
-    const pkey = profileKey(clean);
+    let clean = cleanName(name);
+    let pkey = profileKey(clean);
     if (!clean || !pkey) return this._err('bad-name');
-    if (r.seats.some((seat) => seat?.key === pkey)) return this._err('name-taken');
     const free = r.seats.findIndex((x) => x === null);
     if (free < 0) return this._err('room-full');
+    if (r.seats.some((seat) => seat?.key === pkey)) {
+      if (!partyId) return this._err('name-taken');
+      clean = cleanName(`${clean.slice(0, 12)} ${free + 1}`);
+      pkey = profileKey(clean);
+      if (r.seats.some((seat) => seat?.key === pkey)) return this._err('name-taken');
+    }
     const seat = {
       seat: free, name: clean, key: pkey, preset: presetById(preset).id, look: free,
-      token: randomToken(), ready: false, connected: true, input: 'touch',
+      token: randomToken(), partyId, ready: false, connected: true, input: 'touch',
       benched: r.running, // joined mid-round: plays from the next match
       joinedAt: this.now(), departedAt: null, lastEmote: 0,
     };
@@ -319,7 +329,12 @@ export function attachGolf(io, { roomExists, ownsGolfRoom } = {}) {
       sendRoster(room.code);
     };
     socket.on(EVENTS.join, async (p = {}) => {
-      const res = rooms.join(p.room, { name: p.name, preset: p.preset, token: p.token });
+      const party = p.party ? resolveGolfPartySeat(p.party, p.partySession, p.room) : null;
+      const res = p.party && !party
+        ? { ok: false, code: 'room-missing', message: JOIN_ERRORS['room-missing'] }
+        : rooms.join(p.room, {
+          name: party?.name || p.name, preset: p.preset, token: party ? null : p.token, partyId: party?.id,
+        });
       if (!res.ok) { socket.emit(EVENTS.joinError, { code: res.code, message: res.message, reclaimable: Boolean(res.reclaimable) }); return; }
       await joined(res);
     });
