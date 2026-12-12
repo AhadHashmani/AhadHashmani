@@ -25,6 +25,8 @@ import { randomToken } from './shared/golf-protocol.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const TLS_PORT = Number(process.env.TLS_PORT || 8443);
+// A tunnel or deployed URL; when set, every phone link and QR points here.
+const PUBLIC_ORIGIN = String(process.env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
 
 const app = express();
 app.disable('x-powered-by');
@@ -97,8 +99,8 @@ app.get('/api/kaleydo/pad', async (req, res) => {
   const origin = String(req.query.origin || '');
   const local = !origin || /\/\/(localhost|127\.|\[::1\])/.test(origin);
   const lan = localAddresses()[0] || 'localhost';
-  const base = local
-    ? (tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`)
+  const base = PUBLIC_ORIGIN || local
+    ? PUBLIC_ORIGIN || (tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`)
     : origin.replace(/\/+$/, '');
   const url = `${base}/controller.html?kaleydo=1`;
   try {
@@ -157,8 +159,8 @@ app.get('/api/pairing', async (req, res) => {
   if (!roomExists(code)) return res.status(404).json({ error: 'Unknown room.' });
   const origin = String(req.query.origin || '');
   const local = !origin || /\/\/(localhost|127\.|\[::1\])/.test(origin);
-  const base = local
-    ? `https://${localAddresses()[0] || 'localhost'}:${TLS_PORT}`
+  const base = PUBLIC_ORIGIN || local
+    ? PUBLIC_ORIGIN || `https://${localAddresses()[0] || 'localhost'}:${TLS_PORT}`
     : origin.replace(/\/$/, '');
   // Golf rooms pair phones to the golf controller page; every other mode keeps the classic remote.
   const page = req.query.page === 'golf' ? 'golf.html' : 'controller.html';
@@ -244,7 +246,7 @@ if (tls) {
 
 const lan = localAddresses()[0] || 'localhost';
 const localJoinBase = tls ? `https://${lan}:${TLS_PORT}` : `http://${lan}:${PORT}`;
-attachKaleydoHub([httpServer, httpsServer], { fallbackOrigin: localJoinBase });
+attachKaleydoHub([httpServer, httpsServer], { fallbackOrigin: PUBLIC_ORIGIN || localJoinBase });
 
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log('\n  ✂  PAPER LEAGUE');

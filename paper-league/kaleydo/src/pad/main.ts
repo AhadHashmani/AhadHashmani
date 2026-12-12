@@ -169,7 +169,7 @@ certHelp.hidden = location.protocol !== 'https:' || /^(localhost|127\.0\.0\.1|\[
 const joinScreen = h(
   'section',
   { class: 'join' },
-  h('img', { class: 'logo', src: '/brand/lockup-small.png', alt: 'Kaleydo World' }),
+  h('div', { class: 'logo wordmark' }, h('b', {}, 'Paper'), h('em', {}, 'League')),
   h('div', { class: 'tagline' }, 'Your phone is the remote'),
   h('div', { class: 'card' }, joinFace, nameInput, h('div', { class: 'seg' }, handL, handR), joinBtn, joinNote),
   certHelp,
@@ -230,11 +230,79 @@ const tvLine = h('div', { class: 'tvline' }, '');
 const playTitle = h('div', { class: 'ptitle' }, '');
 const playHint = h('div', { class: 'phint' }, 'Swing like a racket');
 const swipeZone = h('div', { class: 'swipe-zone' }, ICON.swipe(), h('b', {}, 'SWIPE TO SWING'), h('span', {}, 'no motion sensor: swipe across here'));
+
+// ---- the item in your hand, drawn as the phone is held right now (see heldMatrix)
+type HeldKind = 'racket' | 'bat' | 'sword' | 'bow';
+function svgPaths(viewBox: string, parts: [string, string, string, number][]) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [d, fill, stroke, w] of parts) {
+    const p = document.createElementNS(SVG, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('fill', fill);
+    p.setAttribute('stroke', stroke);
+    p.setAttribute('stroke-width', String(w));
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+    svg.append(p);
+  }
+  return svg;
+}
+/** Each item points up the phone's top (-y here), its grip at the bottom where the hand is. */
+function heldSvg(kind: HeldKind) {
+  const ink = '#1d1c2b';
+  if (kind === 'racket') {
+    let strings = '';
+    for (let x = -24; x <= 24; x += 8) strings += `M${x} ${-96 + Math.abs(x) * 0.9}V${-28 - Math.abs(x) * 0.9}`;
+    for (let y = -88; y <= -36; y += 8) strings += `M-30 ${y}H30`;
+    return svgPaths('-50 -110 100 220', [
+      ['M0 -100C24 -100 36 -82 36 -62C36 -40 22 -24 0 -24C-22 -24 -36 -40 -36 -62C-36 -82 -24 -100 0 -100z', 'rgba(255,255,255,.18)', 'var(--pc, #8a7dff)', 7],
+      [strings, 'none', 'rgba(255,255,255,.55)', 1.3],
+      ['M-10 -26L-4 14H4L10 -26', 'none', 'var(--pc, #8a7dff)', 6],
+      ['M-5 14H5V96a5 5 0 0 1-10 0z', '#f4ecdb', ink, 2.5],
+      ['M-5 30H5M-5 46H5M-5 62H5M-5 78H5', 'none', 'rgba(29,28,43,.35)', 1.5],
+    ]);
+  }
+  if (kind === 'bat') {
+    return svgPaths('-50 -110 100 220', [
+      ['M-11 -104C-11 -110 11 -110 11 -104L7 40H-7z', '#e7c08b', ink, 3],
+      ['M-7 40H7L5 92H-5z', '#d8b07a', ink, 3],
+      ['M-9 92H9a3 3 0 0 1 0 6H-9a3 3 0 0 1 0-6z', '#b98a52', ink, 2.5],
+      ['M-4 -96L-2 30', 'none', 'rgba(255,255,255,.5)', 2.5],
+    ]);
+  }
+  if (kind === 'sword') {
+    return svgPaths('-50 -110 100 220', [
+      ['M0 -106L8 -92V40H-8V-92z', '#f2f5fa', ink, 2.5],
+      ['M0 -92V36', 'none', 'rgba(29,28,43,.22)', 2],
+      ['M-26 40H26a5 5 0 0 1 0 10H-26a5 5 0 0 1 0-10z', 'var(--pc, #8a7dff)', ink, 2.5],
+      ['M-6 50H6V90H-6z', '#5a4a3a', ink, 2.5],
+      ['M0 90a8 8 0 1 1 0 16a8 8 0 1 1 0-16z', 'var(--pc, #8a7dff)', ink, 2.5],
+    ]);
+  }
+  return svgPaths('-50 -110 100 220', [
+    ['M-20 -100C26 -70 26 70 -20 100', 'none', '#b98a52', 8],
+    ['M-20 -100L-20 100', 'none', 'rgba(255,255,255,.8)', 1.6],
+    ['M-20 -8h12v16h-12z', '#5a4a3a', ink, 2],
+  ]);
+}
+function heldEl(kind: HeldKind) {
+  const inner = h('i', { class: 'held-item' }, heldSvg(kind));
+  return { wrap: h('div', { class: `held ${kind}` }, inner, h('i', { class: 'held-shadow' })), inner };
+}
+const heldRacket = heldEl('racket');
+const heldBat = heldEl('bat');
+// tap buttons: a stroke without the motion (or to try the game first)
+const bhBtn = h('button', { class: 'hit-btn bh' }, h('b', {}, 'BACKHAND'), h('span', {}, 'tap'));
+const fhBtn = h('button', { class: 'hit-btn fh' }, h('b', {}, 'FOREHAND'), h('span', {}, 'tap'));
+const hitRow = h('div', { class: 'hit-row' }, bhBtn, fhBtn);
 const playPanel = h(
   'div',
   { class: 'panel play' },
   panelTop(pauseBtn(), playTitle, playHint),
-  h('div', { class: 'sstage' }, tvLine, h('div', { class: 'gauge' }, gaugeLive, gaugeRing, gaugeText, smashBadge), shotLine),
+  h('div', { class: 'sstage' }, tvLine, heldRacket.wrap, heldBat.wrap, h('div', { class: 'gauge' }, gaugeLive, gaugeRing, gaugeText, smashBadge), shotLine),
+  hitRow,
   swipeZone,
 );
 
@@ -431,6 +499,31 @@ const demoStage = h('div', { class: 'dstage' }, demoRing, h('div', { class: 'dar
 const demoSkip = h('button', { class: 'toss skip dskip' }, h('b', {}, 'A'), h('span', {}, '— skip'));
 const demoPanel = h('div', { class: 'panel demo' }, panelTop(pauseBtn(), demoTitle, demoHint), h('div', { class: 'sstage' }, demoStage, demoCap), demoSkip);
 
+// A faint how-to-play guide at the bottom of each game panel: the steps, greyed out so it
+// never competes with the controls. Each panel shows its own; bat shares the tennis panel.
+const HOWTO: Partial<Record<PadMode, [string, string][]>> = {
+  serve: [['↑', 'Raise the phone up to toss the ball'], ['↻', 'Swing to hit the serve']],
+  play: [['↻', 'Swing like a racket to hit'], ['⇆', 'Forehand on your side, backhand across'], ['☝', 'Or tap a button below']],
+  bat: [['⏱', 'Watch the pitch come in'], ['↻', 'Swing as it reaches the plate'], ['☝', 'Or tap SWING']],
+  bowl: [['✊', 'Hold the ball pad'], ['↺', 'Swing back, then forward'], ['✋', 'Let go at the bottom to bowl']],
+  sword: [['↻', 'Swing to slash'], ['→', 'Push toward the TV to thrust'], ['✊', 'Hold GUARD to block']],
+  bow: [['✊', 'Hold DRAW to pull the string'], ['◎', 'Point the phone at the target'], ['✋', 'Let go to shoot']],
+};
+const howtoEls = new Map<PadMode, HTMLElement>();
+function howto(m: PadMode) {
+  const steps = HOWTO[m] ?? [];
+  const el = h('ol', { class: 'howto', 'aria-label': 'How to play' }, ...steps.map(([icon, text]) => h('li', {}, h('i', {}, icon), h('span', {}, text))));
+  howtoEls.set(m, el);
+  return el;
+}
+servePanel.append(howto('serve'));
+bowlPanel.append(howto('bowl'));
+swordPanel.append(howto('sword'));
+bowPanel.append(howto('bow'));
+const playHowto = howto('play');
+const batHowto = howto('bat');
+playPanel.append(playHowto, batHowto);
+
 const panels: Record<PadMode, HTMLElement> = {
   menu: menuPanel,
   play: playPanel,
@@ -490,6 +583,7 @@ const surprise = h('button', { class: 'seg-btn surprise' }, 'Surprise me');
 const EYE_NAMES: Record<string, string> = { oval: 'Round', dot: 'Dots', tall: 'Tall', wide: 'Wide', sleepy: 'Sleepy' };
 const lookCard = h('div', { class: 'look' }, faceBig, h('div', { class: 'look-rows' }, hairRow.row, hairColRow.row, skinRow.row, eyesRow.row, surprise));
 const recenterBtn = h('button', { class: 'join-btn small recenter' }, h('span', {}, 'Recenter aim'));
+const practiceBtn = h('button', { class: 'join-btn small recenter' }, h('span', {}, 'Practice swings again'));
 const recenterNote = h('p', { class: 'join-note' }, 'Point the top of your phone at the screen, then tap.');
 const sheet = h(
   'section',
@@ -509,11 +603,23 @@ const sheet = h(
     h('div', { class: 'seg three' }, ...sensBtns),
     recenterBtn,
     recenterNote,
+    practiceBtn,
     sheetClose,
   ),
 );
 
-root.append(joinScreen, remoteScreen, sheet);
+// first-time practice: tunes the remote to this hand before the first game
+const trainStep = h('div', { class: 'tstep' }, '');
+const trainTitle = h('div', { class: 'ptitle' }, '');
+const trainHint = h('div', { class: 'phint' }, '');
+const trainHeld = heldEl('racket');
+const trainDots = h('div', { class: 'tdots' });
+const trainGo = h('button', { class: 'join-btn' }, h('span', {}, 'Ready'));
+const trainSkip = h('button', { class: 'tskip' }, 'Skip practice');
+const trainPanel = h('section', { class: 'train', role: 'dialog', 'aria-label': 'Practice swings' }, trainStep, trainTitle, trainHint, trainHeld.wrap, trainDots, trainGo, trainSkip);
+trainPanel.hidden = true;
+
+root.append(joinScreen, remoteScreen, sheet, trainPanel);
 // a text field's keyboard scrolls the whole remote up to it: once it's gone, put the remote back
 root.addEventListener('focusout', () => requestAnimationFrame(() => (root.scrollTop = 0)));
 
@@ -753,7 +859,7 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
     waitPanel.classList.toggle('busy', link.status !== 'online' || slot < 0);
   }
   if (m === 'menu') {
-    menuTitle.textContent = title || 'KALEYDO';
+    menuTitle.textContent = title || 'PAPER LEAGUE';
     menuHint.textContent = hint || 'Use the pad · A to choose';
   }
   if (m === 'play') {
@@ -761,6 +867,7 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
     playHint.textContent = hint || 'Swing like a racket';
   }
   playPanel.classList.toggle('bat', m === 'bat');
+  (fhBtn.firstChild as HTMLElement).textContent = m === 'bat' ? 'SWING' : 'FOREHAND';
   if (m === 'bat') {
     if (prev !== 'bat') {
       // a fresh turn at bat: the last swing's read-out (and a tennis one) is old news
@@ -827,7 +934,8 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
     swordPanel.classList.toggle('touch', !motionOK);
     showGuardAngle();
   }
-  swipeZone.classList.toggle('on', !motionOK && (m === 'play' || m === 'serve' || m === 'bat'));
+  // (the tap buttons replace the old no-sensor swipe box)
+  swipeZone.classList.toggle('on', false);
   servePanel.classList.toggle('swipe', !motionOK);
   wakeLive();
 }
@@ -841,7 +949,7 @@ function setStatus(s: LinkStatus) {
   remoteScreen.classList.toggle('lost', s !== 'online' && slot >= 0);
   if (mode === 'wait' || mode === 'watch') waitPanel.classList.toggle('busy', s !== 'online' || slot < 0);
   if (s === 'offline' || s === 'connecting') {
-    if (slot < 0) setMode('wait', s === 'connecting' ? 'Connecting…' : 'Disconnected', 'Make sure Kaleydo World is running on your Mac');
+    if (slot < 0) setMode('wait', s === 'connecting' ? 'Connecting…' : 'Disconnected', 'Make sure the game is open on the big screen');
   } else if (joined) {
     link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });
   }
@@ -1235,6 +1343,10 @@ function swingPath(sw: SwingEvent): number | null {
 const swingWanted = () => mode !== 'bowl' && mode !== 'sword' && mode !== 'bow';
 
 function emitSwing(sw: SwingEvent, touch = false) {
+  if (training) {
+    if (!touch) trainSwing(sw);
+    return;
+  }
   if (!swingWanted()) return;
   // (a swing during the demo is the TV's cue to skip it: this phone has seen enough)
   if (mode === 'demo') demoSkipped = true;
@@ -1286,11 +1398,12 @@ detector.onSwing = (s) => emitSwing(s);
 // (~35 ms after its peak, plus the trip). Tennis only, real motion only (the detector is fed by the sensor;
 // a swipe never comes here), nothing else done first: no sound, no screen.
 detector.onStart = (e) => {
+  if (training) return;
   if ((mode !== 'play' && mode !== 'serve') || e.t < noSwingUntil) return;
   link.send({ type: 'swing-start', side: e.side, age: Math.round(Math.max(0, performance.now() - e.t)), lat: Math.round(link.lat) });
 };
 detector.onPrep = (side) => {
-  if (swingWanted()) link.send({ type: 'prep', side, lat: Math.round(link.lat) });
+  if (!training && swingWanted()) link.send({ type: 'prep', side, lat: Math.round(link.lat) });
 };
 
 // Live motion meter — reassures players that the sensor works. It only runs while something on the
@@ -1302,7 +1415,31 @@ let liveScale = '';
 let liveOpacity = '';
 function liveWanted() {
   if (!joined || document.hidden) return false;
-  return mode === 'play' || mode === 'bat' || mode === 'sword' || (mode === 'bowl' && gripId !== null && motionOK);
+  if (training) return true;
+  return mode === 'play' || mode === 'bat' || mode === 'sword' || mode === 'bow' || mode === 'serve' || (mode === 'bowl' && gripId !== null && motionOK);
+}
+
+/**
+ * The phone's pose as a CSS matrix: the item's shaft runs up the phone's top and its face is the
+ * phone's screen, seen from behind you looking at the TV. Player frame is x right, y towards the
+ * screen, z up; CSS is x right, y down, z towards the viewer.
+ */
+const heldLast = new WeakMap<HTMLElement, string>();
+function heldMatrix(): string | null {
+  if (!motionOK || !orient.have || orient.heading === null) return null;
+  const s = orient.devToPlayer([0, 1, 0]);
+  const n = orient.devToPlayer([0, 0, 1]);
+  const x: Vec3 = [s[1] * n[2] - s[2] * n[1], s[2] * n[0] - s[0] * n[2], s[0] * n[1] - s[1] * n[0]];
+  const c = (v: Vec3) => [v[0], -v[2], -v[1]];
+  const X = c(x), Y = c(s).map((v) => -v), Z = c(n);
+  const f = (v: number) => v.toFixed(3);
+  return `matrix3d(${f(X[0])},${f(X[1])},${f(X[2])},0,${f(Y[0])},${f(Y[1])},${f(Y[2])},0,${f(Z[0])},${f(Z[1])},${f(Z[2])},0,0,0,0,1)`;
+}
+function drawHeld(el: HTMLElement, m: string | null) {
+  const t = m ?? 'none';
+  if (heldLast.get(el) === t) return;
+  heldLast.set(el, t);
+  el.style.transform = t;
 }
 /** (re)start the loop if it's needed and isn't going */
 function wakeLive() {
@@ -1311,6 +1448,12 @@ function wakeLive() {
 function liveLoop() {
   liveRaf = 0;
   if (!liveWanted()) return;
+  const m = heldMatrix();
+  if (training) drawHeld(trainHeld.inner, m);
+  else if (mode === 'play' || mode === 'serve') drawHeld(heldRacket.inner, m);
+  else if (mode === 'bat') drawHeld(heldBat.inner, m);
+  else if (mode === 'sword' && m) drawHeld(bladeEl, `${m} rotate(0deg)`);
+  else if (mode === 'bow' && m) drawHeld(drawPad.querySelector<HTMLElement>('.bowglyph')!, m);
   if (mode === 'play' || mode === 'bat') {
     const v = Math.min(1, detector.live / 20);
     // (only what changed: the same value written again is still work for the style system)
@@ -1693,7 +1836,7 @@ function showGuardAngle() {
   // clockwise from pointing up, the nearest way round from where it is (no spin through 180°)
   let turn = Math.round(90 - (angle * 180) / Math.PI);
   turn += 360 * Math.round((shownTurn - turn) / 360);
-  if (turn !== shownTurn) {
+  if (turn !== shownTurn && !motionOK) {
     shownTurn = turn;
     bladeEl.style.transform = `rotate(${turn}deg)`;
   }
@@ -1963,6 +2106,157 @@ function drawCancel() {
   drawIdle();
 }
 
+// ------------------------------------------------------------------ tap to hit
+
+/** A stroke from a button: a solid, flat shot (motion swings still read power, spin and aim). */
+function tapHit(side: 'fh' | 'bh') {
+  if (!joined || (mode !== 'play' && mode !== 'bat')) return;
+  emitSwing({ t: performance.now(), power: 0.72, spin: 0, peak: 14, duration: 180, side, yaw: 0, attack: 0, omega: [0, 0, 0], q: null }, true);
+  haptic(0.5);
+}
+for (const [btn, side] of [[fhBtn, 'fh'], [bhBtn, 'bh']] as const) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    popAgain(btn);
+    tapHit(side);
+  });
+}
+
+// ------------------------------------------------------------------ practice swings
+
+/**
+ * The first time a phone joins (and from the settings any time): hold it like a racket to set
+ * "straight ahead", turn the wrist so the gyro's axes lock onto the OS's orientation, then three
+ * forehands and three backhands. The swings never reach the TV; they tune this phone: which hand
+ * it is in (forehands read as backhands mean the other hand), and how hard this player swings
+ * (the sensitivity puts their own natural swing near full power).
+ */
+let training = false;
+let trainAt: 'hold' | 'turn' | 'fh' | 'bh' | 'done' = 'hold';
+let trainPeaks: number[] = [];
+let trainWrong = 0;
+let trainCount = 0;
+let trainTurnStart = 0;
+const TRAIN_SWINGS = 3;
+const TRAIN_STEPS = ['hold', 'turn', 'fh', 'bh', 'done'] as const;
+
+function trainShow() {
+  const i = TRAIN_STEPS.indexOf(trainAt);
+  trainStep.textContent = trainAt === 'done' ? 'All set' : `Practice · step ${i + 1} of 4`;
+  trainDots.replaceChildren();
+  const side = trainAt === 'fh' ? 'FOREHAND' : 'BACKHAND';
+  if (trainAt === 'hold') {
+    trainTitle.textContent = 'Hold it like a racket';
+    trainHint.textContent = 'Grip the bottom of the phone like a handle, screen facing you, top pointing up, and face the big screen. Then tap Ready.';
+    trainGo.hidden = false;
+    (trainGo.firstChild as HTMLElement).textContent = 'Ready';
+  } else if (trainAt === 'turn') {
+    trainTitle.textContent = 'Turn your wrist';
+    trainHint.textContent = 'Slowly tip and twist the phone. The racket below should turn exactly like your hand.';
+    trainGo.hidden = false;
+    (trainGo.firstChild as HTMLElement).textContent = 'It follows my hand';
+  } else if (trainAt === 'fh' || trainAt === 'bh') {
+    trainTitle.textContent = `${TRAIN_SWINGS} ${side.toLowerCase()} swings`;
+    trainHint.textContent = trainAt === 'fh'
+      ? `Swing across your body from your ${prefs.handed === 'L' ? 'left' : 'right'} side, like a real forehand. Full speed.`
+      : `Now swing the other way, from across your body, like a backhand.`;
+    for (let k = 0; k < TRAIN_SWINGS; k += 1) trainDots.append(h('i', { class: k < trainCount ? 'on' : '' }));
+    trainGo.hidden = true;
+  } else {
+    const k = prefs.sens;
+    trainTitle.textContent = 'Tuned to your swing';
+    trainHint.textContent = `${prefs.handed === 'L' ? 'Left' : 'Right'} hand · swing strength ${k > 1.1 ? 'light' : k < 0.9 ? 'big' : 'normal'}. Your normal swing now hits near full power.`;
+    trainGo.hidden = false;
+    (trainGo.firstChild as HTMLElement).textContent = 'Play';
+  }
+}
+
+function trainStart() {
+  if (!motionOK) return;
+  training = true;
+  trainAt = 'hold';
+  trainPeaks = [];
+  trainWrong = 0;
+  trainCount = 0;
+  // catch gentle practice swings too: the real peaks are measured in rad/s and set the tuning after
+  detector.sensitivity = 1.6;
+  detector.restart();
+  trainPanel.hidden = false;
+  trainShow();
+  wakeLive();
+}
+
+function trainEnd(save: boolean) {
+  training = false;
+  trainPanel.hidden = true;
+  if (save) store.set('trained', '1');
+  detector.sensitivity = prefs.sens;
+  detector.restart();
+  wakeLive();
+}
+
+function trainSwing(sw: SwingEvent) {
+  if (trainAt !== 'fh' && trainAt !== 'bh') return;
+  if (sw.side === 'oh') return; // an overhead isn't what was asked
+  if (sw.side !== trainAt) trainWrong += 1;
+  trainPeaks.push(sw.peak);
+  trainCount += 1;
+  audio.swish(Math.min(1, sw.peak / 20));
+  haptic(0.4);
+  popAgain(trainHeld.wrap);
+  if (trainCount < TRAIN_SWINGS) return trainShow();
+  trainCount = 0;
+  if (trainAt === 'fh') {
+    trainAt = 'bh';
+    return trainShow();
+  }
+  // Forehands that read as backhands (and the other way round), most of the time: the other hand.
+  if (trainWrong >= TRAIN_SWINGS + 1) {
+    prefs.handed = prefs.handed === 'L' ? 'R' : 'L';
+    detector.handed = prefs.handed === 'L' ? -1 : 1;
+    store.set('handed', prefs.handed);
+    syncHandButtons();
+    sendPrefs();
+  }
+  // Put this player's own median swing at ~85% of the full-power speed (FULL = 22 / sqrt(k)).
+  const sorted = [...trainPeaks].sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)] || 14;
+  const k = Math.min(1.8, Math.max(0.6, ((22 * 0.85) / med) ** 2));
+  prefs.sens = Math.round(k * 100) / 100;
+  store.set('sens', String(prefs.sens));
+  bowl.sensitivity = sword.sensitivity = prefs.sens;
+  syncHandButtons();
+  trainAt = 'done';
+  audio.select();
+  trainShow();
+}
+
+trainGo.addEventListener('click', () => {
+  if (trainAt === 'hold') {
+    if (!orient.calibrate()) {
+      showToast(orient.have ? 'Face the big screen with the phone upright' : 'No motion sensor yet: move the phone a little');
+      return;
+    }
+    audio.select();
+    trainAt = 'turn';
+    trainTurnStart = performance.now();
+  } else if (trainAt === 'turn') {
+    if (performance.now() - trainTurnStart < 1500) return showToast('Turn it a little longer');
+    trainAt = 'fh';
+    detector.restart();
+  } else if (trainAt === 'done') {
+    trainEnd(true);
+    return;
+  }
+  trainShow();
+});
+trainSkip.addEventListener('click', () => trainEnd(true));
+practiceBtn.addEventListener('click', () => {
+  sheetClose.click();
+  if (!motionOK) return showToast('Practice needs the motion sensor');
+  trainStart();
+});
+
 // ------------------------------------------------------------------ join
 
 let wakeLock: { release(): Promise<void> } | null = null;
@@ -2002,6 +2296,7 @@ joinBtn.addEventListener('click', () => {
     liveRaf = 0;
     wakeLive();
     startOriStream();
+    if (ok && !store.get('trained')) trainStart();
   });
 });
 

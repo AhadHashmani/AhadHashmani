@@ -43,7 +43,7 @@ const state = {
   bound: false,
 };
 
-const nameOf = (id) => SPORTS.get(id)?.name || 'Kaleydo World';
+const nameOf = (id) => SPORTS.get(id)?.name || 'Paper League';
 const srcIsLive = () => {
   const src = state.frame?.getAttribute('src') || '';
   return Boolean(src) && src !== 'about:blank';
@@ -94,10 +94,10 @@ function mountSplash(sport) {
   splash.hidden = false;
   splash.classList.remove('off');
   $('kaleydo-retry').hidden = true;
-  $('kaleydo-splash-title').textContent = sport ? nameOf(sport) : 'Kaleydo World';
+  $('kaleydo-splash-title').textContent = sport ? nameOf(sport) : 'Paper League';
   $('kaleydo-splash-note').textContent = sport
-    ? `${nameOf(sport)} is unfolding from the exact Kaleydo build…`
-    : 'Unfolding the exact Kaleydo build…';
+    ? `${nameOf(sport)} is unfolding…`
+    : 'Unfolding…';
   const canvas = $('kaleydo-athlete');
   if (!canvas) return;
   if (!canvas.clientWidth || !canvas.clientHeight) {
@@ -136,10 +136,10 @@ function splashFail() {
   if (splash) {
     splash.hidden = false;
     splash.classList.remove('off');
-    $('kaleydo-splash-note').textContent = 'The copied build did not boot. Try again, or open /kaleydo/ directly.';
+    $('kaleydo-splash-note').textContent = 'The game did not load. Try again.';
     $('kaleydo-retry').hidden = false;
   }
-  hint('Kaleydo World did not boot — try again.');
+  hint('The game did not load — try again.');
 }
 
 function reloadFrame() {
@@ -197,12 +197,10 @@ function bindFirstGesture(win) {
     for (const type of types) doc.removeEventListener(type, onGesture, true);
     state.gestureBound = false;
     state.unlocked = true;
-    if (state.pending) {
+    if (state.pending && state.active !== state.pending) {
       // The app's own handler is running on this same event; let it start its
       // audio and its menu before Paper League opens the requested sport.
       setTimeout(applySport, 300);
-    } else {
-      hint('Kaleydo’s menu is live. Pick a sport above, or from its own cards.');
     }
   };
   for (const type of types) doc.addEventListener(type, onGesture, true);
@@ -220,14 +218,17 @@ function onFrameLoad() {
       if (token !== state.bootToken) return;
       state.win = win;
       state.ready = true;
-      bindFirstGesture(win);
-      if (state.pending) {
-        hint(`Click the game once — then it starts ${nameOf(state.pending)}.`);
-      } else {
-        hint('Click the game once — the exact Kaleydo title and QR are inside.');
+      // The lobby click that opened this view is the user gesture: try to
+      // start the app's audio now, and skip its title screen entirely.
+      try {
+        win.flow.unlockAudio?.();
+      } catch {
+        /* audio starts on the first click inside instead */
       }
-      // Let the app paint its title screen (with the QR), then reveal it.
-      setTimeout(() => hideSplash(180), 340);
+      bindFirstGesture(win);
+      state.unlocked = true;
+      if (state.pending) applySport();
+      else hideSplash(180);
     })
     .catch((err) => {
       if (token !== state.bootToken) return;
@@ -263,7 +264,7 @@ function openPending() {
   setTimeout(() => {
     if (state.win !== win) return;
     if (kaleydoOpenSport(win.flow, id)) opened(id, win);
-    else hint('Kaleydo is busy — pick the sport again in a moment.');
+    else hint('Still loading — pick the sport again in a moment.');
   }, 460);
 }
 
@@ -290,7 +291,7 @@ function chooseSport(id) {
   if (!state.ready) {
     $('kaleydo-splash-title').textContent = nameOf(id);
     $('kaleydo-splash-note').textContent = `${nameOf(id)} will open as soon as the build is ready…`;
-    hint(`Kaleydo is still unfolding — ${nameOf(id)} will open once it is ready.`);
+    hint(`Still unfolding — ${nameOf(id)} will open once it is ready.`);
     return;
   }
   if (!state.unlocked) {
@@ -375,16 +376,16 @@ function paintTabs() {
 function setHeadline(id) {
   const sport = id ? SPORTS.get(id) : null;
   const title = $('kaleydo-title');
-  if (title) title.textContent = sport ? sport.name : 'Kaleydo World';
+  if (title) title.textContent = sport ? sport.name : 'Paper League';
   const sub = $('kaleydo-sub');
   if (sub) {
     sub.textContent = sport
-      ? `The exact ${sport.name} from the Kaleydo build, plus the Foldverse paper overlay${sport.note ? ` · ${sport.note}` : ''}.`
-      : 'The exact five sports from the Kaleydo build, plus the Foldverse paper overlay.';
+      ? `${sport.note || 'Your phone is the controller'} · scan the QR to join.`
+      : 'Pick a sport. Your phone is the controller.';
   }
   // Only a visible view owns the tab title; initKaleydo() also calls this.
   if (document.getElementById('view-kaleydo')?.hidden === false) {
-    document.title = sport ? `Paper League — Kaleydo ${sport.name}` : 'Paper League — Kaleydo World';
+    document.title = sport ? `Paper League — ${sport.name}` : 'Paper League';
   }
 }
 

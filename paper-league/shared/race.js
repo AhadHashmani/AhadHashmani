@@ -3,9 +3,8 @@
  *
  * The course is no longer an abstract sine wave: `shared/circuit.js` lays out a
  * closed loop with a start straight, a hairpin and a back section, and the
- * physics here drives along it. A lap has three legs — kart on tarmac, glider
- * through the sky, boat across the harbour — each with its own speed, grip and
- * camera feel. The paper folds between them instead of stopping.
+ * physics here drives along it. A lap has two legs — glider through the sky,
+ * then boat across the harbour — each with its own speed, grip and camera feel. The paper folds between them instead of stopping.
  *
  * Pure simulation: no DOM, no canvas, no sockets, deterministic when given an
  * rng, so the whole race can be replayed in a test.
@@ -70,7 +69,7 @@ export const TRACKS = [
   {
     id: 'harbour',
     name: 'Harbour Crease',
-    blurb: 'A seaside circuit: grandstands, palms, a ramp into the sky and a harbour finish.',
+    blurb: 'A seaside circuit: glide over the palms, splash down and sail the harbour home.',
     // Once per race the course folds into a new leg. The field stops, the
     // world is folded away like a sheet of card, and everyone crosses the
     // crease as a crane before the race resumes.
@@ -191,7 +190,7 @@ function makeRacer(player, i, rng) {
     x: LANES[i % 4],
     v: 0,
     lap: 1,
-    leg: 'road',
+    leg: LEGS[0].id,
     item: null,
     itemAt: -99,
     itemRevealAt: -99,
@@ -329,6 +328,9 @@ export class RaceRun {
     const item = r.item;
     r.item = null;
     r.used += 1;
+    // presentation reads these to play the activation burst
+    r.usedAt = this.t;
+    r.usedItem = item;
 
     if (item === 'ball') {
       r.ballUntil = this.t + RACE.ballTime;

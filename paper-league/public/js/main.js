@@ -19,6 +19,7 @@ import { HoopsGame } from './hoops.js';
 import { DeskGolfGame } from './desk-golf.js';
 import { DeskHockeyGame } from './desk-hockey.js';
 import { initKaleydo, openKaleydo, closeKaleydo, stopKaleydo } from './kaleydo.js';
+import { mountFriendCards } from './friend-cards.js';
 import { RIVAL_NAMES } from '/shared/rivals.js';
 import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
 import { achievementCountLabel, achievementPercent, achievementProgressText } from './achievements.js';
@@ -1416,7 +1417,6 @@ function boot() {
   $('number-input').oninput = (e) => editDraft({ number: Number(e.target.value) || 0 });
   $('sign-out').onclick = signOut;
 
-  $('play-tennis').onclick = playTennis;
   $('play-flight').onclick = playFlight;
   $('play-race').onclick = playRace;
   $('play-isles').onclick = playIsles;
@@ -1427,6 +1427,7 @@ function boot() {
   // The Kaleydo tiles and sport tabs live in kaleydo.js; it needs the shell's
   // view switcher so "← Directory" can hand the screen back.
   initKaleydo({ show });
+  mountFriendCards();
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');
   $('back-lobby').onclick = () => { stopAll(); show('lobby'); };
@@ -1456,7 +1457,7 @@ function boot() {
   }, 220);
 
   ensureRoom();
-  loadTable('tennis');
+  loadTable('flight');
   loadProfile().then(() => {
     $('boot').hidden = true;
     loader.stop();

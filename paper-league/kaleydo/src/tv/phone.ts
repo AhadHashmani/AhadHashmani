@@ -26,7 +26,7 @@ function detect(): boolean {
 export const PHONE = detect();
 
 /** what the phone preview's share and copy buttons hand on */
-export const SITE_URL = 'https://kaleydo.world';
+export const SITE_URL = location.origin;
 
 if (PHONE) {
   document.documentElement.classList.add('phone');

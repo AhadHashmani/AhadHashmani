@@ -572,16 +572,9 @@
   // Kaleydo remote (the copied build's own controller page) in a frame, so the
   // same phone page joins the Kaleydo games and our own matches.
   if (new URLSearchParams(location.search).get('kaleydo') === '1') {
-    document.documentElement.dataset.kaleydo = '1';
-    const style = document.createElement('style');
-    style.textContent = 'html[data-kaleydo] body{padding:0;margin:0;background:#101020;overflow:hidden}#kaleydo-remote{position:fixed;inset:0;width:100%;height:100%;border:0}';
-    document.head.append(style);
-    const frame = document.createElement('iframe');
-    frame.id = 'kaleydo-remote';
-    frame.title = 'Kaleydo remote';
-    frame.src = '/kaleydo/controller.html';
-    frame.allow = 'accelerometer; gyroscope; magnetometer; fullscreen; gamepad; autoplay';
-    document.body.replaceChildren(frame);
+    // Straight to the sports remote: a frame around it added a layer of lag
+    // and iPhones gate motion access more strictly inside frames.
+    location.replace('/kaleydo/controller.html' + location.hash);
   } else {
     const socket = document.createElement('script');
     socket.src = '/socket.io/socket.io.js';

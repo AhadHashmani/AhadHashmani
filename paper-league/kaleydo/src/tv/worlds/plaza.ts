@@ -676,7 +676,7 @@ class PlazaWorld extends World {
       x.font = '700 82px Fredoka, sans-serif';
       x.textAlign = 'center';
       x.textBaseline = 'middle';
-      const word = 'KALEYDO   ·   KALEYDO   ·   KALEYDO';
+      const word = 'PAPER   ·   LEAGUE   ·   PAPER   ·   LEAGUE';
       x.fillStyle = '#ffffff';
       x.fillText(word, 512, 68);
     });
@@ -776,7 +776,7 @@ class PlazaWorld extends World {
       x.textAlign = 'center';
       x.textBaseline = 'middle';
       x.fillStyle = '#2b2d42';
-      const gateName = 'KALEYDO WORLD';
+      const gateName = 'PAPER LEAGUE';
       // shrink the type until the whole name fits the sign
       for (let px = 128; px > 40 && (x.font = `700 ${px}px Fredoka, sans-serif`, x.measureText(gateName).width > 960); px -= 4);
       x.fillText(gateName, 512, 104);
@@ -930,7 +930,7 @@ class PlazaWorld extends World {
     const legs2 = legs.clone();
     legs2.position.x = 3.5;
     this.scene.add(board, frame, legs, legs2);
-    this.setScoreboard(['KALEYDO', 'WORLD'], ['', ''], ['', '']);
+    this.setScoreboard(['PAPER', 'LEAGUE'], ['', ''], ['', '']);
   }
 
   setScoreboard(names: [string, string], games: [string, string], points: [string, string]) {

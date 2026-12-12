@@ -127,7 +127,7 @@ test('the phone controller is on the same origin, without a doubled slash', () =
   assert.equal(kaleydoControllerUrl(''), '/kaleydo/controller.html');
 });
 
-test('the lobby offers every sport and the bare world, and the view has the frame', () => {
+test('the lobby offers every sport as its own card, and the view has the frame', () => {
   assert.match(index, /id="view-kaleydo"/);
   assert.match(index, /id="kaleydo-frame"/);
   assert.match(index, /id="kaleydo-athlete"/);
@@ -139,8 +139,10 @@ test('the lobby offers every sport and the bare world, and the view has the fram
     assert.match(index, new RegExp(`data-kaleydo-open="${id}"`), `lobby tile for ${id}`);
     assert.match(index, new RegExp(`data-kaleydo-sport="${id}"`), `title tab for ${id}`);
   }
-  assert.match(index, /data-kaleydo-open="world"/);
-  assert.match(index, /href="\/kaleydo\/"/, 'the bare build stays one click away');
+  // No separate "Kaleydo World" menu tile or callout: the sports are front-page games.
+  assert.doesNotMatch(index, /data-kaleydo-open="world"/);
+  assert.doesNotMatch(index, /kaleydo-callout/);
+  assert.doesNotMatch(index, />[^<]*Kaleydo[^<]*</, 'no visible Kaleydo text on the page');
 });
 
 test('the view is wired into the shell and torn down when it is left', () => {
@@ -153,9 +155,9 @@ test('the view is wired into the shell and torn down when it is left', () => {
   assert.match(css, /\.kaleido-pad img \{[^}]*width: 72px/);
 });
 
-test('the copied source is the upstream Kaleydo build, not re-branded', () => {
+test('the sports build carries Paper League branding, not Kaleydo', () => {
   const app = readFileSync(new URL('../kaleydo/index.html', import.meta.url), 'utf8');
-  assert.match(app, /<title>Kaleydo World<\/title>/);
+  assert.match(app, /<title>Paper League<\/title>/);
   assert.doesNotMatch(app, /Paper Edition/);
   const main = readFileSync(new URL('../kaleydo/src/tv/main.ts', import.meta.url), 'utf8');
   assert.match(main, /startAttract\('park'\)/);
@@ -164,13 +166,18 @@ test('the copied source is the upstream Kaleydo build, not re-branded', () => {
   assert.match(flow, /world: 'park'/);
   assert.doesNotMatch(flow, /world: 'paper'/);
   const served = readFileSync(new URL('../public/kaleydo/index.html', import.meta.url), 'utf8');
-  assert.match(served, /<title>Kaleydo World<\/title>/);
+  assert.match(served, /<title>Paper League<\/title>/);
+  for (const gone of ["'Kaleydo mode'", "'Kaleydo Rally'", "'KALEYDO'", 'Play Kaleydo World', '— Kaleydo picks']) {
+    assert.ok(!flow.includes(gone), `no "${gone}" in the menus`);
+  }
+  assert.doesNotMatch(flow, /lockup\.png/, 'no Kaleydo wordmark image on the title or menu');
   assert.doesNotMatch(served, /Paper Edition/);
 });
 
-test('the copied controller page is served literally, with no Paper League edits', () => {
+test('the controller page is Paper League branded, with no Kaleydo title', () => {
   const copied = readFileSync(new URL('../public/kaleydo/controller.html', import.meta.url), 'utf8');
-  assert.doesNotMatch(copied, /Paper League/i);
+  assert.doesNotMatch(copied, /<title>[^<]*Kaleydo/i);
+  assert.match(copied, /<title>Paper League Remote<\/title>/);
   assert.doesNotMatch(copied, /\.cert\s*\{[^}]*display/);
 });
 
