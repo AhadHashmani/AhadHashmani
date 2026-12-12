@@ -3,6 +3,7 @@
 
 export const COURT = {
   halfL: 11.885,
+  /** a real court; useWideCourt() widens it for local play */
   singlesHalfW: 4.115,
   doublesHalfW: 5.485,
   service: 6.4,
@@ -14,6 +15,15 @@ export const COURT = {
   gravity: 9.81,
   drag: 0.17,
 };
+
+/**
+ * Paper League's local play gets a wider singles court (more room to place a shot). Online rooms keep the
+ * regulation width: the host/guest sync is tuned for it (scripts/check/net-codec-test.ts). Call before any
+ * world builds its court.
+ */
+export function useWideCourt(on: boolean) {
+  COURT.singlesHalfW = on ? 4.8 : 4.115;
+}
 
 export function netHeightAt(x: number) {
   const t = Math.min(1, Math.abs(x) / COURT.netPostX);

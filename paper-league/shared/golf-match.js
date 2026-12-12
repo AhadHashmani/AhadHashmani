@@ -140,7 +140,7 @@ export function commitShot(m, { player, aim, club, power, accuracy, holeIndex = 
   if (turn !== m.turn) return { ok: false, reason: 'stale-turn' };
   if (!canShoot(m, player)) return { ok: false, reason: m.phase !== 'aim' ? `phase-${m.phase}` : 'not-your-turn' };
   const p = Number(power), a = Number(accuracy), y = Number(aim);
-  if (!Number.isFinite(p) || p < 0 || p > 1.12) return { ok: false, reason: 'bad-power' };
+  if (!Number.isFinite(p) || p < 0 || p > 1.3) return { ok: false, reason: 'bad-power' };
   if (!Number.isFinite(a) || a < -1 || a > 1) return { ok: false, reason: 'bad-accuracy' };
   if (!Number.isFinite(y)) return { ok: false, reason: 'bad-aim' };
   m.shotSeq += 1;

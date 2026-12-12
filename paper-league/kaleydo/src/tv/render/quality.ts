@@ -27,9 +27,10 @@ export interface QLevel {
   fx: number;
 }
 
+// (Paper League: never below native resolution — a slow GPU sheds effects, not sharpness)
 export const LEVELS: QLevel[] = [
-  { pr: 0.75, msaa: 0, fx: 0 },
-  { pr: 0.9, msaa: 0, fx: 1 },
+  { pr: 1.0, msaa: 0, fx: 0 },
+  { pr: 1.0, msaa: 0, fx: 1 },
   { pr: 1.0, msaa: 0, fx: 2 },
   { pr: 1.0, msaa: 0, fx: 3 },
   { pr: 1.15, msaa: 0, fx: 2 },
@@ -43,14 +44,14 @@ export const LEVELS: QLevel[] = [
 ];
 
 /** where a Retina screen starts: pr 1.5 with every effect */
-const START_RETINA = 9;
+const START_RETINA = 10;
 /** …and a 1× screen: native resolution with every effect */
 const START_1X = 3;
 /** the phone preview starts low (a phone has a small GPU budget and little memory): native CSS pixels, the middle effects tier */
 export const START_PHONE = 2;
 
 // (a new key: the levels' meaning changed with the effects tiers)
-const STORE = 'kaleido.quality.v2';
+const STORE = 'kaleido.quality.v3';
 /**
  * Relative GPU cost of an effects tier at one render scale (scripts/perf/perf-rungs.mjs, park, plaza,
  * neon and cosmic at pr 1: tier 0 ≈ 0.55–0.85 of tier 3, tier 1 ≈ 0.65–0.95). The low tiers also

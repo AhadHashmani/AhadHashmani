@@ -598,6 +598,11 @@ export abstract class World {
     this.particles = new Particles(700, opts);
   }
 
+  /** a reaction shot: a front-row fan near `near` reacts; where a camera should look from, or null */
+  fanReact(near: { x: number; z: number }) {
+    return this.crowd?.react(near) ?? null;
+  }
+
   protected addCrowd(c: Crowd) {
     this.crowd = c;
     this.scene.add(c.group);

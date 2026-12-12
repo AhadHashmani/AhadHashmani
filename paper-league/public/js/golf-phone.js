@@ -356,7 +356,17 @@ $('look-next').addEventListener('click', () => {
 
 /* ── 2 · input setup ─────────────────────────────────────────────────────── */
 const sensors = createSensors();
-const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, adaptivePlane: true, config: { fullBack: 103, fullBackPutter: 48, minBackMs: 200, maxForwardMs: 1450 } });
+const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, adaptivePlane: true,
+  config: {
+    // full power takes a real full backswing; small strokes stay small (curved), every real swing hits at least 12 %
+    fullBack: 135, fullBackPutter: 95, powerCurve: 1.6, powerCurvePutter: 1.7, powerFloor: 0.12, powerFloorPutter: 0.02,
+    // the putter: a wide, gentle range and no overhit, so a firm stroke doesn't fly past the cup
+    maxPowerPutter: 1,
+    // past full, power keeps climbing to 130 % with only a light accuracy cost
+    maxPower: 1.3, overSlope: 0.75, overErrSlope: 1.2, overErrMax: 0.3,
+    minBackMs: 160, maxForwardMs: 1600, strikeShare: 0.8, stillRate: 40,
+  },
+});
 
 const SETUP_TITLES = {
   choose: ['How do you want to ', 'swing', '?'], probe: ['Checking ', 'motion', ''], 'motion-fail': ['Motion ', 'unavailable', ''],
@@ -518,11 +528,11 @@ function createPad(wrap, opts) {
     active: false, kind: null, swing: createSwing(), pointerId: null, overCancel: false,
     raf: 0, unsub: null, latchedRun: false, keyHeld: false,
     mode() { return opts.mode(); },
-    latched() { return this.mode() === 'touch' && settings.latch; },
+    latched() { return this.mode() === 'motion' || (this.mode() === 'touch' && settings.latch); },
     enabled() { return opts.enabled(); },
     focus() { pad.focus({ preventScroll: true }); },
     setMeter(v, over) {
-      meter.style.height = `${Math.max(0, Math.min(1.12, v)) / 1.12 * 100}%`;
+      meter.style.height = `${Math.max(0, Math.min(1.3, v)) / 1.3 * 100}%`;
       pad.classList.toggle('over', Boolean(over));
       pad.setAttribute('aria-valuenow', String(Math.round(v * 100)));
     },
@@ -536,7 +546,7 @@ function createPad(wrap, opts) {
       cancelBtn.hidden = true;
       if (!en) { label.textContent = opts.disabledLabel?.() || 'Wait'; small.textContent = opts.disabledText?.() || ''; return; }
       if (m === 'motion' && !S.motionLive) { label.textContent = 'Resume motion'; small.textContent = 'Tap to turn the motion sensors back on'; return; }
-      if (m === 'motion') { label.textContent = 'Hold & Swing'; small.textContent = 'Hold, take the phone back, swing through. Let go early to cancel.'; return; }
+      if (m === 'motion') { label.textContent = 'Tap, then swing'; small.textContent = 'Tap once, take the phone back and swing through. No need to hold.'; return; }
       if (this.latched()) { label.textContent = 'Tap to start'; small.textContent = 'Tap again to strike · Cancel any time'; return; }
       label.textContent = 'Hold for power'; small.textContent = 'Let go to strike · slide onto Cancel to stop';
     },
@@ -564,8 +574,8 @@ function createPad(wrap, opts) {
         motion.set({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, club: opts.club?.() || 'iron' });
         this.handle(motion.arm(t));
         this.unsub = sensors.subscribe((s) => this.handle(motion.sample(s, inputPrefs.handed)));
-        label.textContent = 'Armed';
-        small.textContent = 'Take the phone back, then swing through';
+        label.textContent = 'Swing!';
+        small.textContent = 'Take the phone back, then swing through · Cancel above';
       }
       buzz(8); audio.sfx('arm');
       opts.onArm?.();
@@ -595,7 +605,8 @@ function createPad(wrap, opts) {
         if (r.commit) opts.onCommit({ power: r.commit.power, accuracy: r.commit.accuracy, tempo: r.commit.tempo, source: 'touch' });
         else opts.onCancel('tap');
       } else {
-        this.handle(motion.release(t));
+        // Motion swings strike by themselves; a second tap while armed just cancels.
+        this.cancel('cancelled');
       }
     },
     cancel(reason = 'cancelled') {
@@ -700,7 +711,7 @@ const turnPad = createPad($('turn-pad-wrap'), {
     if (now - S.lastPoseAt < 125) return; // ≤ 8 Hz
     S.lastPoseAt = now;
     if (!gestureStamp) return;
-    sendInput('pose', { ...gestureStamp, backswing: Math.max(0, Math.min(1.12, Math.round(v * 1000) / 1000)) }, { track: false });
+    sendInput('pose', { ...gestureStamp, backswing: Math.max(0, Math.min(1.3, Math.round(v * 1000) / 1000)) }, { track: false });
   },
   onCommit: (c) => commitSwing(c),
   onCancel: (reason) => {
@@ -715,7 +726,7 @@ function commitSwing(c) {
   const stamp = gestureStamp;
   gestureStamp = null;
   if (!stamp) return;
-  const power = Math.max(0, Math.min(1.12, c.power));
+  const power = Math.max(0, Math.min(1.3, c.power));
   const accuracy = Math.max(-1, Math.min(1, c.accuracy));
   const msg = sendInput('swing', { power, accuracy, source: c.source, practice: Boolean(S.you?.practice), ...stamp });
   buzz([12, 30, 30]); audio.sfx('hit');

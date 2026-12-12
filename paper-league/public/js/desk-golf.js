@@ -1231,7 +1231,7 @@ export class DeskGolfGame {
         r.commit.accuracy = msg.accuracy;
         r.commit.source = msg.source;
         this._swingStarted();
-        if (this.remotePose) this.golfers[pi].setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[pi]]);
+        if (this.remotePose) this.golfers[pi].setSwing(-Math.min(1.3, this.remotePose.backswing) * THETA_MAX[this.clubs[pi]]);
         this.remotePose = null;
         this.remoteArmed = false;
         const spec = this._commit(r.commit);
@@ -1351,7 +1351,7 @@ export class DeskGolfGame {
 
   /** Gestures that arrive finished (a phone swing) still show a real backswing first. */
   _windUp(a, swingSpec) {
-    const want = -Math.min(1.12, swingSpec.power) * THETA_MAX[a.club];
+    const want = -Math.min(1.3, swingSpec.power) * THETA_MAX[a.club];
     if (a.theta0 > want * 0.5) { a.phase = 'back'; a.backFrom = a.theta0; a.theta0 = want; }
   }
 
@@ -2015,10 +2015,10 @@ export class DeskGolfGame {
     if (!g.hopping) g.placeAt(g.addressPose({ x: b.p[0], y: b.p[1] - (b.radius - PHYS.ballRadius), z: b.p[2] }, this.aims[p]));
     if (S.swingActive(this.swing)) {
       if (this.swing.source === 'space') S.spaceTick(this.swing, performance.now());
-      g.setSwing(-Math.min(1.12, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
+      g.setSwing(-Math.min(1.3, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
     } else if (this.remotePose && this.time - this.remotePose.at < 0.6) {
       // Mirror the phone's backswing (limited-rate preview; the physics never reads it).
-      g.setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
+      g.setSwing(-Math.min(1.3, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
     } else {
       g.setSwing(Math.sin(this.time * 2.2) * 0.04);
     }
@@ -2370,12 +2370,12 @@ export class DeskGolfGame {
     const remote = this.remotePose && this.time - this.remotePose.at < 0.6;
     const power = this.swing.phase === 'committed' && this.swing.spec ? this.swing.spec.power : (live ? this.swing.backswing : remote ? this.remotePose.backswing : (this.strokeAnim ? this.strokeAnim.power : 0));
     if (this.el['gh-fill']) {
-      this.el['gh-fill'].style.height = `${clamp(power / 1.12, 0, 1) * 100}%`;
+      this.el['gh-fill'].style.height = `${clamp(power / 1.3, 0, 1) * 100}%`;
       this.el['gh-fill'].classList.toggle('over', power > 1);
     }
     this._set('gh-power', live || remote || this.strokeAnim ? `${Math.round(power * 100)}%` : (this.remoteArmed ? 'ARMED' : '—'));
     const club = clubById(this.clubs[p]);
-    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.12) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total * (this.preview.mult || 1))}</span>`).join('');
+    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.3) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total * (this.preview.mult || 1))}</span>`).join('');
     this._set('gh-marks', marks);
     const pv = this.preview;
     let carry = '';

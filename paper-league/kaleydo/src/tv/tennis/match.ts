@@ -626,7 +626,8 @@ export class Match {
     const d = path - n;
     // learn slowly; ignore wild outliers
     if (Math.abs(d) < 70) p.pathNeutral[key] = n + d * 0.12;
-    return clamp(d / 32, -1, 1);
+    // (24° of racket path either side of your usual line is a shot to the sideline)
+    return clamp(d / 24, -1, 1);
   }
 
   /**

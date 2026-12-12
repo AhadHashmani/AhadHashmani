@@ -193,11 +193,11 @@ export function cleanInput(msg = {}) {
     case 'cancel':
       return { seq, kind, ...stamp };
     case 'pose': {
-      const backswing = num(msg.backswing, 0, 1.12);
+      const backswing = num(msg.backswing, 0, 1.3);
       return backswing === null ? null : { seq, kind, backswing, ...stamp };
     }
     case 'swing': {
-      const power = num(msg.power, 0, 1.12);
+      const power = num(msg.power, 0, 1.3);
       const accuracy = num(msg.accuracy, -1, 1);
       const source = msg.source === 'motion' ? 'motion' : 'touch';
       if (power === null || accuracy === null) return null;
@@ -249,7 +249,7 @@ export function randomToken(bytes = 16) {
  * golf:input     phone→server  cleanInput() shape; server adds { seat } and forwards to the display
  *   Units: aim `delta` is radians on the display bearing, positive turns right (+x side).
  *   swing `accuracy` −1..1: positive pushes right, negative pulls left; 0 is on line.
- *   swing `power` 0..1.12: 1.0 is a full swing, above 1 is the optional overhit.
+ *   swing `power` 0..1.3: 1.0 is a full swing, above 1 is the optional overhit.
  *
  * golf:roster    server→all    { room, options, running: boolean, seats: [RosterSeat] }
  *   RosterSeat = { seat, name, key, preset, look (index into SEAT_LOOKS), ready, connected, input,
