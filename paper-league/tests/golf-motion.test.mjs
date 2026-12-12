@@ -339,3 +339,98 @@ test('adaptive swing plane supports a wrist swing about the phone side axis', ()
   assert.equal(commits.length, 1);
   assert.ok(commits[0].peakDeg > 90);
 });
+
+/* ── free axis: swings that are not a clean single-gyro-axis rotation ─────── */
+
+/** A swing whose rotation turns about `axis(t)` (screen frame, any 3D direction, may change). */
+function axisStream(profile, axisAt, opts = {}) {
+  const base = { ...profile };
+  const along = (t) => profile.z(t);
+  const unit = (v) => { const n = Math.hypot(v.x, v.y, v.z) || 1; return { x: v.x / n, y: v.y / n, z: v.z / n }; };
+  return stream({
+    duration: base.duration,
+    x: (t) => along(t) * unit(axisAt(t)).x + profile.x(t),
+    y: (t) => along(t) * unit(axisAt(t)).y + profile.y(t),
+    z: (t) => along(t) * unit(axisAt(t)).z,
+  }, opts);
+}
+
+function runFree(samples, { handed = 'right', config } = {}) {
+  const m = createMotionSwing({ handed, adaptivePlane: true, config });
+  assert.equal(m.calibrate(still()).ok, true);
+  const events = [...m.arm(samples[0].t - 1)];
+  for (const s of samples) events.push(...m.sample(s));
+  return { events, commit: events.find((e) => e.type === 'commit'), cancel: events.find((e) => e.type === 'cancel') };
+}
+
+test('free axis: a diagonal swing (no single gyro axis) commits with full power', () => {
+  for (const axis of [{ x: 1, y: 1, z: 0 }, { x: 0.6, y: -0.3, z: 0.75 }, { x: -0.5, y: 0.8, z: -0.4 }]) {
+    const { commit, cancel } = runFree(axisStream(swingProfile({ peak: 120 }), () => axis));
+    assert.ok(commit, `commits about ${JSON.stringify(axis)} (cancel: ${cancel?.reason})`);
+    assert.ok(commit.peakDeg > 100, `measures the whole backswing about ${JSON.stringify(axis)}`);
+  }
+});
+
+test('free axis: the wrist rolling during the swing still registers', () => {
+  // the axis swings 50° from the screen normal toward the phone's side as the club goes back and through
+  const roll = (t) => { const k = Math.min(1, Math.max(0, (t - 0.35) / 1.3)); const a = k * 50 * Math.PI / 180; return { x: Math.sin(a), y: 0, z: Math.cos(a) }; };
+  const { commit } = runFree(axisStream(swingProfile({ peak: 110 }), roll));
+  assert.ok(commit, 'a rolling wrist swing commits');
+  assert.ok(commit.peakDeg > 85);
+});
+
+test('free axis: swinging the opposite way, or left-handed without the setting, still commits', () => {
+  for (const axis of [{ x: 0, y: 0, z: -1 }, { x: -1, y: 0, z: 0 }]) {
+    const { commit, cancel } = runFree(axisStream(swingProfile({ peak: 100 }), () => axis));
+    assert.ok(commit, `no wrong-way cancel about ${JSON.stringify(axis)} (got ${cancel?.reason})`);
+  }
+  const { commit } = runFree(stream(swingProfile({ peak: 100 }), { handed: 'left' }), { handed: 'right' });
+  assert.ok(commit, 'a lefty with the right-hand setting still swings');
+});
+
+test('free axis: power follows backswing size whatever the axis', () => {
+  const axis = () => ({ x: 0.7, y: 0.2, z: 0.7 });
+  const small = runFree(axisStream(swingProfile({ peak: 40 }), axis)).commit;
+  const big = runFree(axisStream(swingProfile({ peak: 120 }), axis)).commit;
+  assert.ok(small && big);
+  assert.ok(big.power > small.power * 2, `${big.power} vs ${small.power}`);
+});
+
+test('free axis: a waggle on another axis at address does not hijack the swing', () => {
+  const p = swingProfile({ peak: 100, address: 0.6 });
+  // a quick sideways twitch (about x) before the real backswing (about z)
+  const waggle = (t) => (t > 0.25 && t < 0.33 ? 60 * Math.sin(((t - 0.25) / 0.08) * Math.PI) : 0);
+  const { commit } = runFree(stream({ ...p, x: (t) => p.x(t) + waggle(t) }));
+  assert.ok(commit, 'the real swing still commits');
+  assert.ok(commit.peakDeg > 85);
+});
+
+test('free axis: a still phone, slow handling and a forward-only swing never commit', () => {
+  const quiet = { duration: 2, x: () => 0, y: () => 0, z: () => 0 };
+  assert.equal(runFree(stream(quiet, { noise: 2 })).commit, undefined);
+  const slow = { duration: 4, x: () => 0, y: () => 0, z: (t) => (t > 0.3 && t < 3.3 ? 12 : 0) };
+  assert.equal(runFree(stream(slow)).commit, undefined, 'a slow carry is not a swing');
+  const p = swingProfile({ peak: 100 });
+  const forwardOnly = { ...p, z: (t) => (t > 0.35 && t < 0.7 ? -400 * Math.sin(((t - 0.35) / 0.35) * Math.PI) : 0) };
+  assert.equal(runFree(stream(forwardOnly)).commit, undefined, 'one flick in a single direction is not a swing');
+});
+
+test('phone power curve: small strokes stay small, a real swing never dribbles, big swings reach 130 %', () => {
+  const cfg = { fullBack: 135, fullBackPutter: 58, powerCurve: 1.6, powerCurvePutter: 1.25, powerFloor: 0.12, powerFloorPutter: 0.03, maxPower: 1.3, overSlope: 0.75, overErrSlope: 1.2, overErrMax: 0.3 };
+  const hit = (peak, club = 'iron') => {
+    const m = createMotionSwing({ club, config: cfg });
+    assert.ok(m.calibrate(still()).ok);
+    const s = stream(swingProfile({ peak }));
+    const ev = [...m.arm(s[0].t - 1)];
+    for (const x of s) ev.push(...m.sample(x));
+    return ev.find((e) => e.type === 'commit');
+  };
+  const p = [30, 60, 100, 135, 200].map((d) => hit(d).power);
+  for (let i = 1; i < p.length; i += 1) assert.ok(p[i] > p[i - 1], `power rises with backswing: ${p}`);
+  assert.ok(p[0] >= 0.12 && p[0] < 0.3, `a small stroke is a small hit: ${p[0]}`);
+  assert.ok(p[1] < 0.5, `a half swing is under half power: ${p[1]}`);
+  assert.ok(Math.abs(p[3] - 1) < 0.06, `a full backswing is ~100 %: ${p[3]}`);
+  assert.ok(p[4] > 1.2 && p[4] <= 1.3, `a huge swing reaches the top of the range: ${p[4]}`);
+  const putt = hit(10, 'putter').power;
+  assert.ok(putt > 0.03 && putt < 0.2, `a short putt stays delicate: ${putt}`);
+});

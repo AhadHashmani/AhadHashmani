@@ -300,10 +300,10 @@ function inHazard(h, p, r = PHYS.ballRadius) {
 
 /**
  * Launch velocity for a frozen shot spec. Pure, shared with the preview and the
- * tests. `club` comes from GOLF_CLUBS; `power` 0..1.1; `accuracy` −1..1.
+ * tests. `club` comes from GOLF_CLUBS; `power` 0..1.3; `accuracy` −1..1.
  */
 export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}) {
-  const p = Math.max(0, Math.min(1.12, Number(power) || 0));
+  const p = Math.max(0, Math.min(1.3, Number(power) || 0));
   const over = Math.max(0, p - 1);
   const curve = Math.pow(Math.min(p, 1), club.curve || 1) + over * 0.6;
   // A power multiplier (the 2× perk) phases in between 8 % and 40 % power, so a

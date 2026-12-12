@@ -60,6 +60,8 @@ export class CameraRig {
    * a touch lower on them, then lets go.
    */
   focus: { x: number; z: number } | null = null;
+  /** a reaction shot: swing round to a fan in the stands for `len` seconds, then back to play */
+  fanShot: { pos: THREE.Vector3; look: THREE.Vector3; t: number; len: number } | null = null;
   private focusW = 0;
   private focusAt = { x: 0, z: 0 };
   /** 0 → 1 once the smash is struck: the camera rises to watch it land */
@@ -142,9 +144,10 @@ export class CameraRig {
     // Switch Sports-style framing: higher and steeper, so your whole player stands in
     // the bottom of the frame (feet at ~88% height) and the far baseline sits a
     // third of the way down — more court to read, your own swing always in view
-    pos.set(clamp(px * 0.38, -3, 3), 6.2, s * (COURT.halfL + 10.1 + deep));
-    look.set(clamp(px * 0.18 + bx * 0.12, -2, 2), 0, s * (3.7 + deep));
-    return 44;
+    // pulled back and up from the original framing (6.2 high, 10.1 back, 44°) to show the whole, wider court
+    pos.set(clamp(px * 0.3, -3, 3), 7.8, s * (COURT.halfL + 12.4 + deep));
+    look.set(clamp(px * 0.14 + bx * 0.1, -2, 2), 0, s * (3.2 + deep));
+    return 47;
   }
 
   /** debug override: fixed camera */
@@ -213,6 +216,18 @@ export class CameraRig {
         tl.lerp(sl, k);
         fov = lerp(fov, lerp(58, 38, a) * (this.portrait ? 0.62 : 1), k);
         lambda = Math.max(lambda, lerp(4.5, 6, a));
+      }
+      if (this.fanShot && !this.split) {
+        const f = this.fanShot;
+        f.t += dt;
+        if (f.t >= f.len) this.fanShot = null;
+        else {
+          tp.copy(f.pos);
+          tl.copy(f.look);
+          fov = this.portrait ? 40 : 32;
+          // a quick whip-pan in, held steady on the face
+          lambda = f.t < 0.35 ? 9 : 14;
+        }
       }
       if (this.mode === 'intro') {
         this.introT += dt;

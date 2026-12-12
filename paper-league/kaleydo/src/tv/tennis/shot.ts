@@ -116,7 +116,8 @@ export function humanShot(
   const tau = clamp(sw.tau, -1.2, 1.2);
   const smashing = sw.smash ? sw.power >= SMASH_MIN_POWER : stroke === 'oh' && contact.y > 1.9;
   const perfect = Math.abs(tau) < (smashing ? SMASH_PERFECT : 0.16);
-  let power = clamp(sw.power) * (sw.crossed ? 0.85 : 1);
+  // the stroke you swung is the stroke you get: playing the other side costs only a little
+  let power = clamp(sw.power) * (sw.crossed ? 0.96 : 1);
   const spin = clamp(sw.spin, -1, 1);
 
   // Lateral: late forehand pushes to the racket side, early pulls across…
@@ -124,7 +125,8 @@ export function humanShot(
   const timingAim = dirSign * Math.sign(tau) * Math.pow(Math.min(1, Math.abs(tau)), 0.75) * fhSignWorld;
   // …and where the racket was travelling at contact steers it too.
   const right = team === 0 ? 1 : -1;
-  const lateral = sw.aim === undefined ? timingAim : 0.6 * sw.aim * right + 0.4 * timingAim;
+  // where the racket travelled at contact is the main aim; timing only nudges it
+  const lateral = sw.aim === undefined ? timingAim : 0.85 * sw.aim * right + 0.15 * timingAim;
   let tx = clamp(lateral * (hw - 0.3), -hw, hw);
   // Contact far out wide naturally opens the angle a bit.
   tx += contact.x * 0.12;
@@ -171,6 +173,16 @@ export function humanShot(
     speed = lerp(15, 31, power) * (perfect ? 1.12 : 1);
     speed *= 1 - 0.14 * Math.max(0, spin) - 0.12 * Math.max(0, -spin);
     depth = lerp(6.6, 10.5, Math.pow(power, 0.85)) + 0.6 * Math.max(0, spin);
+    if (spin < -0.3) {
+      // a slice: skims low over the net, a little shorter, and stays down with backspin
+      const k = Math.min(1, (-spin - 0.3) / 0.5);
+      clear = Math.min(clear, 0.3 - 0.06 * k);
+      depth -= 0.7 * k;
+      s = Math.min(s, -0.45 - 0.35 * k);
+    } else if (spin > 0.3) {
+      // topspin: more net clearance, dips in deep
+      clear += 0.3 * Math.min(1, (spin - 0.3) / 0.5);
+    }
   }
 
   // At full stretch (a lunge, a dive) you can only get it back: slower, loftier,

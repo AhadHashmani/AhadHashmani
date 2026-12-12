@@ -147,7 +147,8 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
       // the Blender face looks down +Z; Kaleydo's rig faces the play down -Z
       group.rotation.y = Math.PI;
       group.traverse((o) => {
-        o.castShadow = false;
+        // (cast real shadows: the friend sits on the court instead of floating over its blob)
+        o.castShadow = true;
         o.receiveShadow = false;
         const mesh = o as THREE.Mesh;
         if (mesh.isMesh) mesh.frustumCulled = false;
