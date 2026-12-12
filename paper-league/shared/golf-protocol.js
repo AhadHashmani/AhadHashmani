@@ -40,14 +40,18 @@ export const EVENTS = {
   profile: 'golf:profile',
   seat: 'golf:seat',          // display → server: host marks a seat departed / DNF, or frees it
   leave: 'golf:leave',        // phone leaves on purpose (Clock Out)
+  buy: 'golf:buy',
+  purchase: 'golf:purchase',
   progress: 'golf:progress',  // display → server: { seat, kind: 'orientation' } progress outside a scored round
 };
 
 export const JOIN_ERRORS = {
+  'display-only': 'Open the Meeting Room from the shared screen.',
   'room-missing': 'That room code does not exist. Check the code on the big screen.',
   'room-expired': 'That room has closed. Ask the host to open a new Meeting Room.',
   'room-full': 'All eight seats are taken. You can watch the big screen, or wait for a seat.',
-  'name-taken': 'Someone in this room already uses that name. Pick another, or reclaim the seat if it is yours.',
+  'name-taken': 'This name belongs to an existing seat. Pick another name or reconnect from the original browser.',
+  'seat-missing': 'This browser no longer has a seat in this room. Choose a name to join.',
   'bad-name': 'Type a name between 1 and 16 characters.',
   'match-running': 'A round is in progress. You can join the next Follow-Up Meeting.',
   'seat-moved': 'This seat was opened on another device or tab. Reclaim it here if this is the phone you are using.',
@@ -107,6 +111,8 @@ export const PRESETS = [
   { id: 'fox-temp', name: 'Fox Temp', blurb: 'Contract ends Friday. Pointed ears today.', shape: { ears: 'pointed', tie: 'none', hat: 'none', tail: 'brush' } },
   { id: 'rabbit-intern', name: 'Rabbit Intern', blurb: 'Hops between meetings.', shape: { ears: 'tall', tie: 'none', hat: 'none', tail: 'puff' } },
   { id: 'frog-it', name: 'Frog from IT', blurb: 'Have you tried turning it off and on again?', shape: { ears: 'eyes', tie: 'none', hat: 'none', tail: 'none' } },
+  { id: 'after-hours-cat', name: 'After Hours Cat', price: 40, blurb: 'Pointed ears and a very straight tie.', shape: { ears: 'pointed', tie: 'straight', hat: 'none', tail: 'long' } },
+  { id: 'reception-rabbit', name: 'Reception Rabbit', price: 85, blurb: 'Long ears for calls from the lobby.', shape: { ears: 'tall', tie: 'crooked', hat: 'none', tail: 'puff' } },
   { id: 'crane-ceo', name: 'Crane CEO', blurb: 'Folded a thousand times. Still on schedule.', shape: { ears: 'crest', tie: 'straight', hat: 'none', tail: 'none' } },
 ];
 
@@ -140,12 +146,19 @@ export const EMOTES = [
 
 /* ── match options ────────────────────────────────────────────────────────── */
 
+// Saved profile history can still contain rounds from the previous release.
 export const LENGTHS = [3, 9, 18];
-export const DEFAULT_OPTIONS = { length: 9, perks: true, pickupOver: 6 };
+export const ROUND_LENGTH = 9;
+export const SHOT_TIMERS = [0, 25, 35, 45];
+export const DEFAULT_OPTIONS = { length: ROUND_LENGTH, perks: false, timerSeconds: 0 };
 
 export function cleanOptions(o = {}) {
-  const length = LENGTHS.includes(Number(o.length)) ? Number(o.length) : DEFAULT_OPTIONS.length;
-  return { length, perks: o.perks === undefined ? DEFAULT_OPTIONS.perks : Boolean(o.perks), pickupOver: DEFAULT_OPTIONS.pickupOver };
+  const timerSeconds = Number(o.timerSeconds);
+  return {
+    length: ROUND_LENGTH,
+    perks: o.perks === undefined ? DEFAULT_OPTIONS.perks : Boolean(o.perks),
+    timerSeconds: SHOT_TIMERS.includes(timerSeconds) ? timerSeconds : DEFAULT_OPTIONS.timerSeconds,
+  };
 }
 
 /* ── phone input validation (bounded, typed; anything else is dropped) ──── */
@@ -157,33 +170,38 @@ const num = (v, lo, hi) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(l
  * display uses to deduplicate retries; the display acks every seq it sees.
  */
 export function cleanInput(msg = {}) {
-  const seq = Number.isInteger(msg.seq) && msg.seq >= 0 ? msg.seq : null;
+  const seq = Number.isSafeInteger(msg?.seq) && msg.seq >= 0 ? msg.seq : null;
   if (seq === null) return null;
   const kind = String(msg.kind || '');
+  const stamp = {
+    matchId: typeof msg.matchId === 'string' && msg.matchId.length <= 64 ? msg.matchId : null,
+    turn: Number.isSafeInteger(msg.turn) ? msg.turn : null,
+    hole: Number.isSafeInteger(msg.hole) ? msg.hole : null,
+  };
   switch (kind) {
     case 'aim': {
       const delta = num(msg.delta, -0.5, 0.5);
-      return delta === null ? null : { seq, kind, delta };
+      return delta === null ? null : { seq, kind, delta, ...stamp };
     }
     case 'club':
-      return CLUB_IDS.includes(msg.club) ? { seq, kind, club: msg.club } : null;
+      return CLUB_IDS.includes(msg.club) ? { seq, kind, club: msg.club, ...stamp } : null;
     case 'practice':
     case 'overview':
     case 'grid':
-      return { seq, kind, on: Boolean(msg.on) };
+      return { seq, kind, on: Boolean(msg.on), ...stamp };
     case 'arm':
     case 'cancel':
-      return { seq, kind };
+      return { seq, kind, ...stamp };
     case 'pose': {
       const backswing = num(msg.backswing, 0, 1.12);
-      return backswing === null ? null : { seq, kind, backswing };
+      return backswing === null ? null : { seq, kind, backswing, ...stamp };
     }
     case 'swing': {
       const power = num(msg.power, 0, 1.12);
       const accuracy = num(msg.accuracy, -1, 1);
       const source = msg.source === 'motion' ? 'motion' : 'touch';
       if (power === null || accuracy === null) return null;
-      return { seq, kind, power, accuracy, source, practice: Boolean(msg.practice), turn: Number.isInteger(msg.turn) ? msg.turn : null, hole: Number.isInteger(msg.hole) ? msg.hole : null };
+      return { seq, kind, power, accuracy, source, practice: Boolean(msg.practice), ...stamp };
     }
     case 'emote': {
       const e = EMOTES.find((x) => x.id === msg.id);

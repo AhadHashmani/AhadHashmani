@@ -212,3 +212,51 @@ export function simpleFire(scene, anchors = [], { reduced = false } = {}) {
     dispose() { scene.remove(group); mats.forEach((m) => m.dispose()); tex.dispose(); },
   };
 }
+
+/** Small pooled paper sparks, visible only while their owner hits a fire shot. */
+export class BallFireTrail {
+  constructor(scene) {
+    this.scene = scene;
+    this.geometry = new THREE.OctahedronGeometry(0.13);
+    this.age = 0;
+    this.cursor = 0;
+    this.sparks = Array.from({ length: 10 }, (_, i) => {
+      const material = new THREE.MeshBasicMaterial({
+        color: i % 3 ? 0xff7929 : 0xffd165, transparent: true, depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.geometry, material);
+      scene.add(mesh);
+      mesh.visible = false;
+      return { mesh, life: 0 };
+    });
+  }
+
+  update(dt, position) {
+    for (const spark of this.sparks) {
+      if (spark.life <= 0) continue;
+      spark.life -= dt;
+      spark.mesh.visible = spark.life > 0;
+      spark.mesh.position.y += dt * 0.65;
+      spark.mesh.material.opacity = Math.max(0, spark.life / 0.32);
+      spark.mesh.scale.setScalar(0.6 + spark.mesh.material.opacity);
+    }
+    this.age -= dt;
+    if (position && this.age <= 0) {
+      this.age = 0.033;
+      const spark = this.sparks[this.cursor];
+      this.cursor = (this.cursor + 1) % this.sparks.length;
+      spark.life = 0.32;
+      spark.mesh.position.set(...position);
+      spark.mesh.material.opacity = 1;
+      spark.mesh.visible = true;
+    }
+  }
+
+  dispose() {
+    for (const { mesh } of this.sparks) {
+      this.scene.remove(mesh);
+      mesh.material.dispose();
+    }
+    this.geometry.dispose();
+  }
+}

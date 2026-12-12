@@ -14,11 +14,11 @@
  */
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cleanName, COSMETICS, LENGTHS, MAX_SEATS, PRESETS, profileKey } from '../shared/golf-protocol.js';
-import { emptyStats, evaluate, normalizeStats, PERK_IDS, promotionById, promotionView, upNext } from '../shared/golf-promotions.js';
+import { cleanName, COSMETICS, LENGTHS, MAX_SEATS, PRESETS, ROUND_LENGTH, profileKey } from '../shared/golf-protocol.js';
+import { emptyStats, evaluate, normalizeStats, PERK_IDS, promotionById, promotionView, upNext, levelInfo } from '../shared/golf-promotions.js';
 import { JsonStore } from './store.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const HISTORY_CAP = 30;
 export const PROCESSED_CAP = 200;
 export const PUBLIC_HISTORY = 10;
@@ -60,6 +60,9 @@ function blankProfile(key, name, now = Date.now()) {
     equipped: { preset: STARTERS[0], cosmetics: [] },
     owned: { presets: [...STARTERS], cosmetics: [] },
     stats: emptyStats(),
+    xp: 0,
+    currency: 0,
+    rewardMatches: [],
     achievements: {},
     history: [],
     processed: [],
@@ -83,6 +86,9 @@ function migrateProfile(p, key) {
     cosmetics: strList(equipped.cosmetics).filter((id) => p.owned.cosmetics.includes(id)),
   };
   p.stats = normalizeStats(p.stats);
+  p.xp = int(p.xp, 0, Number.MAX_SAFE_INTEGER);
+  p.currency = int(p.currency, 0, Number.MAX_SAFE_INTEGER);
+  p.rewardMatches = strList(p.rewardMatches);
   const ach = isObj(p.achievements) ? p.achievements : {};
   p.achievements = {};
   for (const [id, v] of Object.entries(ach)) {
@@ -148,7 +154,7 @@ function db() {
 function grantRewards(profile, ids) {
   for (const id of ids) {
     const promo = promotionById(id);
-    if (!promo) continue;
+    if (!promo?.reward.ids.length) continue;
     const bucket = promo.reward.kind === 'preset' ? 'presets' : 'cosmetics';
     profile.owned[bucket] = uniq([...profile.owned[bucket], ...promo.reward.ids]);
   }
@@ -172,6 +178,7 @@ export function publicProfile(profile) {
     name: profile.name,
     createdAt: profile.createdAt,
     orientationDone: Boolean(profile.orientationDone),
+    progress: { ...levelInfo(profile.xp), xp: profile.xp, currency: profile.currency },
     equipped: { preset: profile.equipped.preset, cosmetics: [...profile.equipped.cosmetics] },
     owned: { presets: [...profile.owned.presets], cosmetics: [...profile.owned.cosmetics] },
     stats: structuredClone(profile.stats),
@@ -208,6 +215,20 @@ export async function getOrCreate(rawName) {
   }
   await store.save();
   return profile;
+}
+
+/** A purchase is idempotent by item ownership and persists with the wallet. */
+export async function buyPreset(key, id) {
+  const profile = await getProfile(key);
+  const item = PRESETS.find((preset) => preset.id === id && preset.price);
+  if (!profile || !item) return { ok: false, message: 'That look is unavailable.' };
+  if (profile.owned.presets.includes(id)) return { ok: true, message: 'You already own this look.' };
+  if (profile.currency < item.price) return { ok: false, message: 'Earn more Paper Bucks by finishing rounds.' };
+  profile.currency -= item.price;
+  profile.owned.presets.push(id);
+  profile.updatedAt = Date.now();
+  await store.save();
+  return { ok: true, message: `${item.name} added to Dress Code.` };
 }
 
 /**
@@ -266,8 +287,8 @@ function cleanPlayer(raw, length) {
   if (!key) return null;
   const holes = (Array.isArray(raw.holes) ? raw.holes : []).slice(0, length).filter(isObj).map((h) => ({
     par: int(h.par, 1, 9, 3),
-    strokes: int(h.strokes, 0, 30, 0),
-    penalties: int(h.penalties, 0, 30, 0),
+    strokes: int(h.strokes, 0, length === ROUND_LENGTH ? 10000 : 30, 0),
+    penalties: int(h.penalties, 0, length === ROUND_LENGTH ? 10000 : 30, 0),
     pickedUp: h.pickedUp === true,
   }));
   const events = isObj(raw.events) ? raw.events : {};
@@ -281,14 +302,16 @@ function cleanPlayer(raw, length) {
   return {
     key,
     name: cleanName(raw.name),
-    total: int(raw.total, 0, 999, 0),
-    relative: int(raw.relative, -99, 999, 0),
+    total: int(raw.total, 0, length === ROUND_LENGTH ? 100000 : 999, 0),
+    relative: int(raw.relative, -99, length === ROUND_LENGTH ? 100000 : 999, 0),
     place: int(raw.place, 1, MAX_SEATS, MAX_SEATS),
     tied: raw.tied === true,
     dnf: raw.dnf === true,
     holes,
     holeInOnes,
     elevatorFinish: elevator,
+    mugContact: events.mugContact === true,
+    managerContact: events.managerContact === true,
     perks,
   };
 }
@@ -354,14 +377,32 @@ export async function recordResult(result) {
     }
     const doneId = `${matchId}:${p.key}`;
     const abandonedId = `${doneId}:abandoned`;
-    if (profile.processed.includes(doneId) || (!completed && profile.processed.includes(abandonedId))) {
+    if (profile.rewardMatches.includes(matchId) || profile.processed.includes(doneId) || (!completed && profile.processed.includes(abandonedId))) {
       out[p.key] = { profile, unlocked: [], duplicate: true };
       continue;
     }
     if (p.name && profileKey(p.name) === p.key) profile.name = p.name;
 
-    const credited = completed && !p.dnf;
-    if (credited) applyRound(profile.stats, p, length, players.length - 1);
+    const completeCard = length !== ROUND_LENGTH || (
+      p.holes.length === length && p.holes.every((hole) => hole.strokes > 0 && !hole.pickedUp)
+      && p.total === p.holes.reduce((sum, hole) => sum + hole.strokes + hole.penalties, 0)
+    );
+    const credited = completed && !p.dnf && completeCard;
+    const liveGolfers = int(result.rosterSize, players.length, MAX_SEATS, players.length);
+    if (credited) applyRound(profile.stats, p, length, liveGolfers - 1);
+    const earnsReward = credited && length === ROUND_LENGTH && liveGolfers >= 2;
+    const won = p.place === 1 && !p.tied && int(result.finishedCount, 1, liveGolfers, players.filter((player) => !player.dnf).length) > 1;
+    const reward = earnsReward ? { xp: won ? 275 : 250, currency: won ? 55 : 50 } : null;
+    if (reward) {
+      profile.rewardMatches.push(matchId);
+      profile.xp += reward.xp;
+      profile.currency += reward.currency;
+      profile.stats.realStrokes += p.holes.reduce((sum, hole) => sum + hole.strokes, 0);
+      if (p.mugContact) profile.stats.mugContacts++;
+      if (p.managerContact) profile.stats.managerContacts++;
+      if (won && result.winningMargin === 1) profile.stats.oneStrokeWins++;
+      if (liveGolfers === 8 && result.finishedCount === 8) profile.stats.eightPlayerRounds++;
+    }
 
     // A completed result replaces an earlier abandoned line for the same match.
     profile.history = profile.history.filter((h) => !(h.matchId === matchId && h.abandoned));
@@ -379,6 +420,7 @@ export async function recordResult(result) {
       holeInOnes: credited ? p.holeInOnes : 0,
       elevatorFinish: credited ? p.elevatorFinish > 0 : false,
       perks: credited ? p.perks : [],
+      ...(reward ? { reward } : {}),
     });
     profile.history = profile.history.slice(-HISTORY_CAP);
     profile.processed = [...profile.processed, completed ? doneId : abandonedId].slice(-PROCESSED_CAP);

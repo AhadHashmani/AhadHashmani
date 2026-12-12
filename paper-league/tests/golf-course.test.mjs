@@ -52,18 +52,13 @@ test('eighteen holes: the front nine keeps its ids, names and pars; the back nin
   }
 });
 
-test('courseFor and courseSummary: 3, 9 and 18 hole rounds', () => {
-  assert.deepEqual(courseFor(3), [0, 3, 4]);
-  assert.deepEqual(courseFor(9), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.deepEqual(courseFor(18), ALL);
-  for (const n of [3, 9, 18]) {
-    const s = courseSummary(n);
-    assert.deepEqual(s.map((h) => h.index), courseFor(n));
-    assert.deepEqual(s[0], COURSE[0]);
-    assert.ok(s.some((h) => h.cutscene === 'elevator'), `${n}-hole round keeps the elevator`);
+test('competitive course always has nine holes and retains the elevator at four', () => {
+  for (const length of [undefined, 3, 9, 18]) {
+    assert.deepEqual(courseFor(length), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    const summary = courseSummary(length);
+    assert.equal(summary[3].cutscene, 'elevator');
+    assert.equal(summary.reduce((par, hole) => par + hole.par, 0), 36);
   }
-  assert.deepEqual(courseSummary(3).map((h) => h.name), ['Reception Warm-Up', 'Going Up', 'Copy Room Carry']);
-  assert.equal(courseSummary(18).reduce((a, h) => a + h.par, 0), 36 + 35);
 });
 
 test('every hole has distinct geometry and both tees are valid lies', () => {
@@ -306,13 +301,9 @@ function reachAnchor(h, anchor, lies) {
 }
 
 test('perk anchors: low, on optional lines, hittable from the tee row and from a typical second-shot lie', { timeout: 300000 }, () => {
-  for (const id of ['reception', 'going-up', 'executive', 'clocking-out']) {
-    const h = HOLES.find((q) => q.id === id);
-    assert.equal(h.perkEligible, false, `${id} has no perks`);
-    assert.equal(h.perkAnchors.length, 0);
-  }
-  // The quick three-hole round still has a perk hole (Copy Room Carry's bridge).
-  assert.ok(courseFor(3).some((i) => HOLES[i].perkEligible));
+  const archived = HOLES.find((h) => h.id === 'clocking-out');
+  assert.equal(archived.perkEligible, false);
+  assert.ok(courseFor().every((i) => HOLES[i].perkEligible), 'all competitive holes have pickups');
   for (const h of HOLES.filter((q) => q.perkEligible)) {
     assert.ok(h.perkAnchors.length >= 1 && h.perkAnchors.length <= 3, `${h.name}: ${h.perkAnchors.length} anchors`);
     const w = worldOf(h);

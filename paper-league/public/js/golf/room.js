@@ -9,9 +9,10 @@
 import { EVENTS, createSeqGate } from '/shared/golf-protocol.js';
 
 export class GolfRoomHost {
-  constructor({ socket, room, onRoster, onInput, onRestore, onError }) {
+  constructor({ socket, room, hostToken, onRoster, onInput, onRestore, onError }) {
     this.socket = socket;
     this.room = room;
+    this.hostToken = hostToken;
     this.handlers = { onRoster, onInput, onRestore, onError };
     this.gate = createSeqGate();
     this.lastState = '';
@@ -40,7 +41,7 @@ export class GolfRoomHost {
   open(options = {}, { restore = true } = {}) {
     this.options = options;
     this.opened = true;
-    this.socket?.emit(EVENTS.host, { room: this.room, options, restore });
+    this.socket?.emit(EVENTS.host, { room: this.room, hostToken: this.hostToken, options, restore });
   }
 
   /** Pairing details for the QR (phones get the golf controller page). */

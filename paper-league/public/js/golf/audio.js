@@ -152,7 +152,8 @@ export class GolfAudio {
       this._noise(0.05, { freq: 2600, q: 2, gain: 0.06 });
       return;
     }
-    this._tone(club === 'driver' ? 340 : 440, 0.09, { type: 'triangle', gain: 0.18 + p * 0.18, slide: -120 });
+    const note = { driver: 340, iron: 560, loft: 425, wedge: 285 }[club] || 440;
+    this._tone(note, 0.09, { type: 'triangle', gain: 0.18 + p * 0.18, slide: -120 });
     this._noise(0.07, { freq: 2200 + p * 1500, q: 1.4, gain: 0.12 + p * 0.12 });
     this._noise(0.16, { freq: 6000, q: 0.5, gain: 0.03 + p * 0.04, delay: 0.02 });
   }

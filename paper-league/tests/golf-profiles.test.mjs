@@ -291,17 +291,17 @@ test('each promotion unlocks exactly once with its reward owned', async () => {
     const again = await golf.recordResult(result(`r${i}`, [player('Climber', { length, holes: card })], { length }));
     assert.deepEqual(again.climber.unlocked, []);
   }
-  const ids = promos.PROMOTIONS.map((p) => p.id);
+  const ids = promos.PROMOTIONS.map((p) => p.id).filter((id) => !['paper-cut', 'meeting-survivor', 'grounds-for-termination', 'meeting-with-management'].includes(id));
   assert.deepEqual([...unlockedAll].sort(), [...ids].sort(), 'every promotion unlocked');
   assert.equal(new Set(unlockedAll).size, unlockedAll.length, 'none unlocked twice');
   const p = await golf.getProfile('climber');
-  for (const promo of promos.PROMOTIONS) {
+  for (const promo of promos.PROMOTIONS.filter((p) => ids.includes(p.id))) {
     assert.ok(p.achievements[promo.id]?.unlockedAt > 0, `${promo.id} stamped`);
     const bucket = promo.reward.kind === 'preset' ? p.owned.presets : p.owned.cosmetics;
     for (const id of promo.reward.ids) assert.ok(bucket.includes(id), `${promo.id} grants ${id}`);
   }
   // Every preset and cosmetic is reachable through some promotion.
-  assert.deepEqual([...p.owned.presets].sort(), PRESETS.map((x) => x.id).sort());
+  assert.deepEqual([...p.owned.presets].sort(), PRESETS.filter((x) => !x.price).map((x) => x.id).sort());
   assert.deepEqual([...p.owned.cosmetics].sort(), COSMETICS.map((x) => x.id).sort());
   assert.equal(p.stats.roundsCompleted.total, 10);
   assert.equal(p.stats.elevatorFinishes, 3);
@@ -326,7 +326,7 @@ test('specific promotions trigger on their own conditions', async () => {
   out = await golf.recordResult(result('short-par', [player('Boss', { holes: holes(3, { strokes: 3 }) })]));
   assert.ok(!out.boss.unlocked.includes('employee-of-the-month'));
   out = await golf.recordResult(result('nine-par', [player('Boss', { length: 9, holes: holes(9, { strokes: 3 }) })], { length: 9 }));
-  assert.deepEqual(out.boss.unlocked, ['employee-of-the-month']);
+  assert.deepEqual(out.boss.unlocked, ['employee-of-the-month', 'corporate-climber']);
   const boss = await golf.getProfile('boss');
   assert.ok(boss.owned.presets.includes('executive-fold'));
   assert.equal(boss.stats.atParRounds, 2);
@@ -462,4 +462,41 @@ test('the default file honours GOLF_PROFILES_FILE', async () => {
   golf._resetForTests();
   await golf.getOrCreate('Env Check');
   assert.ok(existsSync(process.env.GOLF_PROFILES_FILE));
+});
+
+test('a nine-hole wallet reward is durable, and concurrent duplicate purchases charge once', async () => {
+  const file = fresh();
+  const card = holes(9, { strokes: 4 });
+  const roster = Array.from({ length: 8 }, (_, i) => player(`Player ${i}`, {
+    seat: i, length: 9, place: i + 1, holes: i === 0 ? card : holes(9, { strokes: 5 }),
+  }));
+  const round = { ...result('wallet', roster, { length: 9 }), finishedCount: 8, winningMargin: 1 };
+  await golf.recordResult(round);
+  await golf.recordResult(round);
+  restart(file);
+  const before = await golf.getProfile('Player 0');
+  assert.equal(before.xp, 275);
+  assert.equal(before.currency, 55);
+  assert.equal(before.stats.realStrokes, 36);
+  assert.ok(before.achievements['meeting-survivor']);
+  assert.ok(before.achievements['paper-cut']);
+  assert.equal((await golf.buyPreset('Player 0', 'reception-rabbit')).ok, false);
+  const purchases = await Promise.all([0, 1].map(() => golf.buyPreset('Player 0', 'after-hours-cat')));
+  assert.ok(purchases.every((p) => p.ok));
+  restart(file);
+  const after = await golf.getProfile('Player 0');
+  assert.equal(after.currency, 15);
+  assert.ok(after.owned.presets.includes('after-hours-cat'));
+  assert.equal(after.history[0].reward.currency, 55);
+});
+
+test('a partial nine-hole card never awards currency or XP', async () => {
+  fresh();
+  await golf.recordResult(result('partial', [
+    player('Ada', { length: 3 }), player('Ben', { length: 9, seat: 1 }),
+  ], { length: 9 }));
+  const profile = await golf.getProfile('Ada');
+  assert.equal(profile.stats.roundsCompleted[9], 0);
+  assert.equal(profile.currency, 0);
+  assert.equal(profile.xp, 0);
 });

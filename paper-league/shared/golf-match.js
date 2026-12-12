@@ -13,8 +13,7 @@
  *
  * Turn order: each hole rotates the roster so the opener moves along, then
  * strokes go round-robin in that order, skipping anyone who has finished.
- * A visible pickup cap (par + 6, penalties included) closes a hole that is
- * going nowhere. A player the host marks DNF keeps their score so far, takes
+ * An optional timer passes an unplayed turn. A golfer the host marks DNF keeps their score so far, takes
  * no more turns and is left out of the final placing.
  *
  * Every side effect is keyed (impact:<shotId>, resolve:<shotId>, hole:<i>,
@@ -22,21 +21,22 @@
  * network echo can never apply it twice.
  */
 
-export const PHASES = ['intro', 'aim', 'committed', 'moving', 'holeResult', 'cutscene', 'transition', 'matchOver'];
+import { randomToken } from './golf-protocol.js';
+
+export const PHASES = ['intro', 'aim', 'timeout', 'committed', 'moving', 'holeResult', 'cutscene', 'transition', 'matchOver'];
 export const PICKUP_OVER_PAR = 6;
 
-let matchCounter = 0;
-
-export function createMatch({ holes, players = 2, matchId = null, pickupOver = PICKUP_OVER_PAR } = {}) {
+export function createMatch({ holes, players = 2, matchId = null, pickupOver = null, timerSeconds = 0 } = {}) {
   if (!Array.isArray(holes) || holes.length === 0) throw new Error('a match needs holes');
   const n = Math.max(1, Math.min(8, Math.floor(players)));
-  matchCounter += 1;
-  const id = matchId || `m${Date.now().toString(36)}${matchCounter}`;
+  const id = matchId || `m${randomToken()}`;
   return {
     matchId: id,
     holes: holes.map((h) => ({ id: h.id, name: h.name, par: h.par, cutscene: h.cutscene || null })),
     playerCount: n,
     pickupOver,
+    timerSeconds,
+    timeouts: Array(n).fill(0),
     holeIndex: 0,
     phase: 'intro',
     activePlayer: 0,
@@ -75,7 +75,7 @@ export function starterFor(holeIndex, players = 2) {
 
 /** The pickup cap for a hole: par + pickupOver strokes, penalties included. */
 export function pickupCap(m, holeIndex = m.holeIndex) {
-  return m.holes[holeIndex].par + m.pickupOver;
+  return m.pickupOver == null ? null : m.holes[holeIndex].par + m.pickupOver;
 }
 
 function finished(m, p) {
@@ -115,8 +115,7 @@ export function beginHole(m, holeIndex = m.holeIndex) {
   if (!once(m, `begin:${holeIndex}`)) return { ok: false, reason: 'duplicate' };
   for (let p = 0; p < m.playerCount; p += 1) {
     const c = cell(m, p);
-    c.played = true;
-    if (m.dnf[p]) c.done = false;
+    c.played = !m.dnf[p];
   }
   const order = holeOrder(m);
   const first = order.find((p) => !m.dnf[p]);
@@ -167,6 +166,7 @@ export function impact(m, shotId) {
   if (!m.pending || m.pending.shotId !== shotId) return { ok: false, reason: 'no-such-shot' };
   if (!once(m, `impact:${shotId}`)) return { ok: false, reason: 'duplicate' };
   cell(m, m.pending.player).shotsTaken += 1;
+  m.timeouts[m.pending.player] = 0;
   m.phase = 'moving';
   m.log.push({ t: 'impact', shotId, player: m.pending.player });
   return { ok: true };
@@ -200,12 +200,12 @@ export function resolveShot(m, shotId, outcome) {
   if (type === 'holed') c.done = true;
   else if (type === 'hazard' || type === 'oob') c.penaltyStrokes += 1;
   else if (type === 'fault') {
-    // Not the player's fault: the stroke is voided and the same player replays from the same lie.
-    c.shotsTaken -= 1;
+    // Keep the recorded impact, restore the lie and assess no penalty.
     replay = true;
   }
   let pickedUp = false;
-  if (!c.done && holeTotal(c) >= pickupCap(m)) {
+  const cap = pickupCap(m);
+  if (!c.done && cap !== null && holeTotal(c) >= cap) {
     c.done = true;
     c.pickedUp = true;
     pickedUp = true;
@@ -215,6 +215,25 @@ export function resolveShot(m, shotId, outcome) {
   m.pending = null;
   const next = afterTurn(m, player, replay);
   return { ok: true, ...next, replay, pickedUp };
+}
+
+/** Expire the address timer once for this turn, without recording a stroke. */
+export function expireTurn(m, turn) {
+  if (!m.timerSeconds || !canShoot(m, m.activePlayer) || m.turn !== turn) return { ok: false };
+  const player = m.activePlayer;
+  m.timeouts[player] += 1;
+  m.log.push({ t: 'timeout', player, turn });
+  if (m.timeouts[player] >= 2) {
+    m.phase = 'timeout';
+    return { ok: true, needsDecision: true };
+  }
+  return { ok: true, ...afterTurn(m, player, false) };
+}
+
+export function resumeTimedTurn(m, turn) {
+  if (m.phase !== 'timeout' || m.turn !== turn) return { ok: false };
+  m.timeouts[m.activePlayer] = 0;
+  return { ok: true, ...afterTurn(m, m.activePlayer, true) };
 }
 
 /**
@@ -227,7 +246,7 @@ export function markDnf(m, player) {
   if (!once(m, `dnf:${player}`)) return { ok: false, reason: 'duplicate' };
   m.dnf[player] = true;
   m.log.push({ t: 'dnf', player, hole: m.holeIndex });
-  if (m.phase === 'aim' && m.activePlayer === player) {
+  if (['aim', 'timeout'].includes(m.phase) && m.activePlayer === player) {
     const next = afterTurn(m, player, false);
     return { ok: true, ...next };
   }

@@ -162,10 +162,14 @@ function nextSeq() {
 /** Send one golf:input. Returns the message (with seq) or null when it can't go. */
 function sendInput(kind, fields = {}, { track = true } = {}) {
   if (!socket || !S.online || !S.joined) return null;
-  const msg = { seq: nextSeq(), kind, ...fields };
+  const msg = { seq: nextSeq(), kind, ...turnStamp(), ...fields };
   socket.emit(EVENTS.input, msg);
   if (track) S.pending.set(msg.seq, { kind, at: Date.now(), ...fields });
   return msg;
+}
+
+function turnStamp() {
+  return { matchId: S.you?.matchId, turn: S.you?.turn, hole: S.you?.hole };
 }
 
 function sendReady(fields) {
@@ -302,7 +306,7 @@ $('reclaim-btn').addEventListener('click', () => {
   S.room = f.room; S.name = f.name; S.joining = true;
   const saved = store.get(SEAT_KEY);
   if (saved?.token && saved.room === f.room) socket.emit(EVENTS.reclaim, { room: f.room, token: saved.token, name: f.name });
-  else socket.emit(EVENTS.join, { room: f.room, name: f.name, preset: S.preset, reclaim: true });
+  else { S.joining = false; render(); return; }
   render();
 });
 $('change-name-btn').addEventListener('click', () => {
@@ -682,7 +686,7 @@ const touchPracticePad = createPad($('touch-pad-wrap'), {
 });
 
 /* ── 3 · active turn ─────────────────────────────────────────────────────── */
-let poseArmed = false;
+let gestureStamp = null;
 
 const turnPad = createPad($('turn-pad-wrap'), {
   mode: () => S.input || 'touch',
@@ -690,30 +694,29 @@ const turnPad = createPad($('turn-pad-wrap'), {
   club: () => S.you?.club || 'iron',
   disabledLabel: () => (S.swingSeq !== null ? 'Sent' : !S.online ? 'Offline' : 'Wait'),
   disabledText: () => (S.swingSeq !== null ? 'Waiting for the big screen…' : S.sheet ? 'Close the sheet to swing' : isMyTurn() ? 'The big screen is getting ready' : 'Not your turn yet'),
-  onArm: () => { poseArmed = Boolean(sendInput('arm', {}, { track: false })); setSwingUi('armed', S.input === 'motion' ? 'Armed — take it back, then swing through.' : 'Building power…'); },
+  onArm: () => { gestureStamp = turnStamp(); if (!sendInput('arm', gestureStamp, { track: false })) gestureStamp = null; setSwingUi('armed', S.input === 'motion' ? 'Armed — take it back, then swing through.' : 'Building power…'); },
   onPose: (v) => {
     const now = performance.now();
     if (now - S.lastPoseAt < 125) return; // ≤ 8 Hz
     S.lastPoseAt = now;
-    sendInput('pose', { backswing: Math.max(0, Math.min(1.12, Math.round(v * 1000) / 1000)) }, { track: false });
+    if (!gestureStamp) return;
+    sendInput('pose', { ...gestureStamp, backswing: Math.max(0, Math.min(1.12, Math.round(v * 1000) / 1000)) }, { track: false });
   },
   onCommit: (c) => commitSwing(c),
   onCancel: (reason) => {
-    if (poseArmed) sendInput('cancel', {}, { track: false });
-    poseArmed = false;
+    if (gestureStamp) sendInput('cancel', gestureStamp, { track: false });
+    gestureStamp = null;
     setSwingUi('cancel', CANCEL_TEXT[reason] || CANCEL_TEXT.cancelled);
     if (reason !== 'screen') audio.sfx('tick');
   },
 });
 
 function commitSwing(c) {
-  poseArmed = false;
+  const stamp = gestureStamp;
+  gestureStamp = null;
+  if (!stamp) return;
   const power = Math.max(0, Math.min(1.12, c.power));
   const accuracy = Math.max(-1, Math.min(1, c.accuracy));
-  // turn + hole come from the latest golf:state so the display can reject a stale swing ('stale-turn').
-  const stamp = Number.isInteger(S.state?.turn)
-    ? { turn: S.state.turn, ...(Number.isInteger(S.state.holeIndex) ? { hole: S.state.holeIndex } : {}) }
-    : {};
   const msg = sendInput('swing', { power, accuracy, source: c.source, practice: Boolean(S.you?.practice), ...stamp });
   buzz([12, 30, 30]); audio.sfx('hit');
   if (!msg) { setSwingUi('bad', 'Not sent — the connection dropped. Swing again when reconnected.'); return; }
@@ -738,7 +741,7 @@ function renderTurn() {
   const hole = st.hole || {};
   const holeTxt = `Hole ${hole.number ?? (Number.isInteger(st.holeIndex) ? st.holeIndex + 1 : '—')}${st.holeCount ? ` of ${st.holeCount}` : ''}${hole.par ? ` · Par ${hole.par}` : ''}`;
   $('turn-hole').textContent = holeTxt;
-  $('turn-status').textContent = you.practice ? 'Practice' : (st.status || 'Ready to swing');
+  $('turn-status').textContent = st.status || 'Ready to swing';
 
   // clubs
   const ids = (Array.isArray(you.clubs) && you.clubs.length ? you.clubs.map((c) => c.id) : CLUB_IDS).filter((id) => CLUB_IDS.includes(id));
@@ -956,9 +959,9 @@ function renderFinal() {
   const table = h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Hole' }), h('th', { scope: 'col', text: 'Par' }), h('th', { scope: 'col', text: 'Strokes' }), h('th', { scope: 'col', text: '±' }))),
     h('tbody', {}, ...holes.map((x, i) => {
       const n = Number(x.strokes) + Number(x.penalties || 0);
-      const d = n - Number(x.par);
-      return h('tr', {}, h('td', { text: String(i + 1) }), h('td', { text: String(x.par ?? '—') }),
-        h('td', { text: `${n}${x.penalties ? ` (${x.penalties} pen.)` : ''}${x.pickedUp ? ' · picked up' : ''}` }),
+      const d = x.done ? n - Number(x.par) : null;
+      return h('tr', {}, h('td', { text: `${i + 1}. ${x.name || ''}` }), h('td', { text: String(x.par ?? '—') }),
+        h('td', { text: `${n || x.done ? n : '—'}${x.penalties ? ` (${x.penalties} pen.)` : ''}${x.pickedUp ? ' · picked up' : ''}` }),
         h('td', { class: d < 0 ? 'under' : d > 0 ? 'over' : '', text: Number.isFinite(d) ? rel(d) : '—' }));
     })));
   $('final-card').replaceChildren(holes.length ? table : h('p', { class: 'help', text: 'No holes recorded.' }));
@@ -973,6 +976,8 @@ function renderFinal() {
   // promotions
   const box = $('final-promos');
   const kids = [];
+  const earned = S.profile?.history?.find((row) => row.matchId === S.state?.matchId)?.reward;
+  if (earned) kids.push(h('p', { class: 'big-note', text: `Earned ${earned.xp} XP and ${earned.currency} Paper Bucks` }));
   for (const id of S.newUnlocks) {
     const promo = PROMOTIONS.find((p) => p.id === id);
     if (!promo) continue;
@@ -1081,10 +1086,18 @@ function sheetPromotions() {
   const list = rows.filter((r) => promoFilter === 'All' || r.category === promoFilter).filter((r) => !nxt || r.id !== nxt.id || promoFilter !== 'All');
   return [
     h('p', { class: 'help', text: `${done} of ${rows.length} complete for “${S.profile.name || S.name}”.` }),
+    wallet(),
     nxt ? promoCard(nxt, { next: true }) : h('p', { class: 'big-note', text: 'Every Promotion is complete.' }),
     filters,
     ...list.map((r) => promoCard(r)),
   ];
+}
+
+function wallet() {
+  const p = S.profile?.progress;
+  return h('p', { class: 'big-note', text: p
+    ? `Level ${p.level} · ${p.rank} · ${p.xp} XP${p.next ? ` / ${p.next} XP` : ''} · ${p.currency} Paper Bucks`
+    : 'Profile loading…' });
 }
 
 function sheetDress() {
@@ -1093,6 +1106,7 @@ function sheetDress() {
   const running = roundRunning();
   const viewFor = (id) => (S.profile ? (S.profile.promotions || promotionView(S.profile)).find((r) => r.reward?.kind === 'preset' && r.reward.ids.includes(id)) : null);
   return [
+    wallet(),
     h('p', { class: 'help', text: running ? 'Looks change between rounds. Pick one now and equip it when this round ends.' : 'Every look plays the same. Locked looks show the Promotion that earns them.' }),
     h('div', { class: 'dress' }, ...PRESETS.map((p) => {
       const has = owned.has(p.id);
@@ -1100,8 +1114,12 @@ function sheetDress() {
       return h('div', { class: `look${has ? '' : ' locked'}` },
         h('span', { svg: golferSVG(p.id, S.look, { size: 60, locked: !has }) }),
         h('span', { text: p.name }),
-        h('small', { text: has ? p.blurb : `Locked — ${v ? `${v.name}: ${v.criteria} (${v.value}/${v.target})` : 'earn its Promotion'}` }),
-        has ? h('button', { type: 'button', class: `btn ${current === p.id ? 'ok' : ''}`, disabled: current === p.id || running ? true : undefined, text: current === p.id ? 'Equipped' : 'Equip', onclick: () => { equip(p.id); fillSheet(); } }) : null);
+        h('small', { text: has ? p.blurb : `Locked — ${v ? `${v.name}: ${v.criteria} (${v.value}/${v.target})` : p.price ? `${p.price} Paper Bucks` : 'earn its Promotion'}` }),
+        has ? h('button', { type: 'button', class: `btn ${current === p.id ? 'ok' : ''}`, disabled: current === p.id || running ? true : undefined, text: current === p.id ? 'Equipped' : 'Equip', onclick: () => { equip(p.id); fillSheet(); } })
+          : p.price ? h('button', {
+            type: 'button', class: 'btn', text: `Buy · ${p.price}`, disabled: !S.online || (S.profile?.progress?.currency || 0) < p.price,
+            onclick: () => socket?.emit(EVENTS.buy, { id: p.id }),
+          }) : null);
     })),
   ];
 }
@@ -1445,6 +1463,7 @@ async function boot() {
   socket.on(EVENTS.ack, onAck);
   socket.on(EVENTS.event, onEvent);
   socket.on(EVENTS.profile, onProfile);
+  socket.on(EVENTS.purchase, (p) => toast({ title: p.ok ? 'Dress Code' : 'Purchase unavailable', text: p.message }));
   render();
 }
 

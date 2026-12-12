@@ -133,7 +133,8 @@ test('a confirmed simulation fault is replayed, not punished', () => {
   M.beginHole(m, 0);
   const { res } = stroke(m, 0, { type: 'fault' });
   assert.equal(res.replay, true);
-  assert.equal(M.holeTotal(m.scores[0][0]), 0);
+  assert.equal(M.holeTotal(m.scores[0][0]), 1);
+  assert.equal(m.scores[0][0].penaltyStrokes, 0);
   assert.equal(m.activePlayer, 0);
 });
 
@@ -247,8 +248,8 @@ test('eight golfers: the opener rotates each hole and turns go round-robin, skip
 });
 
 test('pickup cap: par + 6 including penalties closes the hole for that golfer, visibly', () => {
-  const m = party(2);
-  M.beginHole(m, 0); // par 3 → cap 9
+  const m = M.createMatch({ holes: COURSE, players: 2, pickupOver: 6 });
+  M.beginHole(m, 0); // par 3 → opt-in legacy cap 9
   assert.equal(M.pickupCap(m), 9);
   stroke(m, 0, { type: 'holed' });
   let last;
@@ -303,4 +304,34 @@ test('solo uses the same rules', () => {
   M.completeHole(m, 0); M.advanceHole(m, 0); M.beginHole(m, 1);
   assert.equal(m.activePlayer, 0);
   assert.equal(M.matchResult(m).totals[0].strokes, 2);
+});
+
+test('standard play never picks up at the previous stroke cap', () => {
+  const m = fresh();
+  M.beginHole(m);
+  stroke(m, 0, { type: 'holed' });
+  for (let i = 0; i < 10; i++) stroke(m, 1);
+  assert.equal(M.pickupCap(m), null);
+  assert.equal(m.scores[1][0].done, false);
+  assert.equal(m.scores[1][0].shotsTaken, 10);
+});
+
+test('the optional timer passes a turn without a stroke, then waits for the host', () => {
+  const m = M.createMatch({ holes: COURSE, players: 2, timerSeconds: 25 });
+  M.beginHole(m);
+  const first = m.turn;
+  assert.equal(M.expireTurn(m, first).next, 1);
+  assert.equal(M.expireTurn(m, first).ok, false);
+  stroke(m, 1);
+  const second = m.turn;
+  assert.equal(M.expireTurn(m, second).needsDecision, true);
+  assert.equal(M.canShoot(m, 0), false);
+  assert.equal(M.holeTotal(m.scores[0][0]), 0);
+  assert.equal(M.resumeTimedTurn(m, second).next, 0);
+  assert.equal(M.resumeTimedTurn(m, second).ok, false);
+  const committed = M.commitShot(m, { player: 0, aim: 0, club: 'iron', power: 0.5, accuracy: 0 });
+  assert.equal(committed.ok, true);
+  assert.equal(M.expireTurn(m, m.turn).ok, false);
+  M.impact(m, committed.spec.shotId);
+  assert.equal(M.expireTurn(m, m.turn).ok, false);
 });

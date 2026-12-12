@@ -9,12 +9,12 @@ import { ELEVATOR_EXCHANGES, SOLO_ELEVATOR } from '../shared/golf-lines.js';
 
 const source = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('the course: eighteen named holes, front nine par 36, 3/9/18 formats', () => {
+test('the course: nine competitive holes, par 36, with extra authored rooms kept', () => {
   assert.equal(DESK_GOLF.holes, 9);
   assert.equal(HOLE_COUNT, 18);
   assert.deepEqual(COURSE.slice(0, 9).map((h) => h.name), [
-    'Reception Warm-Up', 'Cubicle Dogleg', 'Breakroom Spill', 'Going Up', 'Copy Room Carry',
-    'Filing Cabinet Canyon', 'Vent Draft', 'Boardroom Negotiations', 'Executive Sign-Off',
+    'Orientation Day', 'Cubicle Chaos', 'Grounds for Termination', 'Corporate Ladder', 'Copy That',
+    'File Not Found', 'Office Airheads', 'Bored Meeting', 'Management Material',
   ]);
   assert.deepEqual(COURSE.slice(0, 9).map((h) => h.par), [3, 4, 4, 3, 4, 5, 3, 5, 5]);
   assert.equal(COURSE_PAR, 36);
@@ -22,9 +22,9 @@ test('the course: eighteen named holes, front nine par 36, 3/9/18 formats', () =
   assert.equal(COURSE[3].cutscene, 'elevator');
   assert.equal(COURSE.filter((h) => h.cutscene).length, 1);
   assert.equal(new Set(COURSE.map((h) => h.name)).size, 18);
-  assert.deepEqual(courseFor(3), [0, 3, 4]);
+  assert.deepEqual(courseFor(3), courseFor());
   assert.deepEqual(courseFor(9), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.equal(courseFor(18).length, 18);
+  assert.equal(courseFor(18).length, 9);
 });
 
 test('five office-supply clubs with sane relative tuning', () => {

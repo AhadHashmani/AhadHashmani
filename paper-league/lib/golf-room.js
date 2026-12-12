@@ -30,7 +30,7 @@ export class GolfRooms {
     if (!key || !this.roomExists(key)) return { ok: false, code: 'room-missing' };
     let r = this.rooms.get(key);
     if (!r) {
-      r = { code: key, createdAt: this.now(), lastActive: this.now(), options: cleanOptions(options), seats: Array(MAX_SEATS).fill(null), snapshot: null, running: false, closed: false };
+      r = { code: key, createdAt: this.now(), lastActive: this.now(), options: cleanOptions(options), seats: Array(MAX_SEATS).fill(null), snapshot: null, latestState: null, latestYou: new Map(), running: false, closed: false };
       this.rooms.set(key, r);
     } else {
       r.options = cleanOptions({ ...r.options, ...options });
@@ -52,31 +52,21 @@ export class GolfRooms {
     return { ok: false, code, message: JOIN_ERRORS[code], ...extra };
   }
 
-  /**
-   * A phone joins with a typed name. Same token → same seat (reclaim). A
-   * disconnected seat with the same name may be reclaimed by name only when
-   * the phone explicitly asks (`reclaim: true`).
-   */
-  join(code, { name, preset, token, reclaim = false } = {}) {
+  /** Live controller seats are separate from name-based guest profiles. */
+  join(code, { name, preset, token } = {}) {
     const key = String(code || '').toUpperCase();
     if (!this.roomExists(key)) return this._err('room-missing');
     const r = this.rooms.get(key);
     if (!r) return this._err('room-missing');
     if (this._expired(r)) return this._err('room-expired');
     if (token) {
-      const s = r.seats.find((x) => x && x.token === token);
-      if (s) return this._seated(r, s, true);
+      const seat = r.seats.find((x) => x && x.token === token);
+      return seat ? this._seated(r, seat, true) : this._err('seat-missing');
     }
     const clean = cleanName(name);
     const pkey = profileKey(clean);
     if (!clean || !pkey) return this._err('bad-name');
-    const same = r.seats.find((x) => x && x.key === pkey);
-    if (same) {
-      if (same.connected) return this._err('name-taken', { reclaimable: false });
-      if (!reclaim) return this._err('name-taken', { reclaimable: true });
-      same.token = randomToken();
-      return this._seated(r, same, true);
-    }
+    if (r.seats.some((seat) => seat?.key === pkey)) return this._err('name-taken');
     const free = r.seats.findIndex((x) => x === null);
     if (free < 0) return this._err('room-full');
     const seat = {
@@ -132,6 +122,10 @@ export class GolfRooms {
   leave(code, seatNo) {
     const r = this.room(code);
     if (!r || !r.seats[seatNo]) return false;
+    if (r.running && !r.seats[seatNo].benched) {
+      this.disconnect(code, seatNo);
+      return true;
+    }
     r.seats[seatNo] = null;
     return true;
   }
@@ -197,7 +191,7 @@ export function golfRooms() {
   return registry.rooms;
 }
 
-export function attachGolf(io, { roomExists } = {}) {
+export function attachGolf(io, { roomExists, ownsGolfRoom } = {}) {
   if (!registry.rooms) {
     registry.rooms = new GolfRooms({ roomExists });
     registry.timer = setInterval(() => registry.rooms.sweep(), 10 * 60 * 1000);
@@ -225,8 +219,15 @@ export function attachGolf(io, { roomExists } = {}) {
 
     /* display */
     socket.on(EVENTS.host, (p = {}) => {
+      if (!ownsGolfRoom?.(p.room, p.hostToken) || socket.data.golf?.role === 'phone') {
+        socket.emit(EVENTS.joinError, { code: 'display-only', message: JOIN_ERRORS['display-only'] });
+        return;
+      }
       const res = rooms.host(p.room, p.options);
       if (!res.ok) { socket.emit(EVENTS.joinError, { code: res.code, message: JOIN_ERRORS[res.code] }); return; }
+      for (const prior of peers(res.room.code, 'display')) {
+        if (prior !== socket) prior.data.golf = null;
+      }
       socket.data.golf = { role: 'display', room: res.room.code };
       if (res.room.snapshot && p.restore !== false) socket.emit(EVENTS.restore, { snapshot: res.room.snapshot });
       sendRoster(res.room.code);
@@ -234,11 +235,17 @@ export function attachGolf(io, { roomExists } = {}) {
     const display = () => (socket.data.golf?.role === 'display' ? socket.data.golf.room : null);
     socket.on(EVENTS.state, (state = {}) => {
       const code = display(); if (!code) return;
-      if (state.phase) rooms.setRunning(code, !['lobby', 'review'].includes(state.phase));
+      const room = rooms.room(code);
+      if (room && state.phase) {
+        rooms.setRunning(code, !['lobby', 'review'].includes(state.phase));
+        room.latestState = state;
+        if (state.phase === 'lobby') room.latestYou.clear();
+      }
       for (const s of peers(code, 'phone')) s.emit(EVENTS.state, state);
     });
     socket.on(EVENTS.you, (you = {}) => {
       const code = display(); if (!code || !Number.isInteger(you.seat)) return;
+      rooms.room(code)?.latestYou.set(you.seat, you);
       for (const s of toSeat(code, you.seat)) s.emit(EVENTS.you, you);
     });
     socket.on(EVENTS.ack, (ack = {}) => {
@@ -306,15 +313,18 @@ export function attachGolf(io, { roomExists } = {}) {
         room: room.code, seat: seat.seat, token: seat.token, name: seat.name, key: seat.key,
         preset: seat.preset, look: SEAT_LOOKS[seat.look], benched: seat.benched, reclaimed: res.reclaimed, profile,
       });
+      if (room.latestState) socket.emit(EVENTS.state, room.latestState);
+      const you = room.latestYou.get(seat.seat);
+      if (you) socket.emit(EVENTS.you, you);
       sendRoster(room.code);
     };
     socket.on(EVENTS.join, async (p = {}) => {
-      const res = rooms.join(p.room, { name: p.name, preset: p.preset, token: p.token, reclaim: Boolean(p.reclaim) });
+      const res = rooms.join(p.room, { name: p.name, preset: p.preset, token: p.token });
       if (!res.ok) { socket.emit(EVENTS.joinError, { code: res.code, message: res.message, reclaimable: Boolean(res.reclaimable) }); return; }
       await joined(res);
     });
     socket.on(EVENTS.reclaim, async (p = {}) => {
-      const res = rooms.join(p.room, { token: p.token, name: p.name, reclaim: true });
+      const res = p.token ? rooms.join(p.room, { token: p.token }) : { ok: false, code: 'seat-missing', message: JOIN_ERRORS['seat-missing'] };
       if (!res.ok) { socket.emit(EVENTS.joinError, { code: res.code, message: res.message, reclaimable: Boolean(res.reclaimable) }); return; }
       await joined(res);
     });
@@ -339,6 +349,19 @@ export function attachGolf(io, { roomExists } = {}) {
       const clean = rooms.input(g.room, g.seat, msg);
       if (!clean) return;
       for (const d of peers(g.room, 'display')) d.emit(EVENTS.input, clean);
+    });
+    socket.on(EVENTS.buy, async ({ id } = {}) => {
+      const g = phone();
+      const room = g && rooms.room(g.room);
+      const seat = room?.seats[g.seat];
+      if (!seat || typeof id !== 'string') return;
+      const P = await loadProfiles();
+      if (!P) return;
+      try {
+        const result = await P.buyPreset(seat.key, id);
+        socket.emit(EVENTS.purchase, result);
+        if (result.ok) await sendProfile(socket, seat.key);
+      } catch { socket.emit(EVENTS.purchase, { ok: false, message: 'Could not save the purchase.' }); }
     });
     socket.on(EVENTS.profile, async () => {
       const g = phone(); if (!g) return;
