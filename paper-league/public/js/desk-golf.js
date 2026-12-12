@@ -1711,7 +1711,7 @@ export class DeskGolfGame {
       if (this.el['golf-skip']) { this.el['golf-skip'].hidden = false; this.el['golf-skip'].textContent = 'Skip ▸'; }
       const anchors = [...(this.hole.fireAnchors || []), ...this._fireNearPlay()];
       try {
-        this.fire = typeof Art.buildFire === 'function' ? Art.buildFire(this.kit, anchors, { reduced: this.settings.reducedMotion, scale: 1.6 }) : null;
+        this.fire = typeof Art.buildFire === 'function' ? Art.buildFire(this.kit, anchors, { reduced: this.settings.reducedMotion, scale: 1.0 }) : null;
         if (this.fire?.group && !this.fire.group.parent) this.scene.add(this.fire.group);
       } catch { this.fire = null; }
       if (!this.fire) this.fire = simpleFire(this.scene, anchors, { reduced: this.settings.reducedMotion });
@@ -2323,7 +2323,8 @@ export class DeskGolfGame {
     this._set('gh-name', esc(h.name));
     this._set('gh-par', `PAR ${h.par}`);
     const dist = Math.hypot(h.goalPoint.x - b.p[0], h.goalPoint.z - b.p[2]);
-    this._set('gh-dist', `${formatDistance(dist)} to the ${h.goal.pocket ? 'elevator pocket' : h.goal.type === 'cup' ? 'cup' : (h.goal.label || 'target').toLowerCase()} · pickup at ${M.pickupCap(m)}`);
+    const target = h.goal.pocket ? 'elevator pocket' : h.goal.type === 'cup' ? 'cup' : (h.goal.label || 'target').toLowerCase();
+    this._set('gh-dist', `${formatDistance(dist)} to the ${target}`);
     const order = M.remainingOrder(m);
     const cards = this.party.map((pp, i) => {
       const cell = m.scores[i][m.holeIndex];
