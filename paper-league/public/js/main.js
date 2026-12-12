@@ -690,13 +690,27 @@ async function playIsles() {
   startIsles();
 }
 
+async function golfRoom() {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem('paper:golf-room')); } catch { /* storage unavailable */ }
+  if (saved?.code && saved.hostToken) {
+    const check = await fetch(`/api/pairing?room=${encodeURIComponent(saved.code)}&page=golf`);
+    if (check.ok) return saved;
+  }
+  const created = await api('/api/golf/rooms', { method: 'POST' });
+  try { sessionStorage.setItem('paper:golf-room', JSON.stringify(created)); } catch { /* storage unavailable */ }
+  return created;
+}
+
 async function playGolf() {
   resetPaperMotion();
   await ensureRoom();
+  let meeting;
+  try { meeting = await golfRoom(); } catch (error) { toast(`Could not open the Meeting Room: ${error.message}`); return; }
   show('golf');
   $('result').hidden = true;
   announceMode('golf');
-  startGolf();
+  startGolf(meeting);
 }
 
 async function playHockey() {
@@ -961,7 +975,7 @@ function stopHoops() {
   }
 }
 
-function startGolf() {
+function startGolf(meeting) {
   stopGolf();
   try {
     state.golf = new DeskGolfGame({
@@ -970,7 +984,8 @@ function startGolf() {
       avatar: playerAvatar(),
       onEnd: (summary) => finishGolf(summary),
       onExit: () => { stopGolf(); show('lobby'); },
-      room: state.room,
+      room: meeting.code,
+      hostToken: meeting.hostToken,
     });
   } catch (err) {
     stopGolf();

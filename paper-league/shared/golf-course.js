@@ -226,7 +226,7 @@ const COOLER_RING = (() => {
 const HOLE_DEFS = [
   /* 1 ─ Reception Warm-Up ─────────────────────────────────────────────── */
   {
-    id: 'reception', name: 'Reception Warm-Up', par: 3, floor: 1,
+    id: 'reception', name: 'Orientation Day', par: 3, floor: 1,
     blurb: 'Under the reception desk, up the folder ramp, into the cup.',
     teach: 'Aim, try a practice swing (P), then strike. Finish with the putter.',
     landmark: 'The oversized reception desk',
@@ -235,7 +235,7 @@ const HOLE_DEFS = [
     bounds: [-14, -44, 14, 8],
     route: [[0, 0], [0, -18], [0, -26], [0, -34.5]],
     light: 'warm',
-    perkEligible: false,
+    perks: [{ id: 'reception-side', x: 4.8, z: -10, lift: 0.25 }],
     fire: [[-8, 11, -19], [8.5, 11, -17], [11.5, 4.6, 4.5], [-10.5, 4.9, -4], [10, 11, -20.6]],
     build: () => [
       floor(-14, -44, 14, 8, { mat: 'carpetBlue' }),
@@ -263,7 +263,7 @@ const HOLE_DEFS = [
 
   /* 2 ─ Cubicle Dogleg ─────────────────────────────────────────────────── */
   {
-    id: 'cubicles', name: 'Cubicle Dogleg', par: 4, floor: 1,
+    id: 'cubicles', name: 'Cubicle Chaos', par: 4, floor: 1,
     blurb: 'Bank round the cambered corner on carpet, or thread the desk legs and hop the cable channel.',
     landmark: 'The cambered cubicle corner',
     tee: [0, 0],
@@ -315,7 +315,7 @@ const HOLE_DEFS = [
 
   /* 3 ─ Breakroom Spill ───────────────────────────────────────────────── */
   {
-    id: 'breakroom', name: 'Breakroom Spill', par: 4, floor: 1,
+    id: 'breakroom', name: 'Grounds for Termination', par: 4, floor: 1,
     blurb: 'Swing right round the coaster to the folded ramp, or chip straight over the spill from the broken mug.',
     landmark: 'The giant broken mug: "I CAN\'T HANDLE THIS"',
     tee: [0, 0],
@@ -368,7 +368,7 @@ const HOLE_DEFS = [
 
   /* 4 ─ Going Up ───────────────────────────────────────────────────────── */
   {
-    id: 'going-up', name: 'Going Up', par: 3, floor: 1,
+    id: 'going-up', name: 'Corporate Ladder', par: 3, floor: 1,
     blurb: 'Putt or chip over the beveled threshold into the marked pocket inside the elevator.',
     landmark: 'The open elevator',
     tee: [0, 0],
@@ -378,7 +378,7 @@ const HOLE_DEFS = [
     cutscene: 'elevator',
     elevator: { at: [0, -31], floorY: 0.22, doorHalf: 4, depth: 14.2, width: 14 },
     light: 'cool',
-    perkEligible: false,
+    perks: [{ id: 'call-button-side', x: 3.1, z: -12.4, lift: 0.25 }],
     fire: [[-4.6, 4.4, -12], [4.6, 0, 2.6], [-5, 0, -20], [5, 0, -24]],
     build: () => [
       floor(-6, -31, 6, 4, { mat: 'carpetGrey' }),
@@ -411,7 +411,7 @@ const HOLE_DEFS = [
 
   /* 5 ─ Copy Room Carry ───────────────────────────────────────────────── */
   {
-    id: 'copy-room', name: 'Copy Room Carry', par: 4, floor: 2,
+    id: 'copy-room', name: 'Copy That', par: 4, floor: 2,
     blurb: 'Carry the ream wall and the recycling trough, or walk the folded-sheet bridge.',
     landmark: 'The copier that will not stop dancing',
     tee: [0, 0],
@@ -461,7 +461,7 @@ const HOLE_DEFS = [
 
   /* 6 ─ Filing Cabinet Canyon ─────────────────────────────────────────── */
   {
-    id: 'filing', name: 'Filing Cabinet Canyon', par: 5, floor: 2,
+    id: 'filing', name: 'File Not Found', par: 5, floor: 2,
     blurb: 'Climb the open drawers tier by tier, then ride the valley between the folder ridges.',
     landmark: 'The towering filing cabinets',
     tee: [0, 0],
@@ -510,7 +510,7 @@ const HOLE_DEFS = [
 
   /* 7 ─ Vent Draft ─────────────────────────────────────────────────────── */
   {
-    id: 'vent', name: 'Vent Draft', par: 3, floor: 2,
+    id: 'vent', name: 'Office Airheads', par: 3, floor: 2,
     blurb: 'The vent pushes airborne shots right. Putts along the floor ignore it.',
     landmark: 'The signposted HVAC vent',
     tee: [0, 0],
@@ -537,7 +537,7 @@ const HOLE_DEFS = [
 
   /* 8 ─ Boardroom Negotiations ────────────────────────────────────────── */
   {
-    id: 'boardroom', name: 'Boardroom Negotiations', par: 5, floor: 2,
+    id: 'boardroom', name: 'Bored Meeting', par: 5, floor: 2,
     blurb: 'The safe lane runs past the chairs, or drive up the folded document and negotiate the tabletop.',
     landmark: 'The boardroom table and its laptop',
     tee: [3, 9],
@@ -586,7 +586,7 @@ const HOLE_DEFS = [
 
   /* 9 ─ Executive Sign-Off ────────────────────────────────────────────── */
   {
-    id: 'executive', name: 'Executive Sign-Off', par: 5, floor: 2,
+    id: 'executive', name: 'Management Material', par: 5, floor: 2,
     blurb: 'A long approach over the rug, a chip onto the book step, a final putt into the cup in the inbox.',
     landmark: 'The executive inbox',
     tee: [0, 0],
@@ -594,7 +594,7 @@ const HOLE_DEFS = [
     bounds: [-14, -106, 14, 4],
     route: [[0, 0], [0, -36], [-8.25, -68], [-8.25, -80], [-3, -88], [0, -92]],
     light: 'executive',
-    perkEligible: false,
+    perks: [{ id: 'rug-side', x: 5.8, z: -18, lift: 0.25 }],
     fire: [[-9.5, 8, -40], [-11.5, 8, -48], [12.6, 20, -48], [12.6, 20, -56], [11, 0, -10]],
     build: () => [
       floor(-14, -106, 14, 4, { mat: 'hardwood', surface: 'wood' }),
@@ -1080,7 +1080,6 @@ function toCollider(p) {
   return { type: 'capsule', a: p.a, b: p.b, r: p.r, surface: p.surface, tag: p.tag };
 }
 
-const NO_PERKS = new Set(['reception', 'going-up', 'executive', 'clocking-out']);
 
 /** Everything a hole needs, in world units, ready for the renderer and the physics. */
 export function buildHole(index) {
@@ -1107,7 +1106,7 @@ export function buildHole(index) {
     { x: t.x - rx * 0.7, z: t.z - rz * 0.7 },
     { x: t.x + rx * 0.7, z: t.z + rz * 0.7 },
   ];
-  const perkEligible = d.perkEligible !== false && !NO_PERKS.has(d.id);
+  const perkEligible = d.perkEligible !== false && Boolean(d.perks?.length);
   return {
     index,
     number: index + 1,
@@ -1146,17 +1145,15 @@ export const COURSE = HOLE_DEFS.map((d, i) => ({ index: i, number: i + 1, id: d.
 /** Par of the classic front nine (the default nine-hole round). */
 export const COURSE_PAR = HOLE_DEFS.slice(0, 9).reduce((a, d) => a + d.par, 0);
 
-/** Hole indices for a round of 3, 9 or 18 holes (the elevator hole is in every one). */
-export function courseFor(length) {
-  const n = Number(length);
-  if (n === 3) return [0, 3, 4];
-  if (n === 18) return HOLE_DEFS.map((_, i) => i);
-  return [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const ROUND_INDICES = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+/** The nine rooms in competitive play order. Extra authored rooms remain as source assets. */
+export function courseFor() {
+  return [...ROUND_INDICES];
 }
 
-/** COURSE-style summaries in play order for a round length. */
-export function courseSummary(length) {
-  return courseFor(length).map((i) => COURSE[i]);
+export function courseSummary() {
+  return ROUND_INDICES.map((i) => COURSE[i]);
 }
 
 export { R as BALL_RADIUS_UNITS };

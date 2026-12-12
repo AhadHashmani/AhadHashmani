@@ -13,8 +13,8 @@ import { COSMETICS, LENGTHS, PRESETS } from './golf-protocol.js';
 
 /** Office Perks a player can claim during a round. */
 export const PERKS = [
-  { id: 'double-overtime', name: 'Double Overtime' },
-  { id: 'paper-jam', name: 'Paper Jam' },
+  { id: 'double-overtime', name: 'Overtime' },
+  { id: 'paper-jam', name: 'Big Promotion' },
   { id: 'everything-is-fine', name: 'Everything Is Fine' },
 ];
 export const PERK_IDS = PERKS.map((p) => p.id);
@@ -39,6 +39,11 @@ export function emptyStats() {
     strokes: 0,
     underParRounds: 0,
     atParRounds: 0,
+    realStrokes: 0,
+    mugContacts: 0,
+    managerContacts: 0,
+    oneStrokeWins: 0,
+    eightPlayerRounds: 0,
   };
 }
 
@@ -53,7 +58,7 @@ export function normalizeStats(raw) {
   out.roundsCompleted = { ...rc };
   for (const len of LENGTHS) out.roundsCompleted[len] = count(rc[len]);
   out.roundsCompleted.total = Math.max(count(rc.total), LENGTHS.reduce((n, len) => n + out.roundsCompleted[len], 0));
-  for (const k of ['wins', 'ties', 'losses', 'holeInOnes', 'elevatorFinishes', 'strokes', 'underParRounds', 'atParRounds']) {
+  for (const k of ['wins', 'ties', 'losses', 'holeInOnes', 'elevatorFinishes', 'strokes', 'underParRounds', 'atParRounds', 'realStrokes', 'mugContacts', 'managerContacts', 'oneStrokeWins', 'eightPlayerRounds']) {
     out[k] = count(s[k]);
   }
   const best = s.bestByLength && typeof s.bestByLength === 'object' ? s.bestByLength : {};
@@ -98,7 +103,7 @@ export const PROMOTIONS = [
     id: 'filed-and-finished',
     name: 'Filed and Finished',
     category: 'Getting started',
-    criteria: 'Complete one scored round of any length (a 3-hole Quick Sync counts).',
+    criteria: 'Complete one scored round of any length.',
     reward: { kind: 'preset', ids: ['sticky-note-pup'] },
     steady: true,
     progress: (s) => ({ value: rounds(s), target: 1 }),
@@ -152,7 +157,7 @@ export const PROMOTIONS = [
     id: 'perk-collector',
     name: 'Perk Collector',
     category: 'Office',
-    criteria: 'Claim all three Office Perks (Double Overtime, Paper Jam, Everything Is Fine) across scored rounds.',
+    criteria: 'Claim all three Office Perks (Overtime, Big Promotion, Everything Is Fine) across scored rounds.',
     reward: { kind: 'cosmetic', ids: ['stamp-approved'] },
     steady: true,
     progress: (s) => ({ value: perkKinds(s), target: PERK_IDS.length }),
@@ -175,6 +180,17 @@ export const PROMOTIONS = [
     steady: false,
     progress: (s) => ({ value: parOrBetterLong(s) ? 1 : 0, target: 1 }),
   },
+  ...[
+    ['grounds-for-termination', 'Grounds for Termination', 'Bump the broken mug during a completed round.', (s) => ({ value: s.mugContacts, target: 1 })],
+    ['meeting-with-management', 'Meeting With Management', 'Have a shot accidentally meet the Office Manager during a completed round.', (s) => ({ value: s.managerContacts, target: 1 })],
+    ['corporate-climber', 'Corporate Climber', 'Finish the nine-hole course.', (s) => ({ value: s.roundsCompleted[9], target: 1 })],
+    ['paper-cut', 'Paper Cut', 'Win by one stroke.', (s) => ({ value: s.oneStrokeWins, target: 1 })],
+    ['serial-stapler', 'Serial Stapler', 'Record 100 strokes in completed nine-hole matches.', (s) => ({ value: s.realStrokes, target: 100 })],
+    ['meeting-survivor', 'Meeting Survivor', 'Complete a round in which all eight golfers finish.', (s) => ({ value: s.eightPlayerRounds, target: 1 })],
+    ['everything-is-fine', 'Everything Is Fine', 'Collect Everything Is Fine in a completed round.', (s) => ({ value: s.perksClaimed['everything-is-fine'], target: 1 })],
+  ].map(([id, name, criteria, progress]) => ({
+    id, name, criteria, progress, category: 'Rounds', reward: { kind: 'badge', ids: [] }, steady: true,
+  })),
   {
     id: 'fast-track',
     name: 'Fast Track',
@@ -185,6 +201,17 @@ export const PROMOTIONS = [
     progress: (s) => ({ value: count(s?.wins), target: 2 }),
   },
 ];
+
+export const levelThreshold = (level) => 100 * (level - 1) + 25 * (level - 1) * (level - 2) / 2;
+
+export function levelInfo(xp) {
+  let level = 1;
+  while (level < 50 && count(xp) >= levelThreshold(level + 1)) level++;
+  const ranks = [[1, 'Intern'], [3, 'Junior Folder'], [5, 'Paper Associate'], [8, 'Senior Folder'],
+    [10, 'Assistant to the Manager'], [15, 'Middle Management'], [20, 'Director of Paperwork'],
+    [30, 'Chief Paper Officer'], [50, 'CEO of Paper League']];
+  return { level, rank: ranks.findLast(([minimum]) => level >= minimum)[1], next: level === 50 ? null : levelThreshold(level + 1) };
+}
 
 export function promotionById(id) {
   return PROMOTIONS.find((p) => p.id === id) || null;

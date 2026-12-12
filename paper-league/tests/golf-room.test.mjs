@@ -41,21 +41,25 @@ test('unknown and expired rooms, bad names', () => {
   assert.equal(r.join('ABCD', { name: 'Late' }).code, 'room-expired');
 });
 
-test('the same name in one room: refuse while connected, offer reclaim once disconnected', () => {
+test('an existing seat requires its token after disconnect; duplicate labels cannot move it', () => {
   const { r } = rooms();
   r.host('ABCD');
   const a = r.join('ABCD', { name: 'Sam' });
-  const firstToken = a.seat.token;
   assert.equal(r.join('ABCD', { name: 'SAM ' }).code, 'name-taken');
-  assert.equal(r.join('ABCD', { name: 'SAM ' }).reclaimable, false);
   r.disconnect('ABCD', a.seat.seat);
-  const again = r.join('ABCD', { name: 'sam' });
-  assert.equal(again.code, 'name-taken');
-  assert.equal(again.reclaimable, true);
-  const reclaimed = r.join('ABCD', { name: 'sam', reclaim: true });
-  assert.equal(reclaimed.ok, true);
-  assert.equal(reclaimed.seat.seat, a.seat.seat);
-  assert.notEqual(reclaimed.seat.token, firstToken, 'reclaim by name rotates the token, so the old device can no longer act');
+  assert.equal(r.join('ABCD', { name: 'sam', reclaim: true }).code, 'name-taken');
+  assert.equal(r.join('ABCD', { name: 'Sam', token: 'outdated' }).code, 'seat-missing');
+  assert.equal(r.join('ABCD', { token: a.seat.token }).seat, a.seat);
+});
+
+test('a departing live golfer keeps their slot until the round ends', () => {
+  const { r } = rooms();
+  r.host('ABCD');
+  const a = r.join('ABCD', { name: 'Sam' });
+  r.setRunning('ABCD', true);
+  r.leave('ABCD', a.seat.seat);
+  assert.equal(r.roster('ABCD').seats[0].connected, false);
+  assert.notEqual(r.join('ABCD', { name: 'Another' }).seat.seat, a.seat.seat);
 });
 
 test('a reconnect token returns the same seat and state', () => {

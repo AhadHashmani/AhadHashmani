@@ -372,3 +372,34 @@ test('every hole is completable with legitimate shots through the real simulatio
     }
   }
 });
+
+test('a close pickup behind a divider is blocked, with an unobstructed control shot', () => {
+  const floor = { type: 'box', c: [0, -0.5, -5], h: [10, 0.5, 12], surface: 'wood' };
+  const divider = { type: 'box', c: [0.13, 0.4, -5], h: [0.015, 0.4, 12], surface: 'wood' };
+  const triggers = [{ id: 'perk', c: [0.28, 0.22, -3], r: 0.35 }];
+  for (const blocked of [true, false]) {
+    const world = createWorld({ colliders: blocked ? [floor, divider] : [floor], triggers });
+    const ball = createBall([0, R, 0]);
+    strike(ball, [0, 0, -6]);
+    for (let i = 0; i < 600 && ball.moving; i++) stepBall(world, ball);
+    assert.equal(ball.triggered.has('perk'), !blocked);
+  }
+});
+
+test('fire rebounds higher and eventually settles', () => {
+  const world = flat('wood');
+  const rebounds = [];
+  for (const bounce of [1, 1.45]) {
+    const ball = createBall([0, 2, 0], { bounce });
+    strike(ball, [0, -2, -0.1]);
+    let maxUp = 0;
+    let outcome;
+    for (let i = 0; i < 2400 && ball.moving; i++) {
+      outcome = stepBall(world, ball);
+      maxUp = Math.max(maxUp, ball.v[1]);
+    }
+    assert.equal(outcome?.type, 'rest');
+    rebounds.push(maxUp);
+  }
+  assert.ok(rebounds[1] > rebounds[0] * 1.25, `${rebounds}`);
+});

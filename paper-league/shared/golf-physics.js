@@ -251,9 +251,10 @@ export function createWorld({ colliders = [], hazards = [], drafts = [], goal = 
   };
 }
 
-export function createBall(pos, { radius = PHYS.ballRadius } = {}) {
+export function createBall(pos, { radius = PHYS.ballRadius, bounce = 1 } = {}) {
   return {
     r: radius,
+    bounce,
     bite: 1,
     bounces: 0,
     triggered: new Set(),
@@ -353,7 +354,7 @@ function respond(ball, nx, ny, nz, surface, index) {
       const bite = ball.bounces < 2 && ny > 0.55 ? ball.bite : 1;
       const tx = v[0] - vn * nx, ty = v[1] - vn * ny, tz = v[2] - vn * nz;
       const keep = 1 - Math.min(0.95, s.grip * bite) * Math.min(1, -vn / 6);
-      const e = s.restitution / (bite > 1 ? Math.sqrt(bite) : 1);
+      const e = Math.min(0.82, s.restitution * ball.bounce) / (bite > 1 ? Math.sqrt(bite) : 1);
       v[0] = tx * keep - vn * e * nx;
       v[1] = ty * keep - vn * e * ny;
       v[2] = tz * keep - vn * e * nz;
@@ -457,9 +458,14 @@ function substep(world, ball, dt, cands) {
     }
   }
   p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
-  const grounded = resolveContacts(world, ball, cands);
+  const contact = resolveContacts(world, ball, cands);
+  const normal = ball.groundNormal;
+  const upward = v[0] * normal[0] + v[1] * normal[1] + v[2] * normal[2];
+  // A ball rebounding from a surface is airborne even if its tangent speed is
+  // very low. Static friction applies only while the ball is supported.
+  const grounded = contact && upward < PHYS.bounceSpeed * 0.5;
   ball.grounded = grounded;
-  if (grounded && !ball.landed && ball.time > 0.03) ball.landed = { at: [p[0], p[1], p[2]], t: ball.time, ceiling: ball.ceilingHit };
+  if (contact && !ball.landed && ball.time > 0.03) ball.landed = { at: [p[0], p[1], p[2]], t: ball.time, ceiling: ball.ceilingHit };
   if (grounded) {
     const s = SURFACES[ball.surface] || SURFACES.carpet;
     const n = ball.groundNormal;
@@ -477,6 +483,17 @@ function substep(world, ball, dt, cands) {
       v[0] = tx + vn * n[0]; v[1] = ty + vn * n[1]; v[2] = tz + vn * n[2];
     }
   }
+}
+
+function pickupVisible(world, ball, pickup, distance) {
+  // Nearby motion is already sampled at a fraction of the ball radius. Sample
+  // the short line to the token too, including walls between ball and ring.
+  const samples = Math.ceil(distance / 0.015);
+  for (let i = 1; i <= samples; i += 1) {
+    const t = i / samples;
+    if (insideSolid(world, ball.p.map((value, axis) => value + (pickup.c[axis] - value) * t))) return false;
+  }
+  return true;
 }
 
 function candidatesFor(world, ball, dt) {
@@ -536,7 +553,8 @@ export function stepBall(world, ball, dt = PHYS.step) {
     // Pickups are swept every substep, so a fast ball cannot skip one; each fires once per shot.
     for (const t of world.triggers) {
       if (ball.triggered.has(t.id)) continue;
-      if (Math.hypot(ball.p[0] - t.c[0], ball.p[1] - t.c[1], ball.p[2] - t.c[2]) < t.r + r) {
+      const distance = Math.hypot(ball.p[0] - t.c[0], ball.p[1] - t.c[1], ball.p[2] - t.c[2]);
+      if (distance < t.r + r && pickupVisible(world, ball, t, distance)) {
         ball.triggered.add(t.id);
         ball.events.push({ type: 'trigger', id: t.id, t: ball.time, at: [...ball.p] });
       }
@@ -606,8 +624,8 @@ export function advance(world, ball, frameDt, onOutcome) {
  * Run a shot to completion headlessly (tests, the bot, the preview). Records
  * an optional sparse path. `until: 'land'` stops at the first ground contact.
  */
-export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4, radius, bite = 1 } = {}) {
-  const ball = createBall(start, radius ? { radius } : {});
+export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4, radius, bite = 1, bounce = 1 } = {}) {
+  const ball = createBall(start, { radius, bounce });
   strike(ball, velocity, { bite });
   const path = record ? [[...ball.p]] : null;
   let steps = 0, firstLand = null, outcome = null;

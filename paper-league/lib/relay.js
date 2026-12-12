@@ -19,17 +19,21 @@ const slotOf = new Map();
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 4;
 
-export function createRoom() {
+export function createRoom({ golfHostToken = null } = {}) {
   let code = '';
   do {
     code = Array.from({ length: 4 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
   } while (rooms.has(code));
-  rooms.set(code, { code, createdAt: Date.now(), phones: new Set() });
+  rooms.set(code, { code, createdAt: Date.now(), phones: new Set(), golfHostToken });
   return code;
 }
 
 export function roomExists(code) {
   return rooms.has(String(code || '').toUpperCase());
+}
+
+export function ownsGolfRoom(code, token) {
+  return typeof token === 'string' && rooms.get(String(code || '').toUpperCase())?.golfHostToken === token;
 }
 
 function phonesIn(room) {

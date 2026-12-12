@@ -59,18 +59,18 @@ test('effects start after the claiming shot settles and reset at hole change', (
     assert.equal(K.onShotSettled(ps, { holeIndex: 0, shotId: 'x' }), null, 'once');
     const otherP = (who + 1) % 3;
     if (perkId === 'double-overtime') {
-      assert.equal(K.shotModifiers(ps, 0, otherP).powerMult, 2, 'everyone');
+      assert.equal(K.shotModifiers(ps, 0, otherP).powerMult, 1, 'only the collector');
       assert.equal(K.shotModifiers(ps, 0, who).powerMult, 2);
     } else if (perkId === 'paper-jam') {
       assert.equal(K.shotModifiers(ps, 0, otherP).radius, null, 'only the collector');
       assert.equal(K.shotModifiers(ps, 0, who).radius, K.BIG_BALL_RADIUS);
       assert.equal(K.shotModifiers(ps, 0, who).radius, K.BIG_BALL_RADIUS, 'for the rest of the hole');
     } else {
-      assert.equal(ps.effects.fire, true);
-      assert.equal(K.shotModifiers(ps, 0, who).powerMult, 1, 'cosmetic only');
+      assert.ok(K.shotModifiers(ps, 0, who).bounce > 1);
+      assert.equal(K.shotModifiers(ps, 0, otherP).bounce, 1);
     }
     K.endHole(ps, 0);
-    assert.deepEqual(K.shotModifiers(ps, 1, who), { powerMult: 1, radius: null }, 'reset at hole change');
+    assert.deepEqual(K.shotModifiers(ps, 1, who), { powerMult: 1, radius: null, big: false, fire: false, bounce: 1 }, 'reset at hole change');
   }
 });
 
@@ -83,7 +83,7 @@ test('a claim on the shot that finishes the hole resolves once without leaking',
   assert.equal(fx.effect, 'none');
   K.endHole(ps, 0);
   assert.equal(K.planHole(ps, 1, { perkEligible: false }, [0]), null);
-  assert.deepEqual(K.shotModifiers(ps, 1, 0), { powerMult: 1, radius: null });
+  assert.deepEqual(K.shotModifiers(ps, 1, 0), { powerMult: 1, radius: null, big: false, fire: false, bounce: 1 });
 });
 
 test('unclaimed pickups expire at hole end; the off toggle and ineligible holes spawn nothing', () => {
@@ -114,4 +114,25 @@ test('lines: at least eight elevator exchanges, no immediate repeats, fact-check
   t = 10_000;
   assert.ok(cd.callout('hazard'));
   for (const k of ['holeInOne', 'underPar', 'longPutt', 'perk', 'hazard', 'lipOut', 'roundComplete']) assert.ok(CALLOUTS[k].length >= 1);
+});
+
+test('a scheduled second token appears after settlement and stays unique after snapshot restore', () => {
+  const ps = Array.from({ length: 30 }, (_, seed) => {
+    const state = K.createPerks({ seed });
+    K.planHole(state, 0, hole, [0, 1]);
+    return state;
+  }).find((state) => state.plan.second);
+  assert.ok(ps);
+  const first = K.onTurn(ps, 0, ps.plan.firstPlayer);
+  K.claim(ps, { holeIndex: 0, player: first.firstPlayer, shotId: 'first', triggerId: K.liveTrigger(ps).id });
+  assert.equal(K.onTurn(ps, 0, 1 - first.firstPlayer), null, 'wait for shot settlement');
+  K.onShotSettled(ps, { holeIndex: 0, shotId: 'first' });
+  const resumed = K.createPerks({ seed: ps.seed });
+  K.restorePerks(resumed, JSON.parse(JSON.stringify(K.savePerks(ps))));
+  const second = K.onTurn(resumed, 0, 1 - first.firstPlayer);
+  assert.notEqual(second.anchorId, first.anchorId);
+  K.claim(resumed, { holeIndex: 0, player: second.firstPlayer, shotId: 'second', triggerId: K.liveTrigger(resumed).id });
+  K.onShotSettled(resumed, { holeIndex: 0, shotId: 'second' });
+  assert.equal(K.onTurn(resumed, 0, first.firstPlayer), null);
+  assert.equal(resumed.claims.length, 2);
 });

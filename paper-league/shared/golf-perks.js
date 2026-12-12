@@ -10,16 +10,14 @@
  * must strike it; the claim resolves once and its effect starts after that
  * shot settles. Everything is reproducible from the match seed.
  *
- * Effects (all reset at hole change):
- *   double-overtime     2× launch power for every remaining shot by everyone on this hole
- *   paper-jam           the collector's ball grows from their next valid shot to the end of the hole
- *   everything-is-fine  a short cutaway gag and cosmetic flames; no gameplay change
+ * Only the collector receives a gameplay effect. Each collector has one
+ * modifier until the hole ends or a later pickup replaces it.
  */
 
 export const PERK_DEFS = [
-  { id: 'double-overtime', name: 'Double Overtime', short: '2× Power', affects: 'Everyone, for the rest of this hole', blurb: 'All shots launch with twice the power.' },
-  { id: 'paper-jam', name: 'Paper Jam', short: 'Big Ball', affects: 'The collector, from their next shot to the end of this hole', blurb: 'Your ball swells up like a jammed sheet.' },
-  { id: 'everything-is-fine', name: 'Everything Is Fine', short: 'Everything Is Fine', affects: 'Nobody — it is purely decorative', blurb: 'The office is on fire. It is fine.' },
+  { id: 'double-overtime', name: 'Overtime', short: '2× Power', affects: 'The collector, for the rest of this hole', blurb: 'Your shots launch with up to double power.' },
+  { id: 'paper-jam', name: 'Big Promotion', short: 'Big Ball', affects: 'The collector, from their next shot to the end of this hole', blurb: 'Your ball swells up like a jammed sheet.' },
+  { id: 'everything-is-fine', name: 'Everything Is Fine', short: 'Everything Is Fine', affects: 'The collector, for the rest of this hole', blurb: 'Your shots bounce higher and leave a fire trail.' },
 ];
 
 export const PERK_TRIGGER_RADIUS = 0.35;
@@ -43,7 +41,7 @@ export function seedFrom(text) {
   return h >>> 0;
 }
 
-export function createPerks({ seed = 1, enabled = true, players = 2, spawnChance = 0.75 } = {}) {
+export function createPerks({ seed = 1, enabled = true, players = 2, spawnChance = 1 } = {}) {
   return {
     enabled: Boolean(enabled),
     rng: seededRandom(seed),
@@ -54,20 +52,18 @@ export function createPerks({ seed = 1, enabled = true, players = 2, spawnChance
     lastFirst: null,
     plan: null,          // { hole, perkId, anchor, firstPlayer, revealed }
     pickup: null,        // { hole, perkId, anchorId, at, state: 'available'|'claimed'|'expired', claimedBy, claimShotId }
-    effects: { hole: null, powerMult: 1, bigBall: new Set(), pendingBig: new Set(), fire: false },
+    effects: Array(players).fill(null),
+    effectHole: null,
     claims: [],          // history: { hole, perkId, player, shotId }
     applied: new Set(),
   };
 }
 
-function weightedPick(ps, candidates) {
-  // Fewer prior first-chances → more weight; the previous first golfer is avoided when possible.
-  const pool = candidates.length > 1 ? candidates.filter((p) => p !== ps.lastFirst) : candidates;
-  const weights = pool.map((p) => 1 / (1 + ps.opportunities[p] * 2));
-  const total = weights.reduce((a, b) => a + b, 0);
-  let x = ps.rng() * total;
-  for (let i = 0; i < pool.length; i += 1) { x -= weights[i]; if (x <= 0) return pool[i]; }
-  return pool[pool.length - 1];
+function firstOpportunity(ps, candidates) {
+  const pool = candidates.length > 1 ? candidates.filter((player) => player !== ps.lastFirst) : candidates;
+  const fewest = Math.min(...pool.map((player) => ps.opportunities[player]));
+  const eligible = pool.filter((player) => ps.opportunities[player] === fewest);
+  return eligible[Math.floor(ps.rng() * eligible.length)];
 }
 
 /**
@@ -77,7 +73,9 @@ function weightedPick(ps, candidates) {
 export function planHole(ps, holeIndex, hole, active) {
   ps.plan = null;
   ps.pickup = null;
-  ps.effects = { hole: holeIndex, powerMult: 1, bigBall: new Set(), pendingBig: new Set(), fire: false };
+  ps.effects.fill(null);
+  ps.effectHole = holeIndex;
+  ps.rng = seededRandom(seedFrom(`${ps.seed}:hole:${holeIndex}`));
   if (!ps.enabled || !hole?.perkEligible || !hole.perkAnchors?.length || !active.length) return null;
   // Consume the same random numbers whether or not a perk spawns, so seeds replay cleanly.
   const roll = ps.rng();
@@ -86,17 +84,26 @@ export function planHole(ps, holeIndex, hole, active) {
   if (roll > ps.spawnChance) return null;
   const perkId = PERK_DEFS[Math.floor(perkRoll * PERK_DEFS.length) % PERK_DEFS.length].id;
   const anchor = hole.perkAnchors[Math.floor(anchorRoll * hole.perkAnchors.length) % hole.perkAnchors.length];
-  const firstPlayer = weightedPick(ps, active);
+  const firstPlayer = firstOpportunity(ps, active);
   ps.opportunities[firstPlayer] += 1;
   ps.lastFirst = firstPlayer;
-  ps.plan = { hole: holeIndex, perkId, anchor, firstPlayer, revealed: false };
+  const alternatives = hole.perkAnchors.filter((a) => a.id !== anchor.id);
+  const second = alternatives.length && ps.rng() < 0.30
+    ? { anchor: alternatives[Math.floor(ps.rng() * alternatives.length)], perkId: PERK_DEFS[Math.floor(ps.rng() * PERK_DEFS.length)].id }
+    : null;
+  ps.plan = { hole: holeIndex, perkId, anchor, firstPlayer, revealed: false, second };
   return ps.plan;
 }
 
 /** A turn is starting: reveal the pickup at the first golfer's turn. */
 export function onTurn(ps, holeIndex, player) {
   const plan = ps.plan;
-  if (!plan || plan.hole !== holeIndex || plan.revealed || player !== plan.firstPlayer) return null;
+  if (!plan || plan.hole !== holeIndex) return null;
+  if (plan.revealed) {
+    if (ps.pickup?.state !== 'spent' || !plan.second) return null;
+    Object.assign(plan, plan.second, { second: null, firstPlayer: player });
+  }
+  if (player !== plan.firstPlayer) return null;
   plan.revealed = true;
   ps.pickup = { hole: holeIndex, perkId: plan.perkId, anchorId: plan.anchor.id, at: plan.anchor.at, state: 'available', claimedBy: null, claimShotId: null, firstPlayer: player };
   return ps.pickup;
@@ -130,58 +137,66 @@ export function claim(ps, { holeIndex, player, shotId, triggerId }) {
  * The claiming shot has settled: start the effect (the collecting shot itself
  * kept its original launch). Returns what changed, once.
  */
-export function onShotSettled(ps, { holeIndex, shotId, holeComplete = false }) {
+export function onShotSettled(ps, { holeIndex, shotId, holeComplete = false, playerDone = false }) {
   const p = ps.pickup;
   if (!p || p.state !== 'claimed' || p.claimShotId !== shotId || p.hole !== holeIndex) return null;
   const key = `effect:${holeIndex}:${p.anchorId}`;
   if (ps.applied.has(key)) return null;
   ps.applied.add(key);
   p.state = 'spent';
-  if (holeComplete) return { perkId: p.perkId, player: p.claimedBy, effect: 'none', reason: 'hole-complete' };
-  if (p.perkId === 'double-overtime') ps.effects.powerMult = 2;
-  else if (p.perkId === 'paper-jam') ps.effects.pendingBig.add(p.claimedBy);
-  else if (p.perkId === 'everything-is-fine') ps.effects.fire = true;
-  return { perkId: p.perkId, player: p.claimedBy, effect: p.perkId };
+  if (!holeComplete && !playerDone) ps.effects[p.claimedBy] = p.perkId;
+  return { perkId: p.perkId, player: p.claimedBy, effect: holeComplete || playerDone ? 'none' : p.perkId };
 }
 
-/** Shot-time modifiers for a golfer's next real shot (Paper Jam starts here). */
 export function shotModifiers(ps, holeIndex, player) {
-  const e = ps.effects;
-  if (e.hole !== holeIndex) return { powerMult: 1, radius: null };
-  if (e.pendingBig.has(player)) { e.pendingBig.delete(player); e.bigBall.add(player); }
-  return { powerMult: e.powerMult, radius: e.bigBall.has(player) ? BIG_BALL_RADIUS : null };
+  const id = ps.effectHole === holeIndex ? ps.effects[player] : null;
+  return {
+    powerMult: id === 'double-overtime' ? 2 : 1,
+    radius: id === 'paper-jam' ? BIG_BALL_RADIUS : null,
+    big: id === 'paper-jam',
+    fire: id === 'everything-is-fine',
+    bounce: id === 'everything-is-fine' ? 1.45 : 1,
+  };
 }
 
-/** Peek without consuming (HUD / preview). */
-export function previewModifiers(ps, holeIndex, player) {
-  const e = ps.effects;
-  if (e.hole !== holeIndex) return { powerMult: 1, radius: null, big: false };
-  const big = e.bigBall.has(player) || e.pendingBig.has(player);
-  return { powerMult: e.powerMult, radius: big ? BIG_BALL_RADIUS : null, big };
-}
+export const previewModifiers = shotModifiers;
 
 /** Hole over: expire anything unclaimed and clear every effect. */
 export function endHole(ps, holeIndex) {
   if (ps.pickup && ps.pickup.hole === holeIndex && ps.pickup.state === 'available') ps.pickup.state = 'expired';
   const expired = ps.pickup?.state === 'expired';
-  ps.effects = { hole: null, powerMult: 1, bigBall: new Set(), pendingBig: new Set(), fire: false };
+  ps.effects.fill(null);
+  ps.effectHole = null;
   ps.plan = null;
   return { expired };
 }
 
-/** For the HUD and phones. */
+/** Show a live pickup first, then each active effect and its owner. */
 export function perkStatus(ps, holeIndex, names = []) {
   const p = ps.pickup;
-  const e = ps.effects;
-  if (e.hole === holeIndex && e.powerMult > 1) return { id: 'double-overtime', name: 'Double Overtime', state: 'active', affects: PERK_DEFS[0].affects, text: '2× POWER for everyone on this hole' };
-  if (e.hole === holeIndex && (e.bigBall.size || e.pendingBig.size)) {
-    const who = [...e.bigBall, ...e.pendingBig][0];
-    return { id: 'paper-jam', name: 'Paper Jam', state: 'active', owner: who, affects: PERK_DEFS[1].affects, text: `BIG BALL for ${names[who] || `P${who + 1}`} this hole` };
-  }
-  if (e.hole === holeIndex && e.fire) return { id: 'everything-is-fine', name: 'Everything Is Fine', state: 'active', affects: PERK_DEFS[2].affects, text: 'The office is on fire. Everything is fine.' };
   if (p && p.hole === holeIndex && p.state === 'available') {
     const def = PERK_DEFS.find((d) => d.id === p.perkId);
     return { id: p.perkId, name: def.name, state: 'available', first: p.firstPlayer, affects: def.affects, text: `Office Perk up for grabs: hit the ${def.short} pickup` };
   }
-  return null;
+  if (ps.effectHole !== holeIndex) return null;
+  const owners = ps.effects.flatMap((id, player) => id ? [{ id, player, def: PERK_DEFS.find((def) => def.id === id) }] : []);
+  if (!owners.length) return null;
+  const { id, player, def } = owners[0];
+  return { id, name: def.name, state: 'active', owner: player, affects: def.affects,
+    text: owners.map(({ player, def }) => `${names[player] || `P${player + 1}`}: ${def.name}`).join(' · ') };
+}
+
+export function savePerks(ps) {
+  const { seed, opportunities, lastFirst, plan, pickup, effects, effectHole, claims, applied } = ps;
+  return { seed, opportunities, lastFirst, plan, pickup, effects, effectHole, claims, applied: [...applied] };
+}
+
+export function restorePerks(ps, saved) {
+  if (!saved) return;
+  const { opportunities, lastFirst, plan, pickup, effects, effectHole, claims, applied } = saved;
+  Object.assign(ps, {
+    opportunities: opportunities || ps.opportunities, lastFirst: lastFirst ?? null,
+    plan: plan || null, pickup: pickup || null, effects: effects || ps.effects, effectHole: effectHole ?? null,
+    claims: claims || [], applied: new Set(applied || []),
+  });
 }

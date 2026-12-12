@@ -16,10 +16,11 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Server } from 'socket.io';
 import { ensureCert, localAddresses } from './lib/cert.js';
-import { attachRelay, createRoom, roomExists } from './lib/relay.js';
+import { attachRelay, createRoom, roomExists, ownsGolfRoom } from './lib/relay.js';
 import { attachKaleydoHub } from './lib/kaleydo-hub.js';
 import { attachGolf } from './lib/golf-room.js';
 import * as accounts from './lib/accounts.js';
+import { randomToken } from './shared/golf-protocol.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -139,6 +140,12 @@ app.post('/api/rooms', (_req, res) => {
   res.status(201).json({ code: createRoom() });
 });
 
+app.post('/api/golf/rooms', (_req, res) => {
+  const hostToken = randomToken();
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(201).json({ code: createRoom({ golfHostToken: hostToken }), hostToken });
+});
+
 /**
  * Pairing link.
  *
@@ -224,7 +231,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 const httpServer = createHttpServer(app);
 const httpIo = new Server(httpServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } });
 attachRelay(httpIo);
-attachGolf(httpIo, { roomExists });
+attachGolf(httpIo, { roomExists, ownsGolfRoom });
 
 const tls = ensureCert(path.join(here, 'data'));
 let httpsServer = null;
@@ -232,7 +239,7 @@ if (tls) {
   httpsServer = createHttpsServer(tls, app);
   const httpsIo = new Server(httpsServer, { transports: ['websocket', 'polling'], cors: { origin: '*' } });
   attachRelay(httpsIo);
-  attachGolf(httpsIo, { roomExists });
+  attachGolf(httpsIo, { roomExists, ownsGolfRoom });
 }
 
 const lan = localAddresses()[0] || 'localhost';

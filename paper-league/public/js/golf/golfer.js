@@ -47,8 +47,8 @@ const hex = (n) => `#${(n >>> 0).toString(16).padStart(6, '0')}`;
 const TAU = Math.PI * 2;
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
 
-function crumpledGeometry(radius, seed) {
-  const g = new THREE.IcosahedronGeometry(radius, 3);
+function crumpledGeometry(radius, seed, detail) {
+  const g = new THREE.IcosahedronGeometry(radius, detail);
   const pos = g.attributes.pos || g.attributes.position;
   const v = new THREE.Vector3();
   let s = seed;
@@ -67,14 +67,41 @@ function crumpledGeometry(radius, seed) {
   return g;
 }
 
-function clubGeometry(id) {
-  // A paperclip shaft (a long thin wire loop) with a stationery head.
-  const shaft = new THREE.Group();
-  const pts = [];
-  const w = 0.03, h = 0.31;
-  pts.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -h, 0), new THREE.Vector3(w, -h - 0.02, 0), new THREE.Vector3(w * 2, -h, 0), new THREE.Vector3(w * 2, -0.06, 0), new THREE.Vector3(w, -0.03, 0));
-  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1);
-  return { curve, h };
+function wirePath(points, material, radius = 0.006, closed = false) {
+  const curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)), closed);
+  return new THREE.Mesh(new THREE.TubeGeometry(curve, 24, radius, 5, closed), material);
+}
+
+function stationeryHead(id, material, wire) {
+  const head = new THREE.Group();
+  const addBox = (size, at, mat = material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
+    mesh.position.set(...at);
+    head.add(mesh);
+  };
+  if (id === 'driver' || id === 'putter') {
+    const width = id === 'driver' ? 0.07 : 0.06;
+    const depth = id === 'driver' ? 0.05 : 0.022;
+    const loop = [[-width, 0, 0], [-width * 0.65, 0, depth], [width * 0.72, 0, depth],
+      [width, 0, 0], [width * 0.7, 0, -depth], [-width * 0.67, 0, -depth]];
+    head.add(wirePath(loop, material, id === 'putter' ? 0.011 : 0.008, true));
+    head.add(wirePath(loop.map(([x, y, z]) => [x * 0.66, y - 0.004, z * 0.5]), material, 0.005, true));
+  } else if (id === 'iron') {
+    addBox([0.12, 0.016, 0.03], [0, 0, 0]);
+    addBox([0.016, 0.045, 0.032], [-0.05, 0.013, 0]);
+    addBox([0.016, 0.045, 0.032], [0.05, 0.013, 0]);
+  } else if (id === 'loft') {
+    const clip = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.052, 0.06, 3), material);
+    clip.rotation.z = Math.PI / 2;
+    clip.scale.y = 1.6;
+    head.add(clip);
+    for (const x of [-0.025, 0.025]) head.add(wirePath([[x, 0.01, 0.023], [x, 0.052, 0.025], [x, 0.054, -0.026], [x, 0.01, -0.026]], wire));
+  } else {
+    addBox([0.096, 0.037, 0.035], [0, -0.003, 0.002]);
+    addBox([0.065, 0.028, 0.029], [0.01, 0.022, 0], wire);
+  }
+  head.traverse((part) => { if (part.isMesh) part.castShadow = true; });
+  return head;
 }
 
 /**
@@ -93,7 +120,7 @@ export class PaperGolfer {
    * palette: { color, accent, pattern, label ('P3'), name }
    * shape (from the preset): { ears, tie, hat, tail, stripes } — silhouettes only, never stats.
    */
-  constructor({ kit, palette, seed = 3, shape = { tie: 'crooked' } }) {
+  constructor({ kit, palette, seed = 3, detail = 3, shape = { tie: 'crooked' } }) {
     this.palette = palette;
     this.shape = shape;
     this.root = new THREE.Group();
@@ -118,7 +145,7 @@ export class PaperGolfer {
     this.mats.push(edgeInk, sole);
 
     // Crumpled torso/head (one paper ball, like the game's mascots).
-    const torsoGeo = crumpledGeometry(0.27, seed * 7919 + 11);
+    const torsoGeo = crumpledGeometry(0.27, seed * 7919 + 11, detail);
     this.geos.push(torsoGeo);
     this.torso = new THREE.Mesh(torsoGeo, paper);
     this.torso.position.y = 0.5;
@@ -188,7 +215,9 @@ export class PaperGolfer {
     tctx.fillStyle = '#fff'; tctx.font = '900 64px "Baloo 2", system-ui'; tctx.textAlign = 'center'; tctx.textBaseline = 'middle';
     tctx.fillText(palette.label.replace('P', ''), 64, 68);
     const tagTex = new THREE.CanvasTexture(tagCanvas); tagTex.colorSpace = THREE.SRGBColorSpace; this.textures.push(tagTex);
-    const tag = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), new THREE.MeshStandardMaterial({ map: tagTex, roughness: 0.8 }));
+    const tagMat = new THREE.MeshStandardMaterial({ map: tagTex, roughness: 0.8 });
+    this.mats.push(tagMat);
+    const tag = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), tagMat);
     tag.position.set(0, 0.52, -0.262); tag.rotation.y = Math.PI;
     this.body.add(tag);
 
@@ -232,39 +261,27 @@ export class PaperGolfer {
     const grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), team);
     this.hands.add(grip);
 
-    // Four clubs; one visible at a time.
+    // Every silhouette keeps the same strike point relative to the grip.
     this.clubs = {};
-    const wire = new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.3, metalness: 0.7 });
-    this.mats.push(wire);
-    for (const id of ['driver', 'iron', 'wedge', 'putter']) {
-      const grp = new THREE.Group();
-      const { curve, h } = clubGeometry(id);
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.007, 5, false), wire);
-      tube.position.x = -0.035;
-      grp.add(tube);
-      // Club heads (stationery): binder clip, blade, bent blade, folded card.
-      const headMat = new THREE.MeshStandardMaterial({ color: { driver: 0x2a2b3d, iron: 0xcfd6dc, wedge: 0xe7a85c, putter: 0x7fb6e8 }[id], roughness: 0.4, metalness: id === 'iron' ? 0.6 : 0.1 });
-      this.mats.push(headMat);
-      let head;
-      if (id === 'driver') {
-        head = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.075), headMat);
-        const handle = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.005, 5, 10, Math.PI), wire);
-        handle.position.set(0, 0.04, 0); head.add(handle);
-      } else if (id === 'putter') {
-        head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.04), headMat);
-      } else {
-        head = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.012), headMat);
-        head.rotation.x = id === 'wedge' ? -0.7 : -0.35;
-      }
-      head.position.set(0.03, -h - 0.01, 0.02);
-      head.castShadow = true;
-      if (id === 'putter') cardEdges(head, edgeInk);
-      grp.add(head);
-      grp.visible = false;
-      this.hands.add(grp);
-      this.clubs[id] = grp;
+    const wire = new THREE.MeshStandardMaterial({ color: 0xd9e0e6, roughness: 0.32, metalness: 0.65 });
+    const pencil = new THREE.MeshStandardMaterial({ color: 0xe5a44b, roughness: 0.8 });
+    this.mats.push(wire, pencil);
+    const heads = { driver: 0xdfe6ea, iron: 0xcfd6dc, loft: 0x2a2b3d, wedge: 0xf2a0b0, putter: 0x70aee6 };
+    for (const [id, color] of Object.entries(heads)) {
+      const club = new THREE.Group();
+      const gauge = id === 'driver' ? 0.009 : 0.006;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(gauge, gauge, 0.32, 6), id === 'wedge' ? pencil : wire);
+      shaft.position.set(0, -0.16, 0.012);
+      club.add(shaft);
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: id === 'iron' ? 0.65 : 0.15 });
+      this.mats.push(material);
+      const head = stationeryHead(id, material, wire);
+      head.position.set(0.018, -0.32, 0.02);
+      club.add(head);
+      club.visible = false;
+      this.hands.add(club);
+      this.clubs[id] = club;
     }
-    this.clubLength = 0.33;
     this.setClub('iron');
 
     // Floating label (DOM is handled by the game; this is a small paper flag above the head).
