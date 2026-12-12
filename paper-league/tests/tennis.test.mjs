@@ -298,3 +298,13 @@ test('a doubles partner can bail the side out and count a revive', () => {
   assert.equal(m.stats.revives, 1, 'the next point from the same side is a bail-out');
   assert.equal(m.summary().revives, 1);
 });
+
+test('the first court bounce is judged at floor crossing, not the end of the frame', () => {
+  const events = [];
+  const match = make((event) => events.push(event));
+  match.ball = { x: COURT.half - 0.03, y: 0.01, z: 3, vx: 8, vy: -4, vz: 5, live: true, bounces: 0 };
+  match.step(DT);
+  const bounce = events.find((event) => event.type === 'bounce');
+  assert.ok(bounce && bounce.inCourt);
+  assert.ok(bounce.x < COURT.half && match.ball.x > COURT.half);
+});

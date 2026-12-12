@@ -356,7 +356,7 @@ $('look-next').addEventListener('click', () => {
 
 /* ── 2 · input setup ─────────────────────────────────────────────────────── */
 const sensors = createSensors();
-const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, adaptivePlane: true, config: { fullBack: 112, fullBackPutter: 48 } });
+const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, adaptivePlane: true, config: { fullBack: 103, fullBackPutter: 48, minBackMs: 200, maxForwardMs: 1450 } });
 
 const SETUP_TITLES = {
   choose: ['How do you want to ', 'swing', '?'], probe: ['Checking ', 'motion', ''], 'motion-fail': ['Motion ', 'unavailable', ''],
@@ -770,6 +770,7 @@ function renderTurn() {
   const info = CLUB_INFO[pendingClub || cur] || CLUB_INFO.iron;
   const range = you.clubs?.find((c) => c.id === (pendingClub || cur))?.range;
   const note = $('club-note');
+  $('turn-last-hit').textContent = you.lastHit ? `Last hit · ${you.lastHit}` : '';
   note.replaceChildren(h('b', { text: info.name }), ` — ${pendingClub || cur}: ${info.object.toLowerCase()}, ${info.role.toLowerCase()}${range ? ` · ${range}` : ''}${you.lie ? ` · Lie: ${you.lie}` : ''}${you.carryNote ? ` · ${you.carryNote}` : ''}`);
 
   // aim
@@ -881,7 +882,7 @@ function renderWait() {
   const active = st.active;
   $('wait-h').textContent = Number.isInteger(active) ? (active === S.seat ? 'You are playing' : 'Now playing') : (st.phase === 'holeResult' ? 'Hole result' : 'Between shots');
   $('wait-now').replaceChildren(Number.isInteger(active) ? who(active, { size: 36, sub: st.status || '' }) : h('span', { class: 'help', text: st.status || 'Watch the big screen.' }));
-  $('wait-status').textContent = S.you?.result?.text ? `Your last shot: ${S.you.result.text}` : '';
+  $('wait-status').textContent = [S.you?.result?.text, S.you?.lastHit].filter(Boolean).join(' · ');
 
   const me = playerOf(S.seat) || {};
   const order = Array.isArray(st.order) ? st.order : [];

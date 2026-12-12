@@ -403,3 +403,10 @@ test('fire rebounds higher and eventually settles', () => {
   }
   assert.ok(rebounds[1] > rebounds[0] * 1.25, `${rebounds}`);
 });
+
+test('full swings gain speed above the usual approach range while putting stays precise', () => {
+  const driver = clubById('driver');
+  const putter = clubById('putter');
+  assert.ok(Math.hypot(...launchVelocity(driver, 0, 1)) > driver.maxSpeed * 1.1);
+  assert.ok(Math.abs(Math.hypot(...launchVelocity(putter, 0, 1)) - putter.maxSpeed) < 1e-9);
+});

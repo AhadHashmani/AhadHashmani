@@ -307,7 +307,8 @@ export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}
   const m = Math.max(0.1, Number(mult) || 1);
   const ramp = Math.max(0, Math.min(1, (p - 0.08) / 0.32));
   const k = 1 + (m - 1) * ramp * ramp * (3 - 2 * ramp);
-  const speed = Math.min(PHYS.maxSpeed, (club.minSpeed + (club.maxSpeed - club.minSpeed) * curve) * k);
+  const fullSwingBoost = club.id === 'putter' ? 1 : 1 + 0.12 * Math.max(0, Math.min(1, (p - 0.95) / 0.05));
+  const speed = Math.min(PHYS.maxSpeed, (club.minSpeed + (club.maxSpeed - club.minSpeed) * curve) * k * fullSwingBoost);
   const err = Math.max(-1, Math.min(1, Number(accuracy) || 0));
   // Harder to control at the top: the same input error spreads more above 85 % power.
   const spread = club.spread * (1 + Math.max(0, p - 0.85) / 0.27 * (club.topSpread || 0));

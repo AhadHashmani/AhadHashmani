@@ -577,6 +577,7 @@ export class DeskGolfGame {
     this.waiting = null;
     this.remotePose = null;
     this.sceneLoadedHole = null;
+    this.hitStats = [];
     this.workerMemory = Object.create(null);
     this.events = party.map(() => ({ holeInOnes: 0, elevatorFinish: false, perks: [], mugContact: false, managerContact: false }));
     S.release(this.swing);
@@ -1414,7 +1415,13 @@ export class DeskGolfGame {
     this.sim.player = a.player;
     const trig = K.liveTrigger(this.perks);
     this.world.triggers = trig ? [trig] : [];
-    strike(this.sim, launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy, { mult: mods.powerMult }), { bite: club.bite || 1 });
+    const velocity = launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy, { mult: mods.powerMult });
+    const heading = Math.atan2(velocity[0], -velocity[2]) - a.spec.aim;
+    const deviation = Math.atan2(Math.sin(heading), Math.cos(heading)) * 180 / Math.PI;
+    const speed = (Math.hypot(...velocity) * 0.36).toFixed(1); // 10 cm per simulation unit
+    this.hitStats[a.player] = `${speed} km/h launch · ${Math.round(a.spec.power * 100)}% input · ${Math.abs(deviation) < 0.5
+      ? 'on line' : `${Math.abs(deviation).toFixed(1)}° ${deviation < 0 ? 'left' : 'right'}`}`;
+    strike(this.sim, velocity, { bite: club.bite || 1 });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
     this.shotStartedAt = this.time;
@@ -1588,7 +1595,13 @@ export class DeskGolfGame {
       if (b.ok) {
         K.planHole(this.perks, r.holeIndex, this.hole, this.party.map((_, i) => i).filter((i) => !this.match.dnf[i]));
         if (b.empty) this._holeComplete();
-        else { this._startTurn(b.active, true); this._snapshot(); }
+        else {
+          this._startTurn(b.active, true);
+          // The elevator camera belongs to the previous room. Never lerp it
+          // across the intervening walls while the next tee accepts input.
+          this._updateCamera(0, true);
+          this._snapshot();
+        }
       }
       return;
     }
@@ -2107,7 +2120,7 @@ export class DeskGolfGame {
 
   /* ── camera ────────────────────────────────────────────────────────────── */
 
-  _updateCamera(dt) {
+  _updateCamera(dt, snap = false) {
     const c = this.cam;
     const m = this.match;
     const reduced = this.settings.reducedMotion;
@@ -2185,8 +2198,8 @@ export class DeskGolfGame {
       c.tLook.set(gp.x, gp.y + 0.3, gp.z);
       rate = reduced ? 6 : 1.6;
     }
-    c.pos.lerp(c.tPos, damp(rate, dt));
-    c.look.lerp(c.tLook, damp(rate * 1.2, dt));
+    c.pos.lerp(c.tPos, snap ? 1 : damp(rate, dt));
+    c.look.lerp(c.tLook, snap ? 1 : damp(rate * 1.2, dt));
     this._applyCamera(dt);
   }
 
@@ -2377,6 +2390,7 @@ export class DeskGolfGame {
       notes.push(`${SURFACES[b.lie]?.label || 'Carpet'} lie`);
       carry += `<small>${notes.join(' · ')}</small>`;
     }
+    if (this.hitStats?.[p]) carry += `<small>Last hit · ${esc(this.hitStats[p])}</small>`;
     this._set('gh-carry', carry);
     if (this.el['gh-practice']) this.el['gh-practice'].hidden = !this.practice;
     if (this.el['gh-btn-practice']) { this.el['gh-btn-practice'].setAttribute('aria-pressed', String(this.practice)); this.el['gh-btn-practice'].classList.toggle('on', this.practice); }
@@ -2496,6 +2510,7 @@ export class DeskGolfGame {
         aimDeg: Math.round(((this.aims?.[i] || 0) * 180) / Math.PI), lie: SURFACES[b?.lie]?.label || 'Carpet',
         carry: mine && this.preview.land ? formatDistance(this.preview.carry) : null,
         carryNote: mine ? [this.preview.mult > 1 ? '2× power' : null, perk.big ? 'big ball' : null, (this.hole.drafts || []).length ? 'vent draft' : null].filter(Boolean).join(' · ') : null,
+        lastHit: this.hitStats?.[i] || null,
         overview: mine ? Boolean(this.overview) : false, grid: Boolean(this.grid),
         holeStrokes: M.holeTotal(cell), done: cell.done, pickedUp: cell.pickedUp, dnf: m.dnf[i],
         perk: perk.powerMult > 1 ? '2× power this hole' : perk.big ? 'Big Promotion: big ball' : perk.fire ? 'Everything Is Fine: higher bounce' : null,

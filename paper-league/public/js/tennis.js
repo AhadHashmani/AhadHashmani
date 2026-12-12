@@ -238,6 +238,7 @@ export class TennisGame {
       const reader = this.readerFor(slot);
       const { tilt, swing, aim } = reader.update(sample, now);
       if (slot === 0) this.lastAim = aim;
+      reader.racketPose = { x: aim.x, y: aim.y, at: this.time };
       if (Number.isFinite(sample.precision)) reader.setPrecision(sample.precision);
       // The phone reports which hand holds it, so a sweep left can mean a
       // forehand for one player and a backhand for the other.
@@ -412,6 +413,14 @@ export class TennisGame {
           this.gradeFx.punch({ flash: 0.05, streaks: pace * 0.45, ink: 0.08 });
         }
         this.impactRings.push({ x: at.x, y: at.y, life: 0.52, max: 0.52, color: perfect ? GOLD : ACCENT, pace });
+        const ahead = this.project(b.x + b.vx * 0.035, b.y + b.vy * 0.035, b.z + b.vz * 0.035);
+        if (ahead) {
+          this.debris.burst(at.x, at.y, {
+            count: perfect ? 12 : 6, angle: Math.atan2(ahead.y - at.y, ahead.x - at.x),
+            spread: 0.64, speed: 180 + pace * 260, size: [2, 5], life: [0.14, 0.28],
+            gravity: 0, colors: perfect ? [GOLD, PAPER] : [PAPER, '#b3f5df'],
+          });
+        }
         this.debris.burst(at.x, at.y, {
           count: perfect ? 20 : 9 + Math.round(pace * 10),
           speed: (perfect ? 300 : 190) + pace * 120,
@@ -473,6 +482,8 @@ export class TennisGame {
       this.floaters.add(this.w / 2, this.h * 0.5, power.label.toUpperCase(), { color: power.color, size: 24, life: 1.2 });
       this.cam.bump(0.18);
     } else if (e.type === 'bounce') {
+      const landing = this.project(e.x, 0, e.z);
+      if (landing) this.fold.burst('courtBounce', landing.x, landing.y, { amount: e.inCourt ? 1 : 0.65 });
       this.sound('bounce');
       this.cam.bump(0.07);
       if (at) {
@@ -672,6 +683,18 @@ export class TennisGame {
         [12, 0, COURT.length + 4], [-12, 0, COURT.length + 4]],
       '#b6c8a3', null,
     );
+    // Folded berms are projected from world-space vertices outside the lines.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const z = -22 + i * 7;
+        const inner = side * 10;
+        const outer = side * 16;
+        const ridge = [side * 13, 1.3 + (i % 3) * 0.6, z - 2];
+        this.quad([[inner, 0, z - 5], [outer, 0, z - 5], ridge], '#91ac85', null);
+        this.quad([[inner, 0, z - 5], ridge, [inner, 0, z + 2]], '#b9cf9b', null);
+        this.quad([[inner, 0, z + 2], ridge, [outer, 0, z + 2]], '#a6bd91', null);
+      }
+    }
     this.quad(
       [[-COURT.half - 3.4, 0, -COURT.length - 3], [COURT.half + 3.4, 0, -COURT.length - 3],
         [COURT.half + 3.4, 0, COURT.length + 3.2], [-COURT.half - 3.4, 0, COURT.length + 3.2]],
@@ -1288,6 +1311,13 @@ export class TennisGame {
         racket: true,
       });
       pose = { ...pose, ...serve };
+    }
+
+    const wrist = this.readers.get(seat?.slot)?.racketPose;
+    if (!swinging && !serving && wrist && this.time - wrist.at < 0.22) {
+      pose.wristR += wrist.x * 0.5;
+      pose.armR += wrist.y * 0.36;
+      pose.elbowR -= Math.abs(wrist.y) * 0.15;
     }
 
     // Seat-aware identity so a doubles pair with the same display name gets
