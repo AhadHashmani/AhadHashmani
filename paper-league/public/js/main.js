@@ -20,6 +20,7 @@ import { DeskGolfGame } from './desk-golf.js';
 import { DeskHockeyGame } from './desk-hockey.js';
 import { initKaleydo, openKaleydo, closeKaleydo, stopKaleydo } from './kaleydo.js';
 import { mountFriendCards } from './friend-cards.js';
+import { renderPartyPortraits } from './party-portraits.js';
 import { RIVAL_NAMES } from '/shared/rivals.js';
 import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
 import { achievementCountLabel, achievementPercent, achievementProgressText } from './achievements.js';
@@ -31,6 +32,9 @@ const state = {
   token: localStorage.getItem(TOKEN_KEY) || null,
   profile: null,
   room: null,
+  roomHostToken: null,
+  openingRoom: null,
+  party: { mode: 'lobby' },
   pairing: null,
   socket: null,
   phones: [],
@@ -77,10 +81,7 @@ function show(view) {
     setPaused(false);
     // Leaving a game must hand the phone back too. Otherwise a controller keeps
     // the last game's pad (and a newcomer is told the old mode on arrival).
-    if (state.mode !== 'lobby') {
-      state.mode = 'lobby';
-      state.socket?.emit('command', { type: 'mode', mode: 'lobby' });
-    }
+    if (view !== 'kaleydo' && (state.mode !== 'lobby' || state.party.mode !== 'lobby')) announceMode('lobby');
   }
   for (const [btn, name] of [[$('nav-lobby'), 'lobby'], [$('nav-locker'), 'locker']]) {
     if (btn) btn.classList.toggle('sel', view === name);
@@ -215,29 +216,36 @@ function paintResultAthlete(avatar, celebrate = false) {
 
 async function ensureRoom() {
   if (state.room) return state.room;
+  state.openingRoom ||= openRoom().finally(() => { state.openingRoom = null; });
+  return state.openingRoom;
+}
+
+async function openRoom() {
   try {
     // A refreshed screen keeps its room (and so its seated phones and any golf
     // round snapshot) while the server still knows that code.
-    let code = null;
+    let meeting = null;
     try {
-      const kept = sessionStorage.getItem('paper:room');
-      if (kept) {
-        const r = await fetch(`/api/pairing?room=${encodeURIComponent(kept)}&origin=${encodeURIComponent(location.origin)}`);
-        if (r.ok) code = kept;
+      const kept = JSON.parse(sessionStorage.getItem('paper:party'));
+      if (kept?.code && kept.hostToken) {
+        const r = await fetch(`/api/pairing?room=${encodeURIComponent(kept.code)}&origin=${encodeURIComponent(location.origin)}`);
+        if (r.ok) meeting = kept;
       }
-    } catch { code = null; }
-    if (!code) ({ code } = await api('/api/rooms', { method: 'POST' }));
-    try { sessionStorage.setItem('paper:room', code); } catch { /* storage blocked: a new room per load */ }
-    state.room = code;
+    } catch { /* storage blocked or a saved room is no longer available */ }
+    meeting ||= await api('/api/rooms', { method: 'POST' });
+    const { code, hostToken } = meeting;
+    try { sessionStorage.setItem('paper:party', JSON.stringify(meeting)); } catch { /* a new room per load */ }
     $('room-code').textContent = code;
     const origin = `${location.origin}`;
     const pairing = await api(`/api/pairing?room=${encodeURIComponent(code)}&origin=${encodeURIComponent(origin)}`);
+    state.room = code;
+    state.roomHostToken = hostToken;
     state.pairing = pairing;
     const img = new Image();
     img.src = pairing.qr;
     img.alt = 'Pairing QR code';
     $('qr').replaceChildren(img);
-    $('pair-link').textContent = pairing.url;
+    $('pair-link').textContent = 'Open the controller ↗';
     $('pair-link').href = pairing.url;
     connectSocket();
     return code;
@@ -251,7 +259,7 @@ function setPresence(phones) {
   const arriving = (phones || []).length > state.phones.length;
   state.phones = phones || [];
   // A phone that joins mid-run still needs to know which game it is holding.
-  if (arriving) announceMode(state.mode);
+  if (arriving) announceForm();
   const el = $('presence');
   if (el) {
     if (!state.phones.length) {
@@ -262,9 +270,10 @@ function setPresence(phones) {
     } else {
       el.classList.add('live');
       el.textContent = state.phones
-        .map((p) => `P${(p.slot ?? 0) + 1}${p.handle ? ` ${p.handle}` : ''}`)
+        .map((p) => `P${(p.slot ?? 0) + 1}${p.handle ? ` ${p.handle}` : ''}${p.ready ? ' ✓' : ''}`)
         .join(' · ');
     }
+    renderPartyPortraits(el, state.phones);
   }
 
   // A shootout is a two-phone mode. Phones often join after the court is on
@@ -327,7 +336,7 @@ function connectSocket() {
   const socket = window.io({ transports: ['websocket', 'polling'] });
   state.socket = socket;
   socket.on('connect', () => {
-    socket.emit('register', { role: 'screen', room: state.room, token: state.token });
+    registerScreen();
     $('net-dot').classList.add('on');
   });
   socket.on('disconnect', () => $('net-dot').classList.remove('on'));
@@ -345,6 +354,13 @@ function connectSocket() {
       ? `Achievement stamped: ${fresh.map((a) => a.name).join(', ')}`
       : nextPun('toast'));
   });
+}
+
+function registerScreen() {
+  state.socket?.emit('register', {
+    role: 'screen', room: state.room, token: state.token, hostToken: state.roomHostToken,
+  });
+  state.socket?.emit('party:select', state.party);
 }
 
 /* ── auth ───────────────────────────────────────────────────────────────── */
@@ -589,7 +605,7 @@ async function submitAuth(kind) {
     state.profile = profile;
     localStorage.setItem(TOKEN_KEY, token);
     renderAuth();
-    state.socket?.emit('register', { role: 'screen', room: state.room, token });
+    registerScreen();
     toast(kind === 'register' ? `Welcome, ${profile.handle}.` : `Welcome back, ${profile.handle}.`);
   } catch (err) {
     $('auth-error').textContent = err.message;
@@ -603,7 +619,7 @@ function signOut() {
   state.profile = null;
   state.draft = null;
   renderAuth();
-  state.socket?.emit('register', { role: 'screen', room: state.room, token: null });
+  registerScreen();
   toast('Signed out.');
 }
 
@@ -710,8 +726,8 @@ async function playGolf() {
   try { meeting = await golfRoom(); } catch (error) { toast(`Could not open the Meeting Room: ${error.message}`); return; }
   show('golf');
   $('result').hidden = true;
-  announceMode('golf');
   startGolf(meeting);
+  if (state.golf) announceMode('golf', { golfRoom: meeting.code, golfHostToken: meeting.hostToken });
 }
 
 async function playHockey() {
@@ -741,9 +757,14 @@ async function playHoops() {
   startHoops();
 }
 
-function announceMode(mode) {
-  state.mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(mode) ? mode : 'tennis';
-  state.socket?.emit('command', { type: 'mode', mode: state.mode });
+function announceMode(mode, options = {}) {
+  state.mode = mode;
+  state.party = { mode, ...options };
+  state.socket?.emit('party:select', state.party);
+  announceForm();
+}
+
+function announceForm() {
   if (state.mode === 'flight') state.socket?.emit('command', { type: 'form', form: 'dart', target: 0 });
   if (state.mode === 'isles') state.socket?.emit('command', { type: 'form', form: 'isles', target: 0 });
 }
@@ -1426,7 +1447,11 @@ function boot() {
   $('open-locker').onclick = () => show('locker');
   // The Kaleydo tiles and sport tabs live in kaleydo.js; it needs the shell's
   // view switcher so "← Directory" can hand the screen back.
-  initKaleydo({ show });
+  initKaleydo({
+    show, ensureRoom,
+    getParty: () => ({ room: state.room, hostToken: state.roomHostToken }),
+    onSport: (game) => announceMode(game ? 'arcade' : 'lobby', game ? { game } : {}),
+  });
   mountFriendCards();
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');

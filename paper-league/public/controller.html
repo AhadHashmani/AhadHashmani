@@ -322,6 +322,12 @@
   #diag.on { display: block; }
   #play { display: none; flex: 1; min-height: 0; flex-direction: column; gap: 8px; }
   #play.live { display: flex; }
+  #party-status { padding: 14px; }
+  #party-status strong { display: block; margin-right: 20px; }
+  #party-status p { margin: 3px 0 8px; }
+  #party-ready { width: 100%; }
+  #party-pad { border: 0; width: 100%; min-height: 0; flex: 1; background: #f8f1e2; }
+  body.party-locker #play { overflow: auto; touch-action: pan-y; }
 
   /* ── career sheet ──────────────────────────────────────────────────── */
   .career {
@@ -430,6 +436,7 @@
   .death b { display: block; font: 800 21px/1.05 var(--display); color: var(--sun); }
   .death span { display: block; margin-top: 3px; font: 700 9px/1.2 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(253,246,231,0.62); }
 </style>
+<link rel="stylesheet" href="/css/cardstock.css" />
 </head>
 <body>
 <header>
@@ -446,16 +453,23 @@
   <p class="hint" id="gate-note"></p>
 </div>
 
+<iframe id="party-pad" title="Game controls" allow="accelerometer; gyroscope" hidden></iframe>
 <main id="play">
   <section class="sheet player-card">
     <div class="portrait"><canvas id="mini"></canvas></div>
     <div class="who">
       <p class="tag">ROOM <b id="room">—</b> · <b id="mode">TENNIS</b></p>
       <p class="handle" id="who-handle">Guest</p>
-      <p class="line" id="who-line">Sign in to save every match</p>
+      <p class="line" id="who-line">Sign in to keep your player and locker</p>
       <div class="stats" id="who-stats"></div>
       <button id="career-open" class="who-more">CAREER ▸</button>
     </div>
+  </section>
+
+  <section class="sheet" id="party-status" hidden aria-live="polite">
+    <strong id="party-game">Party lobby</strong>
+    <p id="party-note">Choose a game on the big screen.</p>
+    <button class="btn" id="party-ready" type="button" hidden>Ready</button>
   </section>
 
   <section id="live" class="live sheet" hidden>
@@ -571,9 +585,8 @@
   // ?kaleydo=1: this Paper League phone page is the shell for the exact
   // Kaleydo remote (the copied build's own controller page) in a frame, so the
   // same phone page joins the Kaleydo games and our own matches.
-  if (new URLSearchParams(location.search).get('kaleydo') === '1') {
-    // Straight to the sports remote: a frame around it added a layer of lag
-    // and iPhones gate motion access more strictly inside frames.
+  const params = new URLSearchParams(location.search);
+  if (params.get('kaleydo') === '1' && !params.has('room')) {
     location.replace('/kaleydo/controller.html' + location.hash);
   } else {
     const socket = document.createElement('script');

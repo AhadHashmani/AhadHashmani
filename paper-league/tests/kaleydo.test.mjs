@@ -148,7 +148,7 @@ test('the lobby offers every sport as its own card, and the view has the frame',
 test('the view is wired into the shell and torn down when it is left', () => {
   assert.match(wrapper, /kaleydoOpenSport\(win\.flow, id\)/);
   assert.match(wrapper, /kaleydoSettleMatch\(win\)/);
-  assert.match(wrapper, /frame\.src = kaleydoUrl\(\)/);
+  assert.match(wrapper, /frame\.src = tvUrl\(\)/);
   assert.match(wrapper, /frame\.src = 'about:blank'/);
   assert.match(server, /app\.get\('\/api\/kaleydo\/pad'/);
   assert.match(server, /\/kaleydo\/controller\.html/);

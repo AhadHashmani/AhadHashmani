@@ -9,6 +9,8 @@
 <link rel="preload" href="/fonts/baloo-2.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="/css/screen.css" />
 <link rel="stylesheet" href="/css/golf.css" />
+<link rel="stylesheet" href="/css/paper-showcase.css" />
+<link rel="stylesheet" href="/css/cardstock.css" />
 </head>
 <body>
 <div id="boot" class="boot">
@@ -19,7 +21,7 @@
 <header class="topbar">
   <div class="brand"><span class="mark">✂</span> PAPER LEAGUE</div>
   <nav class="nav">
-    <button id="nav-lobby" class="navbtn sel">Play</button>
+    <button id="nav-lobby" class="navbtn sel">Lobby</button>
     <button id="nav-locker" class="navbtn">Your fold</button>
     <a id="nav-account" class="navbtn" href="/login.html?next=/">Sign in</a>
     <span id="net-dot" class="dot" title="relay connection"></span>
@@ -29,78 +31,68 @@
 <main>
   <!-- ── lobby ─────────────────────────────────────────────────────────── -->
   <section id="view-lobby" class="view">
-    <div class="lobby-grid">
-      <div class="hero">
-        <p class="eyebrow">Paper League · Motion sports arcade</p>
-        <h1>Pick a sport.<br /><em>Play together.</em></h1>
-        <p class="lede">Scan the lobby code to use your phone in Tennis, Paper Hoops, and other shared-room games. Golf and arcade games such as Bowling have their own room codes.</p>
-        <a class="btn quiet" href="#phone-pairing">Pair your phone</a>
-        <p id="lobby-pun" class="pun" hidden></p>
-        <div class="hero-actions">
-          <button id="play-tennis" class="btn primary big" data-kaleydo-open="tennis">Play tennis</button>
-          <button id="play-flight" class="btn big">Fly a paper plane</button>
-          <button id="play-race" class="btn big">Paper grand prix</button>
-          <button id="play-isles" class="btn big">Fly Paper Isles</button>
-          <button id="play-hoops" class="btn big">Tip off Paper Hoops</button>
-          <button id="play-golf" class="btn big">Play Paper League Golf</button>
-          <button id="play-hockey" class="btn big">Rattle the air hockey table</button>
-          <button id="open-locker" class="btn quiet">Create your player</button>
+    <section class="paper-cover" aria-labelledby="cover-title">
+      <div class="lobby-grid paper-cover-grid">
+        <div class="hero">
+          <h1 id="cover-title">Pick a sport.<br /><em>Play together.</em></h1>
+          <p class="lede">One screen for the arcade. One phone for each player. Scan the lobby code and bring your paper athlete into the game.</p>
+
+          <aside class="panel pairing" id="phone-pairing">
+            <div class="qr" id="qr"><span>Creating room…</span></div>
+            <div class="paper-pair-details">
+              <h2>Join on your phone</h2>
+              <div class="room-line">
+                <span>Room</span>
+                <strong id="room-code">—</strong>
+              </div>
+              <a id="pair-link" class="pair-link" href="#" target="_blank" rel="noreferrer">Open the controller ↗</a>
+            </div>
+            <p class="fine" id="pair-hint">Scan the code and follow the prompts on your phone.</p>
+            <div id="presence" class="presence" role="status">No phones connected.</div>
+          </aside>
         </div>
-      </div>
 
-      <div class="hero-art">
-        <canvas data-art="world" aria-label="A paper plane flying through the origami world"></canvas>
-        <span class="stamp"><i></i> live paper world</span>
-      </div>
-    </div>
-
-    <div class="duo">
-      <aside class="panel pairing" id="phone-pairing">
-        <h2>Pair a phone</h2>
-        <div class="qr" id="qr"><span>creating room…</span></div>
-        <div class="room-line">
-          <span>Room</span>
-          <strong id="room-code">—</strong>
-        </div>
-        <a id="pair-link" class="pair-link" href="#" target="_blank" rel="noreferrer">open on your phone</a>
-        <p class="fine" id="pair-hint">
-          Same Wi-Fi. Accept the dev certificate once, then tap
-          <b>Enable motion</b>. The QR always points at the HTTPS port.
-        </p>
-        <div id="presence" class="presence">No phones connected.</div>
-        <p class="pun small">A clean sheet, a clean winner.</p>
-      </aside>
-
-      <aside class="panel table-panel">
-        <div class="table-head">
-          <h2>Paper table</h2>
-          <div class="seg">
-            <button class="segbtn sel" data-table="flight">Flight</button>
-            <button class="segbtn" data-table="race">GP</button>
-            <button class="segbtn" data-table="isles">Isles</button>
-            <button class="segbtn" data-table="hoops">Hoops</button>
+        <div class="paper-feature">
+          <div class="hero-art">
+            <canvas data-art="world" data-art-still aria-label="A paper plane over folded mountains"></canvas>
+          </div>
+          <div class="paper-film" role="group" aria-label="Preview a sport">
+            <button type="button" aria-pressed="true" data-paper-art="world" data-art-label="A paper plane over folded mountains">Paper Flight</button>
+            <button type="button" aria-pressed="false" data-paper-art="tennis" data-art-label="Two paper athletes on a tennis court">Tennis</button>
+            <button type="button" aria-pressed="false" data-paper-art="golf" data-art-label="A rolling golf green cut into layers of cardstock">Golf</button>
+            <button type="button" aria-pressed="false" data-paper-art="hoops" data-art-label="A paper athlete shooting at a basketball hoop">Paper Hoops</button>
+            <button type="button" aria-pressed="false" data-paper-art="bowling" data-art-label="A folded bowling ball rolling toward the pins">Bowling</button>
           </div>
         </div>
-        <ol id="paper-table" class="paper-table">
-          <li class="empty">No entries yet — be the first fold.</li>
-        </ol>
-        <p class="pun small">Every table starts as a blank sheet.</p>
-      </aside>
+      </div>
 
-      <aside class="panel how">
-        <h2>How it plays</h2>
-        <ul class="controls">
-          <li><b>Tennis · Bowling · Sword Duel · Archery · Home Run Derby</b> use the QR in the game. In Bowling, twist during release or choose a hook on your phone.</li>
-          <li><b>Flight</b> tilt to bank · swing to boost · E fires the stapler or drops a clip · the paper folds into a boat or kart</li>
-          <li><b>Paper Isles</b> hold <b>THROW</b> on the phone, swing and release to launch · tilt to bank and climb · <b>BOOST</b> or a swing flaps · land slowly down the middle of the paper strip</li>
-          <li><b>Paper Hoops</b> calibrate your grip · dip to grab · raise and snap · five racks, two Splash Shots, twenty-seven attempts in sixty seconds</li>
-          <li><b>Paper League Golf</b> 2–8 golfers join on their phones (motion or touch) in the Meeting Room · on this screen: A/D aim, hold the mouse, pull down and push up, or hold Space · 1–5 clubs · P practice · stroke play over nine holes</li>
-          <li><b>Desk Air Hockey</b> tilt to slide your mallet · move it fast into the puck for pace · first to seven in the breakroom</li>
-          <li><b>Grand prix</b> tilt to steer the plane · swing to boost · tuck in behind a rival for a slipstream · splash down and sail · B throws the powerup</li>
-          <li><b>Keyboard</b> ← → move · Space swing · Shift chip · F fold/item · T hand</li>
-        </ul>
-      </aside>
-    </div>
+      <a class="paper-unfold-link" href="#arcade-unfolded">Unfold the arcade <span aria-hidden="true">↓</span></a>
+      <svg class="paper-effects" width="0" height="0" aria-hidden="true" focusable="false">
+        <defs>
+          <filter id="paper-ink-distortion" x="-10%" y="-10%" width="120%" height="120%">
+            <feTurbulence type="fractalNoise" baseFrequency=".012 .028" numOctaves="2" seed="8" result="ink" />
+            <feDisplacementMap in="SourceGraphic" in2="ink" scale="0" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+      </svg>
+    </section>
+
+    <section class="paper-unfolded" id="arcade-unfolded" tabindex="-1" aria-labelledby="arcade-title">
+      <h2 id="arcade-title">Choose your game</h2>
+      <p id="lobby-pun" class="pun" hidden></p>
+      <div class="hero-actions">
+        <button id="play-tennis" class="btn primary big" data-play="tennis">Play Paper Tennis</button>
+        <button class="btn big" data-kaleydo-open="tennis">Play Arcade Tennis</button>
+        <button class="btn big" data-kaleydo-open="bowling">Bowl a frame</button>
+        <button id="play-golf" class="btn big">Play Paper League Golf</button>
+        <button id="play-hoops" class="btn big">Tip off Paper Hoops</button>
+        <button id="play-flight" class="btn big">Fly a paper plane</button>
+        <button id="play-race" class="btn big">Paper grand prix</button>
+        <button id="play-isles" class="btn big">Fly Paper Isles</button>
+        <button id="play-hockey" class="btn big">Rattle the air hockey table</button>
+        <button id="open-locker" class="btn quiet">Create your player</button>
+      </div>
+    </section>
 
     <section class="next">
       <h2>Games in the fold</h2>
@@ -111,10 +103,11 @@
           <canvas class="card-art friend-art" data-friend="tennis" aria-label="Tennis character"></canvas>
           <div class="card-body">
             <p class="genre">Racket sport · phone controller</p>
-            <h3>Tennis</h3>
-            <p>Pip the Fox on court. Swing the phone like a racket: forehands, backhands, slices and topspin, aimed where you swing. Scan the QR in the game to join.</p>
+            <h3>Paper Tennis</h3>
+            <p>Keep a rally going and land a fiery shot to fold, tear, or shred the court into a new arena.</p>
           </div>
-          <button class="card-play" data-kaleydo-open="tennis">Play tennis →</button>
+          <button class="card-play" data-play="tennis">Play Paper Tennis →</button>
+          <button class="card-alt" data-kaleydo-open="tennis">Arcade Tennis</button>
         </article>
         <article class="card live sport-card" data-sport="bowling">
           <span class="tag">live</span>
@@ -234,13 +227,53 @@
         </article>
       </div>
     </section>
+
+    <div class="duo paper-support">
+      <aside class="panel table-panel">
+        <div class="table-head">
+          <h2>Paper table</h2>
+          <div class="seg">
+            <button class="segbtn sel" data-table="flight">Flight</button>
+            <button class="segbtn" data-table="race">GP</button>
+            <button class="segbtn" data-table="isles">Isles</button>
+            <button class="segbtn" data-table="hoops">Hoops</button>
+          </div>
+        </div>
+        <ol id="paper-table" class="paper-table">
+          <li class="empty">No entries yet — be the first fold.</li>
+        </ol>
+        <p class="pun small">Every table starts as a blank sheet.</p>
+      </aside>
+
+      <aside class="panel how">
+        <h2>How it plays</h2>
+        <ul class="controls">
+          <li><b>Tennis</b> pair in the lobby, then swing through the ball. Slow racket positioning does not count as a shot.</li>
+          <li><b>Bowling · Sword Duel · Archery · Home Run Derby</b> join from the lobby. In Bowling, twist during release or choose a hook on your phone.</li>
+          <li><b>Flight</b> tilt to bank · swing to boost · E fires the stapler or drops a clip · the paper folds into a boat or kart</li>
+          <li><b>Paper Isles</b> hold <b>THROW</b> on the phone, swing and release to launch · tilt to bank and climb · <b>BOOST</b> or a swing flaps · land slowly down the middle of the paper strip</li>
+          <li><b>Paper Hoops</b> calibrate your grip · dip to grab · raise and snap · five racks, two Splash Shots, twenty-seven attempts in sixty seconds</li>
+          <li><b>Paper League Golf</b> 2–8 golfers join on their phones (motion or touch) in the Meeting Room · on this screen: A/D aim, hold the mouse, pull down and push up, or hold Space · 1–5 clubs · P practice · stroke play over nine holes</li>
+          <li><b>Desk Air Hockey</b> tilt to slide your mallet · move it fast into the puck for pace · first to seven in the breakroom</li>
+          <li><b>Grand prix</b> tilt to steer the plane · swing to boost · tuck in behind a rival for a slipstream · splash down and sail · B throws the powerup</li>
+          <li><b>Keyboard</b> ← → move · Space swing · Shift chip · F fold/item · T hand</li>
+        </ul>
+      </aside>
+    </div>
   </section>
 
   <!-- ── locker ────────────────────────────────────────────────────────── -->
   <section id="view-locker" class="view" hidden>
     <div class="locker-grid">
       <div class="panel preview-panel">
-        <canvas id="avatar-preview"></canvas>
+        <canvas id="avatar-preview" data-fold-explode="0" aria-label="Your paper athlete"></canvas>
+        <div class="fold-inspector">
+          <div class="fold-inspector-head">
+            <label for="avatar-explosion">Exploded view</label>
+            <button class="btn quiet" type="button" id="avatar-refold" disabled>Fold together</button>
+          </div>
+          <input id="avatar-explosion" type="range" min="0" max="100" value="0" aria-valuetext="Assembled" />
+        </div>
         <p class="handle" id="handle-label">Guest</p>
         <p class="level" id="level-label">LEVEL 1 · 0 XP</p>
         <div id="stat-grid" class="stat-grid"></div>
@@ -649,6 +682,7 @@
 <div id="toast" class="toast"></div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script type="module" src="/js/paper-showcase.js"></script>
 <script type="module" src="/js/main.js"></script>
 </body>
 </html>

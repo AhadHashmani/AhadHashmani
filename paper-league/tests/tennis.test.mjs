@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TennisMatch, COURT, CONTACT_Z } from '../shared/tennis.js';
+import { canChangeTennisCourt, makeTennisCourtChange, tennisCourtLift } from '../public/js/fold/tennis-court.js';
 
 const DT = 1 / 120;
 
@@ -307,4 +308,34 @@ test('the first court bounce is judged at floor crossing, not the end of the fra
   const bounce = events.find((event) => event.type === 'bounce');
   assert.ok(bounce && bounce.inCourt);
   assert.ok(bounce.x < COURT.half && match.ball.x > COURT.half);
+});
+
+
+test('a paper court changes once per rally and only on a live, hot, heavy return', () => {
+  const hot = { rally: 11, ball: { live: true, fire: 4 }, hit: { type: 'hit', kind: 'power' } };
+  assert.equal(canChangeTennisCourt(hot), true);
+  assert.equal(canChangeTennisCourt({ ...hot, rally: 10 }), false);
+  assert.equal(canChangeTennisCourt({ ...hot, alreadyChanged: true }), false);
+  assert.equal(canChangeTennisCourt({ ...hot, ball: { live: false, fire: 5 } }), false);
+  assert.equal(canChangeTennisCourt({ ...hot, ball: { live: true, fire: 3 } }), false);
+  const perfect = { type: 'hit', kind: 'flat', grade: 'perfect' };
+  assert.equal(canChangeTennisCourt({ ...hot, hit: { ...perfect, speed: 31 } }), false);
+  assert.equal(canChangeTennisCourt({ ...hot, hit: { ...perfect, speed: 32 } }), true);
+  assert.equal(canChangeTennisCourt({ ...hot, hit: { ...perfect, type: 'serve', speed: 40 } }), false);
+});
+
+test('court changes cycle through three animations and bring the players back down', () => {
+  const changes = [1, 2, 3, 4].map((number) => makeTennisCourtChange(number, false));
+  assert.deepEqual(changes.map((change) => change.style), ['fold', 'tear', 'shred', 'fold']);
+  for (const change of changes) {
+    assert.equal(tennisCourtLift(change, 1), 0);
+    change.elapsed = change.duration / 2;
+    assert.ok(tennisCourtLift(change, 1) > 0.8);
+    change.elapsed = change.duration;
+    assert.equal(tennisCourtLift(change, 1), 0);
+  }
+  const reduced = makeTennisCourtChange(3, true);
+  assert.ok(reduced.duration < changes[2].duration);
+  reduced.elapsed = reduced.duration / 2;
+  assert.equal(tennisCourtLift(reduced, 1), 0);
 });

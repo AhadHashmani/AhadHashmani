@@ -36,6 +36,7 @@ export const PHYS = {
  */
 export const SURFACES = {
   carpet: { label: 'Carpet', restitution: 0.26, grip: 0.42, roll: 3.4, rollK: 0.55, hold: 4.6, sound: 'soft' },
+  fairway: { label: 'Fairway carpet', restitution: 0.26, grip: 0.39, roll: 2.9, rollK: 0.48, hold: 4.6, sound: 'soft' },
   rug: { label: 'Plush rug', restitution: 0.2, grip: 0.5, roll: 4.6, rollK: 0.7, hold: 5.5, sound: 'soft' },
   tile: { label: 'Tile', restitution: 0.42, grip: 0.28, roll: 1.8, rollK: 0.32, hold: 3.2, sound: 'hard' },
   wood: { label: 'Desk top', restitution: 0.4, grip: 0.25, roll: 1.4, rollK: 0.26, hold: 2.9, sound: 'wood' },
@@ -268,6 +269,9 @@ export function createBall(pos, { radius = PHYS.ballRadius, bounce = 1 } = {}) {
     stillFor: 0,
     moving: false,
     time: 0,
+    windTime: 0,
+    windInfluenced: false,
+    fanLifted: false,
     trapBox: null,
     trapFor: 0,
     events: [],
@@ -318,7 +322,7 @@ export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}
   return [Math.sin(yaw) * h, Math.sin(launch) * speed, -Math.cos(yaw) * h];
 }
 
-export function strike(ball, velocity, { bite = 1 } = {}) {
+export function strike(ball, velocity, { bite = 1, windTime = 0 } = {}) {
   ball.v = [velocity[0], velocity[1], velocity[2]];
   ball.bite = bite;
   ball.bounces = 0;
@@ -326,6 +330,9 @@ export function strike(ball, velocity, { bite = 1 } = {}) {
   ball.moving = true;
   ball.stillFor = 0;
   ball.time = 0;
+  ball.windTime = windTime;
+  ball.windInfluenced = false;
+  ball.fanLifted = false;
   ball.trapBox = null;
   ball.trapFor = 0;
   ball.grounded = false;
@@ -446,6 +453,47 @@ function resolveContacts(world, ball, cands) {
   return grounded;
 }
 
+/** The visual fan head and the airflow use the same sweep and clock. */
+export function fanBearing(fan, time) {
+  return fan.yaw + Math.sin(time * 1.7 + fan.phase) * fan.sweep;
+}
+
+function applyDraft(draft, ball, dt) {
+  const { p, v } = ball;
+  if (draft.shape !== 'fan') {
+    if (inBox(p, draft)) {
+      v[0] += draft.force[0] * dt;
+      v[1] += draft.force[1] * dt;
+      v[2] += draft.force[2] * dt;
+      ball.windInfluenced = true;
+    }
+    return;
+  }
+  const dx = p[0] - draft.c[0], dz = p[2] - draft.c[2];
+  const dy = p[1] - draft.c[1];
+  if (Math.abs(dx) > draft.range || Math.abs(dz) > draft.range || dy < -0.62 || dy > 4.0) return;
+  const bearing = fanBearing(draft, ball.windTime + ball.time);
+  const ux = Math.sin(bearing), uz = Math.cos(bearing);
+  const distance = dx * ux + dz * uz;
+  if (distance < 0.25 || distance >= draft.range) return;
+  const side = Math.abs(dx * uz - dz * ux);
+  const width = 0.45 + distance * 0.38;
+  const lift = Math.abs(dy - distance * 0.16);
+  const height = 1.0 + distance * 0.27;
+  const edge = Math.max(side / width, lift / height);
+  if (edge >= 1) return;
+  const profile = (1 - edge * edge) * Math.min(1, (draft.range - distance) / 2);
+  const strength = profile * dt;
+  v[0] += ux * 14 * strength;
+  v[1] += 34 * strength;
+  v[2] += uz * 14 * strength;
+  ball.windInfluenced = true;
+  if (!ball.fanLifted && profile * 34 > PHYS.gravity) {
+    ball.fanLifted = true;
+    ball.events.push({ type: 'fanLift' });
+  }
+}
+
 function substep(world, ball, dt, cands) {
   const g = PHYS.gravity;
   const v = ball.v, p = ball.p;
@@ -454,9 +502,7 @@ function substep(world, ball, dt, cands) {
   if (!ball.grounded) {
     const k = Math.max(0, 1 - PHYS.drag * dt);
     v[0] *= k; v[1] *= k; v[2] *= k;
-    for (const d of world.drafts) {
-      if (inBox(p, d)) { v[0] += d.force[0] * dt; v[1] += d.force[1] * dt; v[2] += d.force[2] * dt; }
-    }
+    for (const draft of world.drafts) applyDraft(draft, ball, dt);
   }
   p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
   const contact = resolveContacts(world, ball, cands);
@@ -625,9 +671,9 @@ export function advance(world, ball, frameDt, onOutcome) {
  * Run a shot to completion headlessly (tests, the bot, the preview). Records
  * an optional sparse path. `until: 'land'` stops at the first ground contact.
  */
-export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4, radius, bite = 1, bounce = 1 } = {}) {
+export function simulate(world, start, velocity, { maxTime = 40, record = false, until = null, every = 4, radius, bite = 1, bounce = 1, windTime = 0 } = {}) {
   const ball = createBall(start, { radius, bounce });
-  strike(ball, velocity, { bite });
+  strike(ball, velocity, { bite, windTime });
   const path = record ? [[...ball.p]] : null;
   let steps = 0, firstLand = null, outcome = null;
   const maxSteps = Math.ceil(maxTime / PHYS.step);
@@ -673,6 +719,8 @@ export function groundHeight(world, x, z, fromY = 40) {
 /** Is the point inside any collider (a placement sanity check)? */
 export function insideSolid(world, p, margin = 0) {
   for (const c of world.colliders) {
+    const a = c.aabb;
+    if (p[0] < a[0] - margin || p[0] > a[3] + margin || p[1] < a[1] - margin || p[1] > a[4] + margin || p[2] < a[2] - margin || p[2] > a[5] + margin) continue;
     closestPoint(c, p[0], p[1], p[2], tmp);
     if (tmp[3]) return true;
     if (margin > 0 && Math.hypot(p[0] - tmp[0], p[1] - tmp[1], p[2] - tmp[2]) < margin) return true;

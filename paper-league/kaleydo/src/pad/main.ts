@@ -144,10 +144,12 @@ const nameInput = h('input', {
   spellcheck: 'false',
   'aria-label': 'Your name',
 });
-nameInput.value = prefs.name;
+const partyName = new URLSearchParams(location.search).get('partyName');
+nameInput.value = partyName || prefs.name;
+nameInput.readOnly = Boolean(partyName);
 const handL = h('button', { class: 'seg-btn', 'data-h': 'L' }, 'Left hand');
 const handR = h('button', { class: 'seg-btn', 'data-h': 'R' }, 'Right hand');
-const joinBtn = h('button', { class: 'join-btn' }, h('span', {}, 'Join game'));
+const joinBtn = h('button', { class: 'join-btn' }, h('span', {}, partyName ? 'Ready' : 'Join game'));
 const joinNote = h('p', { class: 'join-note' }, 'Your phone will ask to use motion: tap ', h('b', {}, 'Allow'), '.');
 // your character: tap to change it
 const joinFace = h('button', { class: 'face-btn', 'aria-label': 'Change your character' }, h('i', { class: 'face' }), h('span', {}, 'Edit'));
@@ -1178,7 +1180,12 @@ function duelFx(m: Extract<ServerToPad, { type: 'fx' }>) {
 }
 
 link.onMessage = onMessage;
-link.onStatus = setStatus;
+link.onStatus = (status) => {
+  setStatus(status);
+  if (partyName && window.parent !== window) {
+    window.parent.postMessage({ type: 'paper:pad-ready', ready: status === 'online' }, location.origin);
+  }
+};
 // (moved to another room by the TV: the new TV needs our name, hand and look again)
 link.onRejoin = () => {
   if (joined) link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });

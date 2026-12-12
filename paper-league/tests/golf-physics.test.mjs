@@ -103,6 +103,33 @@ test('four distinct club roles: driver longest, wedge highest, putter on the gro
   assert.deepEqual(run('iron', 0.6).outcome.at, run('iron', 0.6).outcome.at);
 });
 
+test('fairway carpet keeps more rolling momentum while a slow putt still settles', () => {
+  const roll = (surface) => simulate(flat(surface), [0, R, 0], [0, 0, -7]).outcome;
+  const carpet = roll('carpet');
+  const fairway = roll('fairway');
+  assert.equal(fairway.type, 'rest');
+  assert.ok(fairway.at[2] < carpet.at[2] * 1.12, 'fairway carries at least 12% farther');
+  assert.ok(fairway.t > carpet.t);
+});
+
+test('a low chip can ride the moving fan draft while a putt stays on the ground', () => {
+  const still = flat();
+  const fan = { shape: 'fan', c: [0, 0.8, 0], yaw: Math.PI / 2, sweep: 0.45, phase: 0, range: 6.5 };
+  const windy = createWorld({ colliders: still.colliders, drafts: [fan] });
+  const chip = (world, windTime = 0) => simulate(world, [2, 1.13, 0], [0, 1.2, -1.5], { windTime });
+  const lifted = chip(windy);
+  const calm = chip(still);
+  const offAngle = chip(windy, 2.77);
+  assert.equal(lifted.ball.windInfluenced, true);
+  assert.equal(lifted.ball.events.filter((event) => event.type === 'fanLift').length, 1);
+  assert.ok(lifted.firstLand.t > calm.firstLand.t + 0.6, 'fan keeps the chip airborne');
+  assert.ok(lifted.firstLand.at[0] > calm.firstLand.at[0] + 4, 'airflow moves the ball sideways');
+  assert.ok(offAngle.firstLand.t < lifted.firstLand.t - 0.6, 'oscillation changes the available lift');
+  const putt = (world) => simulate(world, [2, R, 1], [0, 0, -2]);
+  assert.equal(putt(windy).ball.windInfluenced, false);
+  assert.deepEqual(putt(windy).outcome, putt(still).outcome);
+});
+
 const cupWorld = (extra = {}) => createWorld({
   colliders: [{ type: 'box', c: [0, -0.5, -10], h: [20, 0.5, 30], surface: 'carpet' }],
   goal: { type: 'cup', x: 0, y: 0, z: -4, r: 0.2 },

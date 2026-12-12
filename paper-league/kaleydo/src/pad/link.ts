@@ -135,7 +135,10 @@ export class PadLink {
   private qs() {
     const r = this.room ? `&room=${this.room}` : '';
     const v = this.room && this.via ? `&via=${this.via}` : '';
-    return `pid=${encodeURIComponent(this.pid)}&name=${encodeURIComponent(this.getName())}${r}${v}`;
+    const party = new URLSearchParams(location.search).get('party');
+    const partySession = new URLSearchParams(location.hash.slice(1)).get('partySession');
+    const channel = party && partySession ? `&${new URLSearchParams({ party, partySession })}` : '';
+    return `pid=${encodeURIComponent(this.pid)}&name=${encodeURIComponent(this.getName())}${r}${v}${channel}`;
   }
 
   private tryWS() {

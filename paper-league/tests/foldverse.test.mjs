@@ -90,7 +90,7 @@ test('each Kaleydo game opens with a Foldverse quip', () => {
 });
 
 test('the phone page hosts the exact Kaleydo remote from our phone link', () => {
-  assert.match(server, /const url = `\$\{base\}\/controller\.html\?kaleydo=1`/);
+  assert.match(server, /isPartyRoom\(room\) \? `room=\$\{room\}` : 'kaleydo=1'/);
   assert.match(phone, /get\('kaleydo'\) === '1'/);
   assert.match(phone, /location\.replace\('\/kaleydo\/controller\.html'/);
 });

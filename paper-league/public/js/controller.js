@@ -18,6 +18,12 @@ const params = new URLSearchParams(location.search);
 const room = String(params.get('room') || '').toUpperCase().slice(0, 6);
 const TOKEN_KEY = 'paper-league-token';
 const HAND_KEY = 'paper-league-hand';
+const PARTY_KEY = `paper-league-party:${room}`;
+const SPORT_NAMES = {
+  tennis: 'Tennis', hoops: 'Paper Hoops', golf: 'Golf', hockey: 'Desk Air Hockey',
+  flight: 'Flight', race: 'Grand Prix', isles: 'Paper Isles',
+  bowling: 'Bowling', baseball: 'Home Run Derby', archery: 'Archery', duel: 'Sword Duel',
+};
 
 let token = localStorage.getItem(TOKEN_KEY) || null;
 let hand = localStorage.getItem(HAND_KEY) === 'left' ? 'left' : 'right';
@@ -34,6 +40,10 @@ let orientationSource = null;
 let lastTilt = 0;
 let calOffset = 0;
 let profileCache = null;
+let partySession = null;
+let partyState = null;
+let pairedHandle = null;
+try { partySession = sessionStorage.getItem(PARTY_KEY); } catch { /* private mode */ }
 let formLabel = 'DART';
 let heldItem = null;
 let dragTilt = null;
@@ -52,6 +62,45 @@ const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE'
 
 const socket = window.io({ transports: ['websocket', 'polling'] });
 
+function registerPhone() {
+  socket.emit('register', { role: 'phone', room, token, hand, partySession });
+}
+
+function renderParty() {
+  const selected = partyState?.mode || 'lobby';
+  const sport = SPORT_NAMES[partyState?.game || selected] || 'Arcade';
+  const embedded = selected === 'golf' || selected === 'arcade';
+  const waiting = selected === 'lobby';
+  const ready = Boolean(partyState?.ready);
+  const pad = $('party-pad');
+  if (embedded) {
+    const search = new URLSearchParams({ party: room });
+    let url;
+    if (selected === 'golf') {
+      search.set('room', partyState.golfRoom);
+      url = `/golf.html?${search}#${new URLSearchParams({ partySession })}`;
+    } else {
+      search.set('partyName', pairedHandle || `Player ${slot + 1}`);
+      search.set('sport', partyState.game);
+      url = `/kaleydo/controller.html?${search}#${new URLSearchParams({ partySession })}`;
+    }
+    if (pad.getAttribute('src') !== url) pad.src = url;
+    pad.title = `${sport} controls`;
+  } else if (pad.hasAttribute('src')) pad.removeAttribute('src');
+  pad.hidden = !embedded;
+  $('play').hidden = embedded;
+  $('gate').style.display = streaming || waiting || embedded || !ready ? 'none' : '';
+  $('play').classList.toggle('live', waiting || !ready || streaming);
+  document.body.classList.toggle('party-locker', waiting || !ready);
+  setMode(waiting || !ready || embedded ? 'lobby' : selected);
+  $('party-status').hidden = !partyState || embedded || (ready && streaming);
+  $('party-game').textContent = waiting ? 'Party lobby' : sport;
+  $('party-note').textContent = waiting
+    ? 'Choose a game on the big screen. Keep this page open to play.'
+    : 'Tap Ready to pick up your controls.';
+  $('party-ready').hidden = waiting || ready;
+}
+
 function setState(text, live) {
   $('state-text').textContent = text;
   $('dot').classList.toggle('on', Boolean(live));
@@ -59,28 +108,65 @@ function setState(text, live) {
 
 socket.on('connect', () => {
   setState('linking…', false);
-  socket.emit('register', { role: 'phone', room, token, hand });
+  registerPhone();
 });
 socket.on('disconnect', () => setState('offline', false));
 socket.on('connect_error', () => setState('cannot reach the screen', false));
 
 socket.on('registered', (payload) => {
   slot = payload.slot;
+  pairedHandle = payload.handle;
   if (payload.room) $('room').textContent = payload.room;
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
+  if (payload.partySession) {
+    partySession = payload.partySession;
+    try { sessionStorage.setItem(PARTY_KEY, partySession); } catch { /* private mode */ }
+  } else {
+    $('gate').style.display = streaming ? 'none' : '';
+    $('play').classList.toggle('live', streaming);
+    setMode('tennis');
+  }
+});
+socket.on('party:state', (selection) => {
+  if (!partySession) return;
+  if (selection.revision !== partyState?.revision) {
+    $('live').hidden = true;
+    $('death').hidden = true;
+    $('career').hidden = true;
+    heldItem = null;
+  }
+  partyState = selection;
+  renderParty();
+});
+socket.on('party:replaced', () => {
+  socket.disconnect();
+  partyState = null;
+  renderParty();
+  setState('open on another tab', false);
+});
+function readyParty(ready) {
+  if (partyState) socket.emit('party:ready', { revision: partyState.revision, ready });
+}
+$('party-ready').addEventListener('click', () => readyParty(true));
+window.addEventListener('message', (event) => {
+  const pad = $('party-pad');
+  if (event.origin !== location.origin || pad.hidden || event.source !== pad.contentWindow
+    || event.data?.type !== 'paper:pad-ready') return;
+  readyParty(Boolean(event.data.ready));
 });
 socket.on('room-missing', () => {
   setState('room not found', false);
   $('room').textContent = room || '—';
   showDiag('That room has closed', 'Ask the big screen for a fresh QR code and scan again.');
 });
-socket.on('slot-denied', (payload) => showDiag('Room full', payload.reason || 'Four phones are already in this room.'));
+socket.on('slot-denied', (payload) => showDiag('Room full', payload.reason || 'All player slots are full.'));
 
 // The screen tells the phone which game it is holding; the controls are the
 // same, but the labels should not lie about it.
 socket.on('command', (cmd) => {
   if (!cmd) return;
   if (cmd.type === 'mode') {
+    if (partySession) return;
     // Golf is a two-player mode: phones in slots 0 and 1 each play their own
     // golfer. Phones beyond that keep their lobby face.
     if (cmd.mode === 'golf' && Number.isInteger(slot) && slot > 1) return;
@@ -115,6 +201,7 @@ socket.on('profile:update', (profile) => {
 let hudAt = 0;
 socket.on('hud', (h) => {
   if (!h) return;
+  if (partyState && (partyState.mode === 'lobby' || !partyState.ready)) return;
   hudAt = performance.now();
   $('live').hidden = false;
   $('live-label').textContent = String(h.game || 'live').toUpperCase();
@@ -224,7 +311,7 @@ function onMotion(e) {
 }
 
 function flush() {
-  if (!streaming) return;
+  if (!streaming || (partySession && (!partyState?.ready || !$('party-pad').hidden))) return;
   const now = performance.now();
   if (now - lastEmit < 8) return;      // ~120 Hz ceiling
   lastEmit = now;
@@ -301,6 +388,7 @@ function playWithButtons() {
   dragTilt = 0;
   $('gate').style.display = 'none';
   $('play').classList.add('live');
+  if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
   navigator.vibrate?.(10);
   requestWakeLock();
@@ -338,6 +426,7 @@ async function enableSensors() {
   streaming = true;
   $('gate').style.display = 'none';
   $('play').classList.add('live');
+  if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
   navigator.vibrate?.([10, 40, 18]);
   requestWakeLock();
@@ -454,7 +543,7 @@ function setMode(next) {
   if (rail) rail.hidden = isles || lobby || hoops;
   // The auth form is the way a guest signs in; keep it in the lobby, hide it
   // while a one-screen game is using its height.
-  if ($('auth-form')) $('auth-form').hidden = fullScreen;
+  if ($('auth-form')) $('auth-form').hidden = fullScreen || Boolean(profileCache);
   if ($('auth-error')) $('auth-error').hidden = fullScreen;
   if ($('auth-page')) $('auth-page').hidden = fullScreen;
   if ($('isle-pad')) $('isle-pad').hidden = !isles;
@@ -609,7 +698,7 @@ function renderLocker(profile) {
   profileCache = profile || profileCache;
   if (!profile) {
     $('who-handle').textContent = 'Guest';
-    $('who-line').textContent = 'Sign in to save every match';
+    $('who-line').textContent = 'Sign in to keep your player and locker';
     stats.innerHTML = '';
     $('auth-form').hidden = mode === 'isles';
     $('career-open').hidden = false;
@@ -803,6 +892,7 @@ $('look-picker').addEventListener('click', async (event) => {
     profileCache = payload.profile;
     renderLocker(profileCache);
     renderCareer(profileCache);
+    registerPhone();
   } catch (err) {
     console.warn('look change failed', err);
     button.disabled = false;
@@ -838,7 +928,7 @@ $('auth-form').addEventListener('submit', async (e) => {
     localStorage.setItem(TOKEN_KEY, token);
     renderLocker(payload.profile);
     profileCache = payload.profile;
-    socket.emit('register', { role: 'phone', room, token, hand });
+    registerPhone();
     navigator.vibrate?.(20);
   } catch (err) {
     $('auth-error').textContent = err.message;
@@ -906,17 +996,20 @@ if (authPage) {
   authPage.href = `/login.html?next=controller${room ? `&room=${encodeURIComponent(room)}` : ''}`;
 }
 
-setMode('tennis');
+renderParty();
 rotatePun($('pun'), 'phone', 11000);
 
 loadProfile().then((profile) => {
   renderLocker(profile);
   setInterval(() => {
-    const avatar = profile?.avatar
-      ? { ...profile.avatar, handle: profile.handle }
+    if ($('play').hidden) return;
+    const avatar = profileCache?.avatar
+      ? { ...profileCache.avatar, handle: profileCache.handle }
       : { species: 'crane', palette: 0 };
     paintMini(avatar, performance.now() / 1000);
   }, 1000 / 12);
 });
 
-document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => {
+  if (!document.body.classList.contains('party-locker')) e.preventDefault();
+}, { passive: false });

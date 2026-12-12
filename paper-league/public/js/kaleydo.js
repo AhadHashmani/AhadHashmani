@@ -1,10 +1,8 @@
 /**
  * Kaleydo World, inside Paper League.
  *
- * The five sports in `kaleydo/` are the exact Kaleydo World build: the copied
- * bundle under `public/kaleydo/` is served verbatim and nothing here edits it.
- * Paper League only gives it a big-screen frame: a title bar, its five sport
- * buttons, a phone QR, and a Blender paper athlete while the build unfolds.
+ * The build under `public/kaleydo/` uses the Paper League lobby for pairing.
+ * This module provides the frame, the sport tabs, and the loading athlete.
  *
  * The app exposes its own `window.flow` and `window.kaleido`, so a sport opens
  * the same setup screen its home menu would open (`kaleydoOpenSport` in
@@ -29,6 +27,9 @@ const SPORTS = new Map(KALEYDO_SPORTS.map((sport) => [sport.id, sport]));
 const state = {
   /** main.js's view switcher, handed in by initKaleydo */
   show: null,
+  ensureRoom: null,
+  getParty: null,
+  onSport: null,
   frame: null,
   win: null,
   stage: null,
@@ -44,6 +45,11 @@ const state = {
 };
 
 const nameOf = (id) => SPORTS.get(id)?.name || 'Paper League';
+function tvUrl() {
+  const party = state.getParty?.();
+  if (!party?.room || !party.hostToken) return kaleydoUrl();
+  return `${kaleydoUrl()}&party=${encodeURIComponent(party.room)}#${new URLSearchParams({ partyHost: party.hostToken })}`;
+}
 const srcIsLive = () => {
   const src = state.frame?.getAttribute('src') || '';
   return Boolean(src) && src !== 'about:blank';
@@ -151,7 +157,9 @@ function reloadFrame() {
   state.unlocked = false;
   state.win = null;
   mountSplash(state.pending);
-  frame.src = `${kaleydoUrl()}&retry=${Date.now()}`;
+  const url = new URL(tvUrl(), location.origin);
+  url.searchParams.set('retry', Date.now());
+  frame.src = url.href;
 }
 
 /* ── the frame and the first click ──────────────────────────────────────── */
@@ -288,6 +296,7 @@ function chooseSport(id) {
     openKaleydo(id);
     return;
   }
+  state.onSport?.(id);
   if (!state.ready) {
     $('kaleydo-splash-title').textContent = nameOf(id);
     $('kaleydo-splash-note').textContent = `${nameOf(id)} will open as soon as the build is ready…`;
@@ -301,7 +310,7 @@ function chooseSport(id) {
   applySport();
 }
 
-export function openKaleydo(id = null) {
+export async function openKaleydo(id = null) {
   const sport = id && SPORTS.has(id) ? id : null;
   state.pending = sport;
   state.active = null;
@@ -309,14 +318,17 @@ export function openKaleydo(id = null) {
   state.show?.('kaleydo');
   paintTabs();
   setHeadline(sport);
-  loadPad();
   previewOrnament(sport);
   const frame = state.frame;
   if (!frame) return;
+  await state.ensureRoom?.();
+  if ($('view-kaleydo')?.hidden || state.pending !== sport) return;
+  state.onSport?.(sport);
+  loadPad();
   if (!srcIsLive()) {
     mountSplash(sport);
     state.bootToken += 1;
-    frame.src = kaleydoUrl();
+    frame.src = tvUrl();
     return;
   }
   if (state.ready && state.unlocked && sport) applySport();
@@ -396,7 +408,9 @@ async function loadPad() {
   if (!img) return;
   state.qrTried = true;
   try {
-    const res = await fetch(`/api/kaleydo/pad?origin=${encodeURIComponent(location.origin)}`, { cache: 'no-store' });
+    const room = state.getParty?.()?.room;
+    const search = new URLSearchParams({ origin: location.origin, ...(room ? { room } : {}) });
+    const res = await fetch(`/api/kaleydo/pad?${search}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`pad ${res.status}`);
     const data = await res.json();
     if (data.qr) img.src = data.qr;
@@ -418,12 +432,13 @@ async function loadPad() {
 
 /* ── wiring ────────────────────────────────────────────────────────────── */
 
-export function initKaleydo({ show } = {}) {
+export function initKaleydo({ show, ensureRoom, getParty, onSport } = {}) {
   if (state.bound) {
     if (typeof show === 'function') state.show = show;
     return;
   }
   state.show = typeof show === 'function' ? show : () => {};
+  Object.assign(state, { ensureRoom, getParty, onSport });
   state.frame = $('kaleydo-frame');
   state.bound = true;
   state.frame?.addEventListener('load', onFrameLoad);

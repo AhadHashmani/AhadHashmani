@@ -26,25 +26,20 @@ const parse = (raw) => {
   try { return JSON.parse(raw.toString()); } catch { return null; }
 };
 
-export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
+export function attachKaleydoHub(servers, {
+  fallbackOrigin = null, isPartyRoom = () => false, ownsPartyRoom = () => false,
+  resolveArcadePartySeat = () => null,
+} = {}) {
   const listeners = Array.isArray(servers) ? servers.filter(Boolean) : [servers].filter(Boolean);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
-  const pads = new Map();
-  let tv = null;
+  const channels = new Map();
 
   const send = (ws, msg) => {
     if (ws && ws.readyState === 1) {
       try { ws.send(JSON.stringify(msg)); } catch { /* socket closed between checks */ }
     }
   };
-  const sendTv = (msg) => send(tv, msg);
-  const padList = () => [...pads.values()].map((p) => ({
-    pid: p.pid,
-    name: p.name,
-    transport: 'ws',
-  }));
-
-  const helloFor = (req) => {
+  const helloFor = (req, { party, pads }) => {
     const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
     const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
     const hostname = String(host).replace(/^\[|\]:?\d*$/g, '').split(':')[0];
@@ -54,7 +49,7 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
     // The copied app's phone page is the Vite build of controller.html. A
     // direct link avoids Kaleydo's certificate/trust join page, which belongs
     // to its own LAN server and is not needed on the Paper League origin.
-    const padUrl = `${base}/kaleydo/controller.html`;
+    const padUrl = party ? `${base}/controller.html?room=${party}` : `${base}/kaleydo/controller.html`;
     return {
       type: 'hello',
       joinUrl: padUrl,
@@ -62,7 +57,7 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
       caUrl: null,
       ips: [],
       dev: false,
-      pads: padList(),
+      pads: [...pads.values()].map(({ pid, name }) => ({ pid, name, transport: 'ws' })),
     };
   };
 
@@ -86,13 +81,18 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
     }
   };
 
-  const attachTv = (ws, req) => {
+  const release = (channel) => {
+    if (!channel.tv && !channel.pads.size) channels.delete(channel.party);
+  };
+
+  const attachTv = (ws, req, channel) => {
+    const { tv, pads } = channel;
     if (tv && tv !== ws) {
       send(tv, { type: 'replaced' });
       try { tv.close(); } catch {}
     }
-    tv = ws;
-    send(ws, helloFor(req));
+    channel.tv = ws;
+    send(ws, helloFor(req, channel));
     ws.on('message', (raw) => {
       const msg = parse(raw);
       if (!msg) return;
@@ -106,19 +106,22 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
       }
     });
     ws.on('close', () => {
-      if (tv === ws) tv = null;
+      if (channel.tv === ws) channel.tv = null;
+      release(channel);
     });
   };
 
-  const attachPad = (ws, url) => {
-    const pid = cleanPid(url.searchParams.get('pid'));
+  const attachPad = (ws, url, channel, member) => {
+    const { pads } = channel;
+    const pid = member?.id || cleanPid(url.searchParams.get('pid'));
     if (!pid) {
       ws.close(1008, 'missing pid');
+      release(channel);
       return;
     }
     const pad = {
       pid,
-      name: cleanName(url.searchParams.get('name')),
+      name: cleanName(member?.name || url.searchParams.get('name')),
       ws,
     };
     const previous = pads.get(pid);
@@ -126,7 +129,7 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
       try { previous.ws.close(); } catch {}
     }
     pads.set(pid, pad);
-    sendTv({ type: 'pad-join', pid, name: pad.name, transport: 'ws' });
+    send(channel.tv, { type: 'pad-join', pid, name: pad.name, transport: 'ws' });
 
     ws.on('message', (raw) => {
       const msg = parse(raw);
@@ -135,15 +138,19 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
         send(ws, { type: 'pong', t: Number(msg.t) || 0, st: Date.now() });
         return;
       }
-      if (msg.type === 'hello' && typeof msg.name === 'string') pad.name = cleanName(msg.name);
+      if (msg.type === 'hello') {
+        if (member) msg.name = pad.name;
+        else if (typeof msg.name === 'string') pad.name = cleanName(msg.name);
+      }
       // The TV is authoritative; it applies the age correction and controls
       // whose turn it is. The hub only carries the frame.
-      sendTv({ type: 'pad', pid, rt: Date.now(), msg });
+      send(channel.tv, { type: 'pad', pid, rt: Date.now(), msg });
     });
     ws.on('close', () => {
       if (pads.get(pid) !== pad) return;
       pads.delete(pid);
-      sendTv({ type: 'pad-leave', pid });
+      send(channel.tv, { type: 'pad-leave', pid });
+      release(channel);
     });
   };
 
@@ -157,15 +164,20 @@ export function attachKaleydoHub(servers, { fallbackOrigin = null } = {}) {
         socket.destroy();
         return;
       }
-      if (!originAllowed(req)) {
+      const party = url.searchParams.get('party') || '';
+      const member = party && role === 'pad' ? resolveArcadePartySeat(party, url.searchParams.get('partySession')) : null;
+      if (!originAllowed(req) || (party && (!isPartyRoom(party)
+        || (role === 'tv' ? !ownsPartyRoom(party, url.searchParams.get('partyHost')) : !member)))) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
+        if (!channels.has(party)) channels.set(party, { party, pads: new Map(), tv: null });
+        const channel = channels.get(party);
         ws.setNoDelay?.(true);
-        if (role === 'tv') attachTv(ws, req);
-        else attachPad(ws, url);
+        if (role === 'tv') attachTv(ws, req, channel);
+        else attachPad(ws, url, channel, member);
       });
     });
   }

@@ -19,6 +19,7 @@
 import * as THREE from '/vendor/three.module.js';
 import { buildOfficeProp, drawPaperLeagueMark } from './art-office.js';
 import { buildFire } from './art-fire.js';
+import { fanBearing, heightAt } from '/shared/golf-physics.js';
 
 /* ── procedural textures ─────────────────────────────────────────────────── */
 
@@ -165,6 +166,7 @@ const MAT_DEFS = {
   laminate: { paint: ['wood', '#e3d2b0', '120,90,50'], tile: 10 },
   metal: { color: 0x9aa4ae },
   chrome: { color: 0xdfe6ea },
+  fanBase: { color: 0x273b62 },
   brass: { color: 0xd4a94e },
   steelWall: { color: 0xb8c0c6 },
   steelDoor: { color: 0xcdd4d8 },
@@ -548,14 +550,13 @@ export function buildHoleArt(kit, hole) {
       const m = kit.mat(p.mat).clone();
       m.userData.tile = kit.mat(p.mat).userData.tile;
       m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
-      const mesh = new THREE.Mesh(heightfieldGeometry(p, m.userData.tile, cups), m);
+      const holes = cups.filter((k) => k.x > p.x0 && k.x < p.x0 + p.nx * p.cell && k.z > p.z0 && k.z < p.z0 + p.nz * p.cell && Math.abs(heightAt(p, k.x, k.z) - k.y) < 0.04);
+      const mesh = new THREE.Mesh(heightfieldGeometry(p, m.userData.tile, holes), m);
       mesh.receiveShadow = true;
       mesh.castShadow = false;
       group.add(mesh);
       // Level collars round any cups on this terrain (the cells there were left open).
-      for (const k of cups) {
-        const fx = (k.x - p.x0) / p.cell, fz = (k.z - p.z0) / p.cell;
-        if (fx < 0 || fz < 0 || fx > p.nx || fz > p.nz) continue;
+      for (const k of holes) {
         const ring = new THREE.Mesh(new THREE.RingGeometry(k.r, k.r + 1.05, 40, 1), m);
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(k.x, k.y, k.z);
@@ -1029,6 +1030,58 @@ function buildProp(kit, p, ctx) {
       for (let i = 0; i < 7; i += 1) { const sl = mesh(new THREE.BoxGeometry((o.w || 6) - 0.4, 0.12, 0.3), kit.mat('metal')); sl.position.set(0, -1 + i * 0.33, 0.1); sl.rotation.x = 0.5; sl.userData.noOutline = true; g.add(sl); }
       return g;
     }
+    case 'paperFan': {
+      const head = new THREE.Group();
+      head.rotation.y = fanBearing(o, 0);
+      g.userData.keepRotation = true;
+      g.userData.noOutline = true;
+      g.add(head);
+      const guard = kit.mat('ink');
+      const shell = kit.mat('fanBase');
+      const bladePaper = kit.toon({ color: 0xf4ba46 });
+      const housing = mesh(new THREE.CylinderGeometry(0.23, 0.24, 0.28, 12), shell);
+      housing.rotation.x = Math.PI / 2;
+      housing.position.z = -0.15;
+      head.add(housing);
+      for (const z of [-0.13, 0.24]) {
+        const rim = mesh(new THREE.TorusGeometry(0.52, 0.035, 6, 28), shell);
+        rim.position.z = z;
+        head.add(rim);
+      }
+      const blades = new THREE.Group();
+      head.add(blades);
+      for (let i = 0; i < 4; i += 1) {
+        const joint = new THREE.Group();
+        joint.rotation.z = i * Math.PI / 2;
+        const blade = mesh(new THREE.BoxGeometry(0.32, 0.155, 0.036), bladePaper);
+        blade.position.x = 0.28;
+        blade.rotation.z = 0.22;
+        joint.add(blade);
+        blades.add(joint);
+      }
+      const grille = mesh(new THREE.TorusGeometry(0.27, 0.014, 5, 24), guard);
+      grille.position.z = 0.24;
+      head.add(grille);
+      for (let i = 0; i < 6; i += 1) {
+        const bar = mesh(new THREE.CylinderGeometry(0.009, 0.009, 1, 5), guard);
+        bar.rotation.z = i * Math.PI / 6;
+        bar.position.z = 0.24;
+        head.add(bar);
+      }
+      const ribbons = [];
+      for (let i = 0; i < 5; i += 1) {
+        const length = 2.2 + (i % 3) * 0.43;
+        const ribbon = mesh(new THREE.PlaneGeometry(0.12, length, 1, 12), kit.toon({ color: [0xf85f69, 0xffcb58, 0x77d8db][i % 3], side: THREE.DoubleSide }));
+        ribbon.position.set((i - 2) * 0.17, 0.28 - Math.abs(i - 2) * 0.12, 0.25);
+        ribbon.userData.noShadow = true;
+        ribbon.userData.noOutline = true;
+        ribbon.frustumCulled = false;
+        head.add(ribbon);
+        ribbons.push({ ribbon, length });
+      }
+      ctx.animated.push({ kind: 'paperFan', head, blades, ribbons, fan: o });
+      return g;
+    }
     case 'streamers': {
       const ribbons = [];
       for (let i = 0; i < (o.count || 5); i += 1) {
@@ -1099,9 +1152,25 @@ function buildProp(kit, p, ctx) {
 }
 
 /** Per-frame decoration: flags, streamers, copier sheets, the globe, fading ink. */
-export function animateArt(animated, dt, time) {
+export function animateArt(animated, dt, time, windTime = time) {
   for (const a of animated) {
     if (a.kind === 'flag' && a.obj) a.obj.rotation.y = Math.sin(time * 2.1) * 0.35;
+    else if (a.kind === 'paperFan') {
+      a.head.rotation.y = fanBearing(a.fan, windTime);
+      a.blades.rotation.z = time * 20;
+      for (let i = 0; i < a.ribbons.length; i += 1) {
+        const { ribbon, length } = a.ribbons[i];
+        const vertices = ribbon.geometry.attributes.position;
+        for (let j = 0; j < vertices.count; j += 1) {
+          const u = Math.floor(j / 2) / 12;
+          const wave = time * 11 - u * 10 + i;
+          const x = (j % 2 ? 0.06 : -0.06) * (1 - 0.20 * u);
+          vertices.setXYZ(j, x + u * ((i - 2) * 0.12 + Math.sin(wave * 0.8) * 0.12), u * (0.37 + Math.sin(wave) * 0.24), u * length);
+        }
+        vertices.needsUpdate = true;
+        ribbon.geometry.computeVertexNormals();
+      }
+    }
     else if (a.kind === 'streamers') a.ribbons.forEach((r, i) => { r.rotation.x = Math.sin(time * 9 + i) * 0.5; r.position.y = -0.9 + i * 0.45 + Math.sin(time * 6 + i) * 0.05; });
     else if (a.kind === 'draft') a.arrows.forEach((r, i) => { r.material.opacity = 0.3 + 0.3 * (0.5 + 0.5 * Math.sin(time * 3 - i)); });
     else if (a.kind === 'spin') a.obj.rotation.y += dt * 0.3;
