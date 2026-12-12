@@ -161,6 +161,7 @@ export function createMotionSwing(opts = {}) {
   const o = {
     handed: opts.handed === 'left' ? 'left' : 'right',
     gentle: Boolean(opts.gentle),
+    adaptivePlane: Boolean(opts.adaptivePlane),
     club: opts.club || 'iron',
   };
   let cal = { bias: { x: 0, y: 0, z: 0 }, noise: 0, gravity: null, calibrated: false };
@@ -179,6 +180,7 @@ export function createMotionSwing(opts = {}) {
       off: { x: 0, y: 0 }, // integrated off-axis rotation in the forward pass
       releasedAt: null,
       lastBack: -1,
+      plane: null,
     };
   }
 
@@ -322,8 +324,20 @@ export function createMotionSwing(opts = {}) {
         const k = 1 - Math.exp(-dtMs / cfg.tauMs);
         s.f = { x: s.f.x + (sc.x - s.f.x) * k, y: s.f.y + (sc.y - s.f.y) * k, z: s.f.z + (sc.z - s.f.z) * k };
       }
+      if (o.adaptivePlane && s.ready && !s.plane) {
+        const across = Math.hypot(s.f.x, s.f.y);
+        if (across > 24 && across > Math.abs(s.f.z) * 1.45) {
+          s.plane = { x: s.f.x / across, y: s.f.y / across };
+          s.theta = 0;
+          s.thetaPrevF = 0;
+        } else if (Math.abs(s.f.z) > 24) {
+          s.plane = { x: 0, y: 0 };
+        }
+      }
+      const alternate = s.plane && (s.plane.x !== 0 || s.plane.y !== 0);
+      const rate = alternate ? s.f.x * s.plane.x + s.f.y * s.plane.y : s.f.z;
       const db = deadband();
-      const wz = Math.abs(s.f.z) < db ? 0 : s.f.z;
+      const wz = Math.abs(rate) < db ? 0 : rate;
       const thPrev = s.theta;
       s.theta += 0.5 * (s.thetaPrevF + wz) * dt;   // trapezoid
       s.thetaPrevF = wz;
@@ -331,12 +345,12 @@ export function createMotionSwing(opts = {}) {
 
       // Off-axis rotation counts from the top of the backswing (reset at each new peak).
       if (s.phase === 'back' || s.phase === 'down') {
-        s.off.x += s.f.x * dt;
-        s.off.y += s.f.y * dt;
+        s.off.x += (alternate ? s.f.z : s.f.x) * dt;
+        s.off.y += (alternate ? -s.f.x * s.plane.y + s.f.y * s.plane.x : s.f.y) * dt;
       }
 
       if (s.phase === 'address') {
-        if (Math.abs(s.f.z) > stillRate()) s.stillSince = null;
+        if (Math.abs(rate) > stillRate()) s.stillSince = null;
         else if (s.stillSince === null) s.stillSince = t;
         if (!s.ready && s.stillSince !== null && t - s.stillSince >= cfg.addressMs) s.ready = true;
         if (s.theta < -Math.max(cfg.wrongWayDeg * scale(), 3 * minBack())) {
@@ -357,7 +371,7 @@ export function createMotionSwing(opts = {}) {
       if (s.phase === 'back') {
         if (s.theta > s.peak) { s.peak = s.theta; s.peakT = t; s.off = { x: 0, y: 0 }; }
         const startAt = Math.max(cfg.forwardStartDeg * scale(), cfg.forwardStartShare * s.peak);
-        if (s.peak - s.theta >= startAt && s.f.z < -minForwardRate()) {
+        if (s.peak - s.theta >= startAt && rate < -minForwardRate()) {
           // Gate: a real backswing builds for a while; a shake flicks.
           const built = s.peakT - (s.backStartT ?? s.armedAt);
           if (built < cfg.minBackMs) {

@@ -1746,3 +1746,11 @@ body.kaleido-open { overflow: hidden; }
   .hockey-hud .hudRow .sep { font-size: 8px; }
   .hockey-hud { top: 9px; }
 }
+
+#phone-pairing { scroll-margin-top: 6rem; }
+#view-lobby .hero .lede { max-width: 48ch; }
+#view-lobby .hero-actions { gap: .65rem; }
+#view-lobby .hero-actions .btn { min-height: 46px; }
+#view-lobby .hero-actions .btn:focus-visible,
+#phone-pairing a:focus-visible { outline: 3px solid #ffbf47; outline-offset: 4px; }
+#view-lobby .hero > a.btn { display: inline-flex; align-items: center; margin-top: 1rem; text-decoration: none; }

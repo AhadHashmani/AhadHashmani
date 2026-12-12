@@ -356,7 +356,7 @@ $('look-next').addEventListener('click', () => {
 
 /* ── 2 · input setup ─────────────────────────────────────────────────────── */
 const sensors = createSensors();
-const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle });
+const motion = createMotionSwing({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, adaptivePlane: true, config: { fullBack: 112, fullBackPutter: 48 } });
 
 const SETUP_TITLES = {
   choose: ['How do you want to ', 'swing', '?'], probe: ['Checking ', 'motion', ''], 'motion-fail': ['Motion ', 'unavailable', ''],

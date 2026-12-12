@@ -2713,3 +2713,10 @@ section {
 .panel.play .gauge { width: min(44cqw, 170px, 19cqh); }
 .panel.play .sstage { gap: 6px; }
 .panel.serve .howto { color: inherit; opacity: 0.42; }
+
+.bowl-curve { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.bowl-curve button {
+  min-height: 44px; padding: 6px 10px; border: 2px solid currentColor;
+  border-radius: 10px; background: #fff9e9; color: #261c42; font: inherit;
+}
+.bowl-curve button[aria-pressed="true"] { background: #332353; color: white; }

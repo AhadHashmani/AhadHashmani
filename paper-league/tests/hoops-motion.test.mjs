@@ -193,3 +193,12 @@ test('recalibration forgets the old grip, starts in READY and accepts a fresh ph
   const fresh = feed(motion, 120, { beta: 76 });
   assert.ok(fresh, 'a restarted phone clock is not rejected');
 });
+
+test('a hard linear bump during a lift does not release without wrist rotation', () => {
+  const motion = calibrated();
+  feed(motion, 1000, { beta: 35, accel: 15.4, dx: 2 });
+  assert.ok(feed(motion, 1050, { beta: 35, accel: 15.4, dx: 2 }).grab);
+  assert.ok(feed(motion, 1100, { beta: 59 }).lift);
+  assert.equal(feed(motion, 1520, { beta: 62, accel: 35, rate: 0 }).release, undefined);
+  assert.ok(feed(motion, 1540, { beta: 62, rate: 280 }).release);
+});

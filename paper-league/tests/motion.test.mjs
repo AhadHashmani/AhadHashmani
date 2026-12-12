@@ -137,3 +137,11 @@ test('the swing shape names the shot, and an armed shot wins', () => {
   assert.equal(shotFromGesture({ peak: 400, lateral: 0.9, lift: 0 }), 'flat');
   assert.equal(shotFromGesture({ peak: 700, lateral: 0.5, lift: 30 }, 'lob'), 'lob');
 });
+
+test('tennis directional gate rejects back-and-forth fidgeting', () => {
+  const detector = new SwingDetector({ onThreshold: 235, offThreshold: 85, minTravel: 32, minDirectional: 29, minCoherence: 0.82 });
+  for (let i = 0; i < 12; i++) assert.equal(detector.update({ yaw: i % 2 ? -330 : 330 }, 0.01, i * 10), null);
+  assert.equal(detector.update({}, 0.01, 120), null);
+  for (let i = 0; i < 12; i++) detector.update({ yaw: 330 }, 0.01, 200 + i * 10);
+  assert.ok(detector.update({}, 0.01, 320)?.sweep > 29);
+});

@@ -343,6 +343,13 @@ const gripBall = h(
 );
 const gripWrap = h('div', { class: 'grip-wrap' }, h('div', { class: 'grip-meter' }), gripBall);
 const bowlShot = h('div', { class: 'shotline' }, '');
+let curveAssist = 0;
+const curveButtons = [1, 0, -1].map((direction, i) =>
+  h('button', { type: 'button', 'aria-pressed': String(direction === 0) }, ['Hook left', 'Motion curve', 'Hook right'][i]));
+curveButtons.forEach((button, i) => button.addEventListener('click', () => {
+  curveAssist = 1 - i;
+  curveButtons.forEach((item, j) => item.setAttribute('aria-pressed', String(i === j)));
+}));
 // pause: up in a corner, where a thumb sliding off the grip mid-throw can't reach
 const bowlHome = pauseBtn('bhome');
 bowlHome.dataset.lock = '';
@@ -351,6 +358,7 @@ const bowlPanel = h(
   { class: 'panel bowl' },
   panelTop(bowlHome, bowlTitle, bowlHint),
   h('div', { class: 'sstage' }, bowlTv, gripWrap, bowlShot),
+  h('div', { class: 'bowl-curve', role: 'group', 'aria-label': 'Bowling curve assist' }, ...curveButtons),
   h(
     'div',
     { class: 'bowl-row' },
@@ -1762,6 +1770,7 @@ function throwBall(released = performance.now()) {
   // tell the TV at once; the measurement takes a moment
   link.send({ type: 'grip', down: false, lat });
   const r = touch ? swipeThrow(gripPts) : bowl.release(performance.now());
+  r.spin = Math.max(-1, Math.min(1, r.spin + curveAssist * 0.48));
   bowl.cancel();
   link.send({ type: 'bowl', speed: +r.speed.toFixed(2), angle: +r.angle.toFixed(3), spin: +r.spin.toFixed(2), lat, touch, age: Math.round(Math.max(0, performance.now() - released)) });
   showThrow(r);

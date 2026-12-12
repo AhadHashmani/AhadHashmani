@@ -175,7 +175,7 @@ export class TennisGame {
 
   readerFor(slot) {
     if (!this.readers) this.readers = new Map();
-    if (!this.readers.has(slot)) this.readers.set(slot, new MotionReader());
+    if (!this.readers.has(slot)) this.readers.set(slot, new MotionReader({ onThreshold: 235, offThreshold: 85, minTravel: 32, minDirectional: 29, minCoherence: 0.82, maxMs: 420 }));
     return this.readers.get(slot);
   }
 

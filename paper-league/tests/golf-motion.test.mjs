@@ -325,3 +325,17 @@ test('swinging forward first (no backswing) never commits', () => {
   const { commit } = run(stream(p));
   assert.equal(commit, undefined);
 });
+
+test('adaptive swing plane supports a wrist swing about the phone side axis', () => {
+  const motion = createMotionSwing({ adaptivePlane: true });
+  assert.ok(motion.calibrate(still()).ok);
+  motion.arm(999);
+  const readings = stream(swingProfile({ peak: 100 }));
+  const events = readings.flatMap((sample) => motion.sample({
+    ...sample,
+    rotationRate: { alpha: BIAS.z, beta: sample.rotationRate.alpha - BIAS.z + BIAS.x, gamma: BIAS.y },
+  }));
+  const commits = events.filter((event) => event.type === 'commit');
+  assert.equal(commits.length, 1);
+  assert.ok(commits[0].peakDeg > 90);
+});
