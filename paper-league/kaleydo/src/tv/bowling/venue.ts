@@ -344,7 +344,7 @@ function fasciaTexture(width: number, height: number) {
     x.fillStyle = '#1b1a36';
     for (let i = 0; i <= LANES.length; i++) x.fillRect(px(-BANK + i * P) - 5, band, 10, H - band);
     // title band: rainbow letters and little stars
-    const title = 'KALEYDO LANES';
+    const title = 'PAPER LANES';
     x.font = `700 ${Math.round(band * 0.78)}px Fredoka, 'Arial Rounded MT Bold', system-ui, sans-serif`;
     x.textBaseline = 'middle';
     x.textAlign = 'left';

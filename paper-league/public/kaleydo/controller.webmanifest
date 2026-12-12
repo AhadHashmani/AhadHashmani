@@ -1,7 +1,7 @@
 {
-  "name": "Kaleydo World Remote",
-  "short_name": "Kaleydo",
-  "description": "Your phone is the remote for Kaleydo World on your Mac.",
+  "name": "Paper League Remote",
+  "short_name": "Paper League",
+  "description": "Your phone is the remote for Paper League on the big screen.",
   "id": "/controller.html",
   "start_url": "/controller.html",
   "scope": "/",

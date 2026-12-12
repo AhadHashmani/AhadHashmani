@@ -385,13 +385,14 @@ export class Flow {
     // the intro video plays alongside priming; automated runs (and reduced motion)
     // skip straight to the finished lockup unless ?intro=1 asks for the video
     const skipIntro =
+      true || // the branded intro video is not shown in Paper League
       matchMedia('(prefers-reduced-motion: reduce)').matches ||
       (navigator.webdriver === true && !new URLSearchParams(location.search).has('intro'));
     const status = h('div', { class: 'boot-txt' });
     const el = h('div', { class: 'boot' });
     let video: HTMLVideoElement | null = null;
     if (skipIntro) {
-      el.append(h('img', { class: 'boot-intro', src: '/brand/lockup.png', alt: '' }));
+      el.append(h('div', { class: 'boot-intro wordmark' }, h('b', null, 'Paper'), h('em', null, 'League')));
     } else {
       video = h('video', {
         class: 'boot-intro',
@@ -615,7 +616,7 @@ export class Flow {
     const el = h(
       'div',
       { class: 'screen title' },
-      h('img', { class: 'lockup', src: '/brand/lockup.png', alt: 'Kaleydo World' }),
+      h('div', { class: 'lockup wordmark' }, h('b', null, 'Paper'), h('em', null, 'League')),
       h('div', { class: 'press' }, 'Click or press any key — or swing a remote'),
       this.join.el,
     );
@@ -746,7 +747,7 @@ export class Flow {
   /** The Kaleydo toggle on every setup screen: big moments shatter the world into the next one. */
   private kaleidoRow(onChange?: () => void) {
     const S = this.settings;
-    return this.featureTile('kal', h('i', { class: 'kgem' }), 'Kaleydo mode', 'Big moments shatter the world into the next one', () => S.kaleido, (on) => (S.kaleido = on), onChange);
+    return this.featureTile('kal', h('i', { class: 'kgem' }), 'Shatter mode', 'Big moments shatter the world into the next one', () => S.kaleido, (on) => (S.kaleido = on), onChange);
   }
 
   /** The sports on the home screen: what each is and how it plays. */
@@ -821,7 +822,7 @@ export class Flow {
     const el = h(
       'div',
       { class: 'screen home' },
-      h('img', { class: 'mini-logo', src: '/brand/lockup-small.png', alt: 'Kaleydo World' }),
+      h('div', { class: 'mini-logo wordmark' }, h('b', null, 'Paper'), h('em', null, 'League')),
       h('div', { class: 'hbottom' }, online, h('div', { class: 'scards' }, ...cards)),
       this.join.el,
     );
@@ -1372,7 +1373,7 @@ export class Flow {
           tip('🌀', 'Spin', 'Brush upward for topspin (dips and kicks). Chop downward for slice. A soft upward swing lobs; a soft chop drops it short.'),
           tip('🎾', 'Serving', 'Lift your phone (or tap) to toss, then swing as the ball peaks. Perfect timing = a rocket serve.'),
           tip('✦', 'Powerups', 'A perfect hit or a long rally drops a powerup: Fan, Magnet, Feather or Stamp. It fires at once, so keep your eyes on the ball.'),
-          tip('◆', 'Kaleydo Rally', 'Long rallies build the music. Hit PERFECT shots and the whole world shatters into the next one.'),
+          tip('◆', 'Shatter Rally', 'Long rallies build the music. Hit PERFECT shots and the whole world shatters into the next one.'),
         ],
         keys: kbd('No phone? Flick the mouse to swing (up = topspin, down = slice) · ', ['Space'], ' toss & swing · ', ['J'], ' ', ['K'], ' ', ['L'], ' flat / topspin / slice · ', ['Esc'], ' pause'),
       },
@@ -1488,7 +1489,7 @@ export class Flow {
     // (a quick match: Play again with the same opponent, or Leave)
     const mmHost = this.mm?.role === 'host' && this.mm.phase === 'play';
     const again = h('div', { class: 'item' }, h('div', { class: 'txt' }, h('span', null, mmHost ? 'Play again' : 'Rematch')));
-    const other = h('div', { class: 'item' }, h('div', { class: 'txt' }, h('span', null, this.mode === 'kaleido' ? 'New Kaleydo Rally' : 'Another world')));
+    const other = h('div', { class: 'item' }, h('div', { class: 'txt' }, h('span', null, this.mode === 'kaleido' ? 'New Shatter Rally' : 'Another world')));
     const menu = h('div', { class: 'item' }, h('div', { class: 'txt' }, h('span', null, mmHost ? 'Leave' : 'Main menu')));
     const nav = new Nav(
       mmHost
@@ -1921,7 +1922,7 @@ export class Flow {
       cpuRow.v.textContent = cpuLevels[cpu].label;
       pitchRow.v.textContent = pitchers[pi].label;
       countRow.v.textContent = `${counts[ci]} each`;
-      worldRow.v.textContent = this.settings.kaleido ? 'Random — Kaleydo picks' : WORLDS[wi].name;
+      worldRow.v.textContent = this.settings.kaleido ? 'Random — the game picks' : WORLDS[wi].name;
     };
     const cycle = (d: number) => {
       wi = (wi + d + WORLDS.length) % WORLDS.length;
@@ -2209,7 +2210,7 @@ export class Flow {
       const names = this.app.input.activeSeats.map((st) => st.name);
       who.textContent = names.length ? `Archers: ${names.join(', ')}` : 'Archer: Player 1';
       cpuRow.v.textContent = cpuLevels[cpu].label;
-      worldRow.v.textContent = this.settings.kaleido ? 'Random — Kaleydo picks' : WORLDS[wi].name;
+      worldRow.v.textContent = this.settings.kaleido ? 'Random — the game picks' : WORLDS[wi].name;
     };
     const cycle = (d: number) => {
       wi = (wi + d + WORLDS.length) % WORLDS.length;
@@ -2441,7 +2442,7 @@ export class Flow {
     const go = h('div', { class: 'row go' }, 'Fight!');
     const refresh = () => {
       oppRow.v.textContent = opp[oi].label;
-      worldRow.v.textContent = this.settings.kaleido ? 'Random — Kaleydo picks' : WORLDS[wi].name;
+      worldRow.v.textContent = this.settings.kaleido ? 'Random — the game picks' : WORLDS[wi].name;
     };
     const cycle = (d: number) => {
       wi = (wi + d + WORLDS.length) % WORLDS.length;
@@ -2697,7 +2698,7 @@ export class Flow {
       const names = this.app.input.activeSeats.map((st) => st.name);
       who.textContent = names.length ? `Bowlers: ${names.join(', ')}` : 'Bowler: Player 1';
       cpuRow.v.textContent = cpuLevels[cpu].label;
-      worldRow.v.textContent = this.settings.kaleido ? 'Random — Kaleydo picks' : WORLDS[wi].name;
+      worldRow.v.textContent = this.settings.kaleido ? 'Random — the game picks' : WORLDS[wi].name;
     };
     const cycle = (d: number) => {
       wi = (wi + d + WORLDS.length) % WORLDS.length;
@@ -3399,7 +3400,7 @@ export class Flow {
     const w = this.app.stage.current as unknown as { setScoreboard?: (n: [string, string], g: [string, string], p: [string, string]) => void };
     if (!w?.setScoreboard) return;
     if (!m || this.app.attract) {
-      w.setScoreboard(['KALEYDO', 'WORLD'], ['', ''], ['', '']);
+      w.setScoreboard(['PAPER', 'LEAGUE'], ['', ''], ['', '']);
       return;
     }
     w.setScoreboard([this.teams[0].name, this.teams[1].name], [String(m.score.games[0]), String(m.score.games[1])], [m.score.pointText(0), m.score.pointText(1)]);
@@ -3629,7 +3630,7 @@ export class Flow {
 
   /** hand the link on to a laptop: the share sheet (AirDrop, Messages, email), or else copy it */
   private phoneSend(el: HTMLElement, label: string) {
-    const data = { title: 'Kaleydo World', text: 'Play Kaleydo World on your laptop — your phone becomes the racket.', url: SITE_URL };
+    const data = { title: 'Paper League', text: 'Play Paper League on your laptop — your phone becomes the racket.', url: SITE_URL };
     if (typeof navigator.share === 'function')
       navigator.share(data).catch((err: unknown) => {
         if ((err as Error)?.name !== 'AbortError') void this.phoneCopyTo(el, label);

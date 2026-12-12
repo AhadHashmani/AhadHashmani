@@ -224,29 +224,18 @@ function wrapAngle(a) {
 }
 
 /**
- * The three legs of a lap. Every kart race is one lap of tarmac, one of sky and
- * one of water: the road climbs a ramp, the kart folds into a glider, the
- * glider splashes down and folds into a boat, and the harbour brings you back to
- * the grid.
+ * The two legs of a lap: the grid launches as a paper glider, it splashes
+ * down and folds into a boat, and the harbour brings you back to the line,
+ * where the boat folds back into a glider for the next lap.
  */
 export const LEGS = [
-  {
-    id: 'road',
-    label: 'Kart',
-    tag: 'KART',
-    icon: '▰',
-    from: 0,
-    to: built.length * 0.5,
-    color: '#e4572e',
-    blurb: 'tyres down · drift the esses',
-  },
   {
     id: 'air',
     label: 'Glider',
     tag: 'FLY',
     icon: '︿',
-    from: built.length * 0.5,
-    to: built.length * 0.72,
+    from: 0,
+    to: built.length * 0.55,
     color: '#3f8fc4',
     blurb: 'wings out · thread the rings',
   },
@@ -255,7 +244,7 @@ export const LEGS = [
     label: 'Boat',
     tag: 'SAIL',
     icon: '⛵',
-    from: built.length * 0.72,
+    from: built.length * 0.55,
     to: built.length,
     color: '#2f8f8a',
     blurb: 'sail trimmed · catch the gusts',

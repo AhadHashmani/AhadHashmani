@@ -59,6 +59,7 @@ const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter
 export const FRIENDS = [
   {
     slug: 'pip-the-fox',
+    gear: '#3fa7d6',
     sport: 'tennis',
     animal: 'fox',
     name: 'Pip the Fox',
@@ -71,6 +72,7 @@ export const FRIENDS = [
   },
   {
     slug: 'waddles-the-penguin',
+    gear: '#e4572e',
     sport: 'bowling',
     animal: 'penguin',
     name: 'Waddles the Penguin',
@@ -83,6 +85,7 @@ export const FRIENDS = [
   },
   {
     slug: 'stilts-the-crane',
+    gear: '#8a5a3b',
     sport: 'archery',
     animal: 'crane',
     name: 'Stilts the Crane',
@@ -95,6 +98,7 @@ export const FRIENDS = [
   },
   {
     slug: 'hops-the-rabbit',
+    gear: '#e63946',
     sport: 'duel',
     animal: 'rabbit',
     name: 'Hops the Rabbit',
@@ -107,6 +111,7 @@ export const FRIENDS = [
   },
   {
     slug: 'bruno-the-bear',
+    gear: '#2a6fdb',
     sport: 'baseball',
     animal: 'bear',
     name: 'Bruno the Bear',
@@ -144,7 +149,62 @@ function kit(friend) {
     belly: make(`${friend.name} Belly`, friend.belly),
     ink: make(`${friend.name} Ink`, friend.ink, 0.8),
     accent: make(`${friend.name} Accent`, friend.accent),
+    white: make(`${friend.name} Eye White`, '#fffdf6', 0.55),
+    shine: make(`${friend.name} Eye Shine`, '#ffffff', 0.2),
+    blush: make(`${friend.name} Blush`, friend.blush || '#ff9aa8', 0.9),
+    gear: make(`${friend.name} Gear`, friend.gear || friend.accent, 0.7),
   };
+}
+
+/**
+ * A folded-paper solid: a low-poly sphere squashed to `size`, flat shaded so
+ * every facet reads as a crease. Rounder than a box, still clearly paper.
+ */
+function facet(parent, name, size, at, mat, { seg = [7, 5], rot = [0, 0, 0] } = {}) {
+  const geo = new THREE.SphereGeometry(0.5, seg[0], seg[1]);
+  geo.scale(size[0], size[1], size[2]);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = name;
+  mesh.position.set(at[0], at[1], at[2]);
+  mesh.rotation.set(rot[0], rot[1], rot[2]);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+/** A tapered folded limb: a six-sided prism, wider at the top. */
+function limb(parent, name, top, bottom, length, at, mat, rot = [0, 0, 0]) {
+  const geo = new THREE.CylinderGeometry(top, bottom, length, 6, 1);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = name;
+  mesh.position.set(at[0], at[1], at[2]);
+  mesh.rotation.set(rot[0], rot[1], rot[2]);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+/** Big cartoon eyes: a paper white, an ink pupil and a catch-light. */
+function eyes(head, mats, { x = 0.075, y = 0.04, z = 0.14, r = 0.05 } = {}) {
+  for (const s of [-1, 1]) {
+    const side = s < 0 ? 'L' : 'R';
+    facet(head, `EyeWhite${side}`, [r * 2, r * 2.3, r * 0.9], [s * x, y, z], mats.white, { seg: [10, 8] });
+    const pupil = facet(head, `Eye${side}`, [r * 1.15, r * 1.45, r * 0.6], [s * x * 0.96, y - r * 0.12, z + r * 0.4], mats.ink, { seg: [10, 8] });
+    facet(head, `EyeShine${side}`, [r * 0.42, r * 0.42, r * 0.3], [s * x * 0.9 + r * 0.22, y + r * 0.35, z + r * 0.68], mats.shine, { seg: [6, 4] });
+    // a little cut-paper brow and a blush dot under each eye
+    card(head, `Brow${side}`, [r * 1.6, r * 0.32, 0.012], [s * x, y + r * 1.55, z + 0.004], mats, { front: 'ink', side: 'ink', rot: [0, 0, s * -0.18] });
+    facet(head, `Cheek${side}`, [r * 1.1, r * 0.6, 0.02], [s * (x + r * 0.9), y - r * 1.5, z - 0.01], mats.blush, { seg: [8, 4] });
+    pupil.userData.eye = true;
+  }
+}
+
+/** Mitten paws: a rounded fold with three toe beans. */
+function paw(parent, name, at, mats, mat = 'shade', toe = 'belly') {
+  const p = facet(parent, name, [0.13, 0.11, 0.13], at, mats[mat], { seg: [8, 5] });
+  for (const t of [-1, 0, 1]) {
+    facet(p, `${name}Toe${t + 1}`, [0.032, 0.022, 0.02], [t * 0.032, -0.01, 0.06], mats[toe], { seg: [6, 4] });
+  }
+  return p;
 }
 
 /** A cut card: a flat-shaded box, front/back in one paper, sides in the crease. */
@@ -192,73 +252,122 @@ function buildFriend(friend) {
   root.userData = { slug: friend.slug, sport: friend.sport, animal: friend.animal, name: friend.name };
 
   const body = joint(root, 'Body', 0, 0.46, 0);
-  // a paper body: a broad chest that tapers into the hips
-  card(body, 'Chest', [0.36, 0.42, 0.28], [0, 0.1, 0], mats);
-  card(body, 'Belly', [0.22, 0.3, 0.06], [0, 0.02, 0.15], mats, { front: 'belly', side: 'belly' });
-  card(body, 'Hips', [0.3, 0.16, 0.24], [0, -0.19, 0], mats, { front: 'shade', side: 'shade' });
+  // a folded-paper body: a rounded chest over a pear-shaped belly and hips
+  facet(body, 'Chest', [0.4, 0.44, 0.32], [0, 0.08, 0], mats.main, { seg: [8, 6] });
+  facet(body, 'Belly', [0.26, 0.32, 0.08], [0, 0.02, 0.14], mats.belly, { seg: [8, 6] });
+  facet(body, 'Hips', [0.34, 0.2, 0.28], [0, -0.15, 0], mats.shade, { seg: [8, 4] });
+  // a centre crease down the chest, like the sheet was folded in half
+  card(body, 'Crease', [0.006, 0.3, 0.01], [0, 0.06, 0.172], mats, { front: 'shade', side: 'shade' });
 
-  const head = joint(body, 'Head', 0, 0.32, 0);
-  card(head, 'Face', [0.3, 0.28, 0.28], [0, 0.02, 0], mats);
-  card(head, 'Muzzle', [0.16, 0.12, 0.12], [0, -0.06, 0.17], mats, { front: 'belly', side: 'belly' });
-  for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), mats.ink);
-    eye.name = s < 0 ? 'EyeL' : 'EyeR';
-    eye.position.set(s * 0.075, 0.04, 0.145);
-    head.add(eye);
-  }
+  const head = joint(body, 'Head', 0, 0.34, 0);
+  facet(head, 'Face', [0.36, 0.32, 0.32], [0, 0.03, 0], mats.main, { seg: [9, 7] });
+  facet(head, 'Muzzle', [0.18, 0.12, 0.12], [0, -0.05, 0.14], mats.belly, { seg: [8, 5] });
+  facet(head, 'Nose', [0.05, 0.035, 0.035], [0, -0.025, 0.205], mats.ink, { seg: [6, 4] });
+  card(head, 'Mouth', [0.05, 0.008, 0.01], [0, -0.085, 0.198], mats, { front: 'ink', side: 'ink' });
+  eyes(head, mats, { x: 0.085, y: 0.055, z: 0.135, r: 0.042 });
 
   const tail = joint(body, 'Tail', 0, -0.08, -0.16);
-  const armL = joint(body, 'ArmL', -0.2, 0.16, 0);
-  const armR = joint(body, 'ArmR', 0.2, 0.16, 0);
+  const armL = joint(body, 'ArmL', -0.21, 0.16, 0);
+  const armR = joint(body, 'ArmR', 0.21, 0.16, 0);
   const legL = joint(root, 'LegL', -0.1, 0.26, 0);
   const legR = joint(root, 'LegR', 0.1, 0.26, 0);
-  card(armL, 'ArmLPaw', [0.1, 0.3, 0.12], [0, -0.2, 0], mats, { front: 'shade', side: 'shade' });
-  card(armR, 'ArmRPaw', [0.1, 0.3, 0.12], [0, -0.2, 0], mats, { front: 'shade', side: 'shade' });
-  card(legL, 'LegLPaw', [0.12, 0.26, 0.16], [0, -0.13, 0], mats, { front: 'shade', side: 'shade' });
-  card(legR, 'LegRPaw', [0.12, 0.26, 0.16], [0, -0.13, 0], mats, { front: 'shade', side: 'shade' });
+  for (const [arm, side] of [[armL, 'L'], [armR, 'R']]) {
+    limb(arm, `Arm${side}Sleeve`, 0.055, 0.045, 0.22, [0, -0.11, 0], mats.main);
+    paw(arm, `Arm${side}Paw`, [0, -0.25, 0.01], mats, 'shade', 'belly');
+  }
+  for (const [leg, side] of [[legL, 'L'], [legR, 'R']]) {
+    limb(leg, `Leg${side}Shin`, 0.065, 0.055, 0.2, [0, -0.09, 0], mats.shade);
+    facet(leg, `Leg${side}Foot`, [0.14, 0.08, 0.2], [0, -0.22, 0.04], mats.shade, { seg: [8, 4] });
+    for (const t of [-1, 0, 1]) {
+      facet(leg, `Leg${side}Toe${t + 1}`, [0.035, 0.03, 0.03], [t * 0.035, -0.23, 0.13], mats.belly, { seg: [6, 4] });
+    }
+  }
 
   // ── the animal's own folded extras ────────────────────────────────────
   if (friend.animal === 'fox') {
     for (const s of [-1, 1]) {
-      fold(head, s < 0 ? 'EarL' : 'EarR', 0.09, 0.22, [s * 0.1, 0.19, 0], mats.main, [0, 0, s * -0.18]);
+      const side = s < 0 ? 'L' : 'R';
+      fold(head, `Ear${side}`, 0.1, 0.24, [s * 0.11, 0.22, -0.02], mats.main, [0, 0, s * -0.22]);
+      fold(head, `InnerEar${side}`, 0.055, 0.15, [s * 0.11, 0.2, 0.02], mats.belly, [0, 0, s * -0.22]);
+      fold(head, `EarTip${side}`, 0.04, 0.07, [s * 0.135, 0.32, -0.02], mats.ink, [0, 0, s * -0.22]);
+      // cheek ruff: two cream folds flaring out below the eyes
+      fold(head, `Ruff${side}`, 0.06, 0.14, [s * 0.17, -0.06, 0.06], mats.belly, [0, 0, s * 1.9]);
     }
-    card(tail, 'Brush', [0.16, 0.5, 0.16], [0, 0.12, -0.1], mats, { front: 'shade', side: 'shade', rot: [0.5, 0, 0] });
-    card(tail, 'Tip', [0.12, 0.14, 0.12], [0, 0.36, -0.24], mats, { front: 'belly', side: 'belly' });
+    fold(body, 'ChestRuff', 0.12, 0.16, [0, 0.2, 0.15], mats.belly, [Math.PI, 0, 0]);
+    // a three-fold brush tail, getting fuller, with a white tip
+    facet(tail, 'Brush', [0.16, 0.34, 0.16], [0, 0.08, -0.1], mats.main, { seg: [7, 5], rot: [0.6, 0, 0] });
+    facet(tail, 'BrushMid', [0.2, 0.26, 0.2], [0, 0.26, -0.22], mats.shade, { seg: [7, 5], rot: [0.4, 0, 0] });
+    facet(tail, 'Tip', [0.16, 0.18, 0.16], [0, 0.42, -0.28], mats.belly, { seg: [7, 5] });
+    // tennis gear: a sweatband on the racket arm and a visor
+    limb(armR, 'Sweatband', 0.06, 0.06, 0.05, [0, -0.18, 0], mats.gear);
+    facet(head, 'Visor', [0.3, 0.03, 0.16], [0, 0.16, 0.12], mats.gear, { seg: [8, 3] });
   } else if (friend.animal === 'penguin') {
-    card(body, 'Bib', [0.26, 0.4, 0.05], [0, 0.12, 0.15], mats, { front: 'belly', side: 'belly' });
+    facet(body, 'Bib', [0.3, 0.44, 0.1], [0, 0.06, 0.13], mats.belly, { seg: [8, 6] });
+    facet(head, 'Mask', [0.24, 0.2, 0.06], [0, 0.03, 0.14], mats.belly, { seg: [8, 5] });
     for (const s of [-1, 1]) {
-      card(s < 0 ? armL : armR, 'Flipper', [0.06, 0.3, 0.2], [s * 0.02, -0.16, 0], mats, { front: 'main', side: 'shade' });
+      const side = s < 0 ? 'L' : 'R';
+      facet(s < 0 ? armL : armR, 'Flipper', [0.07, 0.34, 0.2], [s * 0.03, -0.16, 0], mats.main, { seg: [6, 5], rot: [0, 0, s * 0.18] });
+      facet(s < 0 ? legL : legR, 'WebFoot', [0.18, 0.05, 0.24], [s * 0.02, -0.25, 0.06], mats.accent, { seg: [6, 3] });
+      // a little crest tuft above each eye
+      fold(head, `Tuft${side}`, 0.025, 0.08, [s * 0.11, 0.17, 0.08], mats.accent, [0.3, 0, s * -0.6]);
     }
-    fold(head, 'Beak', 0.06, 0.14, [0, -0.05, 0.2], mats.accent, [Math.PI / 2, 0, 0]);
-    for (const s of [-1, 1]) {
-      card(s < 0 ? legL : legR, 'WebFoot', [0.16, 0.05, 0.22], [s * 0.02, -0.3, 0.05], mats, { front: 'accent', side: 'accent' });
-    }
+    fold(head, 'Beak', 0.06, 0.14, [0, -0.04, 0.22], mats.accent, [Math.PI / 2, 0, 0]);
+    fold(head, 'BeakLower', 0.045, 0.1, [0, -0.07, 0.2], mats.shade, [Math.PI / 2, 0, 0]);
+    // bowling gear: a striped bowler's collar and a wrist guard
+    limb(body, 'Collar', 0.15, 0.17, 0.05, [0, 0.28, 0], mats.gear);
+    limb(armR, 'WristGuard', 0.05, 0.05, 0.08, [0, -0.24, 0], mats.gear);
   } else if (friend.animal === 'crane') {
-    card(body, 'Neck', [0.1, 0.3, 0.1], [0, 0.42, 0.02], mats, { front: 'main', side: 'shade' });
-    card(head, 'Crown', [0.1, 0.06, 0.1], [0, 0.16, 0], mats, { front: 'accent', side: 'accent' });
-    fold(head, 'BeakLong', 0.035, 0.26, [0, 0.0, 0.2], mats.accent, [Math.PI / 2, 0, 0]);
+    limb(body, 'Neck', 0.04, 0.06, 0.3, [0, 0.36, 0.03], mats.main);
+    limb(body, 'NeckRing', 0.05, 0.05, 0.03, [0, 0.27, 0.03], mats.ink);
+    facet(head, 'Crown', [0.12, 0.06, 0.12], [0, 0.18, 0], mats.accent, { seg: [6, 3] });
+    fold(head, 'BeakLong', 0.035, 0.28, [0, -0.02, 0.27], mats.accent, [Math.PI / 2, 0, 0]);
     for (const s of [-1, 1]) {
-      card(s < 0 ? armL : armR, 'Wing', [0.06, 0.34, 0.24], [s * 0.02, -0.16, 0.02], mats, { front: 'ink', side: 'ink' });
-      card(s < 0 ? legL : legR, 'Stilt', [0.04, 0.34, 0.04], [s * 0.02, -0.14, 0], mats, { front: 'accent', side: 'accent' });
+      const wing = s < 0 ? armL : armR;
+      // three layered feather cards, the last tipped in ink
+      card(wing, 'Wing', [0.05, 0.34, 0.26], [s * 0.03, -0.14, 0.0], mats, { front: 'main', side: 'shade', rot: [0, 0, s * 0.1] });
+      card(wing, 'WingMid', [0.04, 0.28, 0.2], [s * 0.05, -0.2, -0.06], mats, { front: 'shade', side: 'shade', rot: [0, 0, s * 0.16] });
+      card(wing, 'WingTip', [0.035, 0.16, 0.16], [s * 0.07, -0.3, -0.1], mats, { front: 'ink', side: 'ink', rot: [0, 0, s * 0.2] });
+      limb(s < 0 ? legL : legR, 'Stilt', 0.02, 0.018, 0.34, [0, -0.12, 0], mats.accent);
     }
+    for (const t of [-1, 0, 1]) {
+      card(tail, `TailFeather${t + 1}`, [0.05, 0.03, 0.24], [t * 0.05, 0.02, -0.12], mats, { front: 'ink', side: 'ink', rot: [0.3, t * 0.25, 0] });
+    }
+    // archery gear: a quiver strap across the chest and a quiver on the back
+    card(body, 'QuiverStrap', [0.05, 0.46, 0.34], [0, 0.08, 0], mats, { front: 'gear', side: 'gear', rot: [0, 0, 0.6] });
+    limb(body, 'Quiver', 0.06, 0.05, 0.34, [0.08, 0.14, -0.18], mats.gear, [0, 0, -0.35]);
+    for (const a of [-1, 1]) fold(body, `Fletch${a}`, 0.03, 0.08, [0.15 + a * 0.02, 0.34, -0.18], mats.accent, [0, 0, -0.35]);
   } else if (friend.animal === 'rabbit') {
     for (const s of [-1, 1]) {
-      card(head, s < 0 ? 'EarL' : 'EarR', [0.07, 0.3, 0.06], [s * 0.09, 0.26, 0], mats, { front: 'main', side: 'shade', rot: [0, 0, s * 0.16] });
-      card(head, s < 0 ? 'InnerEarL' : 'InnerEarR', [0.035, 0.22, 0.03], [s * 0.09, 0.26, 0.02], mats, { front: 'accent', side: 'accent', rot: [0, 0, s * 0.16] });
+      const side = s < 0 ? 'L' : 'R';
+      const ear = joint(head, `EarJoint${side}`, s * 0.09, 0.17, -0.02);
+      ear.rotation.set(0, 0, s * -0.16);
+      facet(ear, `Ear${side}`, [0.09, 0.34, 0.06], [0, 0.16, 0], mats.main, { seg: [7, 5] });
+      facet(ear, `InnerEar${side}`, [0.05, 0.25, 0.03], [0, 0.16, 0.025], mats.accent, { seg: [7, 5] });
+      // one ear flops forward at the tip
+      if (s > 0) facet(ear, 'EarFlop', [0.08, 0.12, 0.05], [0.02, 0.32, 0.04], mats.main, { seg: [6, 4], rot: [0.9, 0, 0] });
+      for (const w of [-1, 1]) {
+        card(head, `Whisker${side}${w}`, [0.12, 0.005, 0.005], [s * 0.15, -0.04 + w * 0.02, 0.17], mats, { front: 'ink', side: 'ink', rot: [0, 0, s * w * 0.12] });
+      }
     }
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), mats.belly);
-    puff.name = 'Puff';
-    puff.position.set(0, 0.06, -0.1);
-    tail.add(puff);
+    card(head, 'Teeth', [0.04, 0.035, 0.01], [0, -0.1, 0.19], mats, { front: 'white', side: 'white' });
+    facet(tail, 'Puff', [0.2, 0.2, 0.2], [0, 0.06, -0.1], mats.belly, { seg: [8, 6] });
+    // duel gear: a hero's headband with trailing tails
+    limb(head, 'Headband', 0.185, 0.185, 0.045, [0, 0.1, 0], mats.gear);
+    card(head, 'BandTail1', [0.03, 0.16, 0.01], [0.04, 0.03, -0.18], mats, { front: 'gear', side: 'gear', rot: [0.3, 0, 0.3] });
+    card(head, 'BandTail2', [0.03, 0.13, 0.01], [-0.02, 0.03, -0.18], mats, { front: 'gear', side: 'gear', rot: [0.4, 0, -0.2] });
   } else if (friend.animal === 'bear') {
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), mats.shade);
-      ear.name = s < 0 ? 'EarL' : 'EarR';
-      ear.position.set(s * 0.12, 0.18, 0);
-      head.add(ear);
+      const side = s < 0 ? 'L' : 'R';
+      facet(head, `Ear${side}`, [0.12, 0.12, 0.06], [s * 0.14, 0.17, -0.02], mats.shade, { seg: [8, 5] });
+      facet(head, `InnerEar${side}`, [0.065, 0.065, 0.03], [s * 0.14, 0.17, 0.01], mats.belly, { seg: [8, 5] });
     }
-    card(head, 'Snout', [0.15, 0.11, 0.1], [0, -0.06, 0.17], mats, { front: 'belly', side: 'belly' });
-    card(body, 'Shoulder', [0.44, 0.14, 0.28], [0, 0.24, 0], mats, { front: 'shade', side: 'shade' });
+    facet(head, 'Snout', [0.18, 0.13, 0.12], [0, -0.06, 0.15], mats.belly, { seg: [8, 5] });
+    facet(body, 'Shoulder', [0.48, 0.16, 0.32], [0, 0.22, 0], mats.shade, { seg: [8, 4] });
+    facet(body, 'BellyPatch', [0.24, 0.26, 0.06], [0, -0.02, 0.16], mats.belly, { seg: [8, 6] });
+    // baseball gear: a cap with a brim and a button
+    facet(head, 'Cap', [0.34, 0.16, 0.32], [0, 0.15, -0.01], mats.gear, { seg: [9, 5] });
+    facet(head, 'CapBrim', [0.22, 0.025, 0.16], [0, 0.11, 0.17], mats.gear, { seg: [8, 3] });
+    facet(head, 'CapButton', [0.035, 0.03, 0.035], [0, 0.235, -0.01], mats.accent, { seg: [6, 3] });
   }
 
   return { root, body, head, armL, armR, legL, legR, tail };

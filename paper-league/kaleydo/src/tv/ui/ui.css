@@ -4591,3 +4591,21 @@ html.phone .phend .hintline {
     height: 44px;
   }
 }
+
+/* Paper League wordmark: replaces the old image lockups */
+.wordmark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.28em;
+  font-family: Fredoka, 'Arial Rounded MT Bold', sans-serif;
+  font-weight: 700;
+  color: #2b2d42;
+  letter-spacing: -0.01em;
+  text-shadow: 0 0.06em 0 rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+.wordmark em { font-style: normal; color: #e4572e; }
+.title .lockup.wordmark { font-size: calc(var(--u) * 15); background: radial-gradient(ellipse at 50% 45%, #fffaf0 0%, #f4e7cf 70%); }
+.mini-logo.wordmark { font-size: calc(var(--u) * 7); justify-content: flex-start; }
+.boot-intro.wordmark { font-size: calc(var(--u) * 15); background: #f7edda; }

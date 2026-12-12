@@ -32,6 +32,7 @@ const ACCENT = '#e4572e';
 const GOLD = '#ffc94d';
 const FONT = '"Baloo 2", ui-rounded, system-ui, sans-serif';
 const ITEM_SHORT = { ball: 'WRECKER', flame: 'FLAME', shredder: 'SHRED', jet: 'JET' };
+const ITEM_COLOR = { ball: '#8fa3b8', flame: '#ff7a2e', shredder: '#e6e0d0', jet: '#6fc3ff' };
 const ITEM_ROLL = ['ball', 'flame', 'shredder', 'jet'];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -348,11 +349,18 @@ export class RaceGame {
       this.socket?.emit('command', { type: 'item', item: e.item, target: e.slot });
     } else if (e.type === 'item') {
       if (e.slot === 0) this.sound(e.item === 'flame' ? 'flame' : 'item');
+      if (e.slot === 0) {
+        this.shake = Math.max(this.shake, e.item === 'jet' ? 7 : 4);
+        this.flash = Math.max(this.flash, 0.12);
+        this.gradeFx.punch({ flash: 0.1, color: ITEM_COLOR[e.item], streaks: e.item === 'jet' ? 1 : 0.5, registration: 0.25 });
+      }
+      this.driftBurst(e.racer, ITEM_COLOR[e.item] || GOLD, 18);
       this.float(e.racer, ITEMS[e.item]?.label || e.item, ACCENT);
       this.socket?.emit('command', { type: 'item', item: null, target: e.slot });
     } else if (e.type === 'burn') {
       this.sound('burn');
       this.flash = Math.max(this.flash, 0.22);
+      if (e.racer?.slot === 0) this.gradeFx.punch({ flash: 0.18, color: '#ffb070', ink: 0.2, registration: 0.4 });
       this.float(e.racer, 'BURNT', ACCENT);
       this.ashBurst(e.racer, 26);
     } else if (e.type === 'smack') {
@@ -802,7 +810,7 @@ export class RaceGame {
   }
 
   lastLegOf(slot) {
-    return this.legsSeen.get(slot) || 'road';
+    return this.legsSeen.get(slot) || LEGS[0].id;
   }
 
   /** A word that pops over a racer and drifts up. */
@@ -2358,12 +2366,12 @@ export class RaceGame {
     }
 
     // Sky rings and harbour buoys.
-    const air = LEGS[1];
+    const air = LEGS.find((l) => l.id === 'air');
     for (let s = air.from + 92; s < air.to - 20; s += 62) {
       const d = this.ahead(camS, s);
       if (d > 2 && d < 220) props.push({ d, draw: () => this.drawRing(frame, s) });
     }
-    const water = LEGS[2];
+    const water = LEGS.find((l) => l.id === 'water');
     for (let s = water.from + 24; s < water.to + 24; s += 44) {
       if (legAt(s).id !== 'water') continue;
       const d = this.ahead(camS, s);
@@ -2872,59 +2880,173 @@ export class RaceGame {
     for (const box of this.run.boxes) {
       const d = this.ahead(frame.camS, box.s);
       if (d < 2 || d > 190) continue;
-      if (this.run.t - box.takenAt < 9) continue;
+      const since = this.run.t - box.takenAt;
       const p = this.projectS(frame, box.s);
       if (!p) continue;
-      if (d < 8) continue;
-      const size = clamp(p.scale * 0.85, 3, Math.min(frame.w, frame.h) * 0.042);
+      const size = clamp(p.scale * 0.95, 3.5, Math.min(frame.w, frame.h) * 0.06);
       const x = p.x + box.x * p.scale;
-      const y = p.y - size * 1.5;
-      const bob = Math.sin(this.time * 3 + box.id) * size * 0.18;
-      const tilt = Math.sin(this.time * 1.7 + box.id) * 0.14;
+      const y = p.y - size * 1.7;
+      // Just collected: the cube shatters into prism shards and a light ring.
+      if (since >= 0 && since < 0.75) {
+        this.drawBoxShatter(x, y, size, since / 0.75, box.id);
+        continue;
+      }
+      if (since < 9) continue;
+      if (d < 8) continue;
+      const bob = Math.sin(this.time * 3 + box.id) * size * 0.22;
+      const fade = clamp(1 - (d - 150) / 60, 0.25, 1);
+      const hue = (this.time * 70 + box.id * 47) % 360;
       ctx.save();
+      ctx.globalAlpha = fade;
+
+      // A soft shadow on the cloud floor or the swell, so the cube floats.
+      ctx.save();
+      ctx.globalAlpha = fade * (0.18 + 0.06 * Math.sin(this.time * 3 + box.id));
+      ctx.fillStyle = '#0b2e3c';
+      ctx.beginPath();
+      ctx.ellipse(x, p.y, size * (1.1 - bob / size * 0.2), size * 0.26, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+
       ctx.translate(x, y + bob);
-      ctx.rotate(tilt);
-      ctx.globalAlpha = clamp(1 - (d - 150) / 60, 0.25, 1);
-      // A warm halo, so a box is visible against both tarmac and candy sky.
-      const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 3.4);
-      halo.addColorStop(0, 'rgba(255,224,150,0.5)');
-      halo.addColorStop(0.55, 'rgba(255,180,90,0.16)');
-      halo.addColorStop(1, 'rgba(255,180,90,0)');
+      // A prism halo that breathes.
+      const glowR = size * (3.2 + Math.sin(this.time * 4 + box.id) * 0.35);
+      const halo = ctx.createRadialGradient(0, 0, size * 0.3, 0, 0, glowR);
+      halo.addColorStop(0, `hsla(${hue},100%,80%,0.55)`);
+      halo.addColorStop(0.5, `hsla(${(hue + 60) % 360},100%,70%,0.18)`);
+      halo.addColorStop(1, `hsla(${(hue + 120) % 360},100%,70%,0)`);
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(0, 0, size * 3.4, 0, TAU);
+      ctx.arc(0, 0, glowR, 0, TAU);
       ctx.fill();
-      // The cube turns: a squash reads as rotation without a 3D model.
-      const spin = Math.cos(this.time * 2.2 + box.id);
-      ctx.scale(0.42 + Math.abs(spin) * 0.58, 1 + Math.sin(this.time * 3.1 + box.id) * 0.04);
-      folded(ctx, [
-        [-size, -size], [0, -size * 1.35], [size, -size], [size, size], [0, size * 1.35], [-size, size],
-      ], '#fff8e8', 'rgba(35,39,51,0.6)', Math.max(1, size * 0.1));
-      // Two folded faces give it a lit side.
-      folded(ctx, [[-size, -size], [0, -size * 1.35], [0, size * 1.35], [-size, size]], 'rgba(255,255,255,0.35)', null);
-      folded(ctx, [
-        [-size * 0.55, -size * 0.55], [0, -size * 0.85], [size * 0.55, -size * 0.55], [0, size * 0.85],
-      ], box.leg === 'air' ? '#3f8fc4' : box.leg === 'water' ? '#2f8f8a' : this.track.accent, null);
-      // A shine that sweeps across the face.
-      const sweep = ((this.time * 0.55 + box.id * 0.13) % 1) * 2 - 1;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(-size, -size);
-      ctx.lineTo(0, -size * 1.35);
-      ctx.lineTo(0, size * 1.35);
-      ctx.lineTo(-size, size);
-      ctx.clip();
-      const shine = ctx.createLinearGradient(sweep * size, -size, sweep * size + size, size);
-      shine.addColorStop(0, 'rgba(255,255,255,0)');
-      shine.addColorStop(0.5, 'rgba(255,255,255,0.55)');
-      shine.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = shine;
-      ctx.fillRect(-size * 2, -size * 2, size * 4, size * 4);
-      ctx.restore();
-      const pulse = 0.9 + Math.sin(this.time * 5 + box.id) * 0.12;
-      label(ctx, '?', 0, size * 0.34, Math.max(5, size * 1.1 * pulse), '#fffdf6', 'center');
+
+      // A real turning cube: eight corners rotated and projected, faces
+      // painted back to front with a prism gradient and a lit edge.
+      const ay = this.time * 1.7 + box.id;
+      const ax = 0.55 + Math.sin(this.time * 1.3 + box.id) * 0.18;
+      const ca = Math.cos(ay), sa = Math.sin(ay), cb = Math.cos(ax), sb = Math.sin(ax);
+      const pt = (vx, vy, vz) => {
+        const x1 = vx * ca + vz * sa;
+        const z1 = -vx * sa + vz * ca;
+        const y1 = vy * cb - z1 * sb;
+        const z2 = vy * sb + z1 * cb;
+        return [x1 * size * 0.78, -y1 * size * 0.78, z2];
+      };
+      const V = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]].map((v) => pt(...v));
+      const FACES = [[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[7,6,2,3],[0,1,5,4]];
+      const faces = FACES.map((f, i) => {
+        const [a0, b0, c0] = [V[f[0]], V[f[1]], V[f[2]]];
+        const nz = (b0[0] - a0[0]) * (c0[1] - a0[1]) - (b0[1] - a0[1]) * (c0[0] - a0[0]);
+        const z = f.reduce((sum, k) => sum + V[k][2], 0) / 4;
+        return { f, i, nz, z };
+      }).filter((face) => face.nz < 0).sort((m, n) => m.z - n.z);
+      for (const face of faces) {
+        const pts = face.f.map((k) => V[k]);
+        const light = clamp(0.55 + face.z * 0.35, 0.3, 1);
+        const h0 = (hue + face.i * 40) % 360;
+        const grad = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+        grad.addColorStop(0, `hsla(${h0},95%,${Math.round(58 + light * 22)}%,0.92)`);
+        grad.addColorStop(1, `hsla(${(h0 + 70) % 360},95%,${Math.round(48 + light * 20)}%,0.92)`);
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let k = 1; k < 4; k += 1) ctx.lineTo(pts[k][0], pts[k][1]);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(1, size * 0.09);
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.stroke();
+        // A "?" on each face that faces the camera squarely.
+        if (face.z > 0.35) {
+          const cx = pts.reduce((sum, q) => sum + q[0], 0) / 4;
+          const cy = pts.reduce((sum, q) => sum + q[1], 0) / 4;
+          ctx.save();
+          ctx.globalAlpha *= clamp((face.z - 0.35) * 2, 0, 1);
+          label(ctx, '?', cx, cy + size * 0.3, Math.max(5, size * 0.95), '#ffffff', 'center');
+          ctx.restore();
+        }
+      }
+      // A white glint sweeping over the top.
+      const glint = (this.time * 0.8 + box.id * 0.21) % 1;
+      if (glint < 0.25) {
+        ctx.save();
+        ctx.globalAlpha *= 1 - glint / 0.25;
+        this.sparkle(ctx, size * 0.5, -size * 0.7, size * 0.55, '#ffffff');
+        ctx.restore();
+      }
+      // Three orbiting sparkles.
+      for (let k = 0; k < 3; k += 1) {
+        const a = this.time * 2.4 + box.id + (k * TAU) / 3;
+        const ox = Math.cos(a) * size * 1.7;
+        const oy = Math.sin(a) * size * 0.55 - size * 0.1;
+        if (Math.sin(a) < 0) ctx.globalAlpha = fade * 0.5;
+        this.sparkle(ctx, ox, oy, size * 0.28, `hsl(${(hue + k * 120) % 360},100%,80%)`);
+        ctx.globalAlpha = fade;
+      }
       ctx.restore();
     }
+  }
+
+  /** A four-point star, for glints and orbiting sparkles. */
+  sparkle(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, r);
+    ctx.quadraticCurveTo(0, 0, -r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -r);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** A collected cube: prism shards fly out, a light ring opens, a flash. */
+  drawBoxShatter(x, y, size, k, seed) {
+    const { ctx } = this;
+    const ease = 1 - (1 - k) * (1 - k);
+    ctx.save();
+    ctx.translate(x, y);
+    // the flash
+    if (k < 0.3) {
+      const r = size * (1.4 + k * 6);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.9 * (1 - k / 0.3)})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+      ctx.fill();
+    }
+    // the ring
+    ctx.globalAlpha = 1 - k;
+    ctx.lineWidth = Math.max(1, size * 0.22 * (1 - k));
+    ctx.strokeStyle = `hsl(${(seed * 47 + k * 200) % 360},100%,75%)`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, size * (1 + ease * 4.5), size * (0.5 + ease * 2.2), 0, 0, TAU);
+    ctx.stroke();
+    // the shards
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * TAU + seed;
+      const dist = size * (0.4 + ease * (3 + (i % 3)));
+      const sx = Math.cos(a) * dist;
+      const sy = Math.sin(a) * dist * 0.75 + k * k * size * 3;
+      const r = size * 0.42 * (1 - k * 0.7);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(a + k * 9);
+      ctx.fillStyle = `hsl(${(seed * 47 + i * 30) % 360},95%,${60 + (i % 2) * 15}%)`;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.8, r * 0.6);
+      ctx.lineTo(-r * 0.7, r * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   drawRivals(frame, racer) {
@@ -3121,35 +3243,98 @@ export class RaceGame {
     }
 
     if (this.run.t < racer.flameUntil) {
-      const t = this.time * 14;
-      for (let i = 0; i < 5; i += 1) {
-        const spread = (i - 2) * size * 0.12;
-        const length = size * (1.2 + Math.sin(t + i) * 0.22);
-        folded(ctx, [
-          [w / 2 + spread * 0.4, h * 0.86],
-          [w / 2 + spread, h * 0.86 - length],
-          [w / 2 + spread * 0.5 + size * 0.08, h * 0.88 - length * 0.55],
-        ], i % 3 === 0 ? '#ffd27a' : i % 3 === 1 ? '#f2813c' : ACCENT, 'rgba(35,39,51,0.12)', 1);
+      // A roaring cone of fire thrown forward, with embers and heat shimmer.
+      const left = clamp((racer.flameUntil - this.run.t) / RACE.flameTime, 0, 1);
+      const reach = size * (1.7 + Math.sin(this.time * 18) * 0.08) * (0.6 + left * 0.4);
+      const ox = w / 2;
+      const oy = h * 0.84 - size * 0.1;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 9; i += 1) {
+        const k = ((this.time * 2.6 + i / 9) % 1);
+        const spread = (i - 4) * size * 0.05 * (0.4 + k);
+        const cx = ox + spread + Math.sin(this.time * 13 + i) * size * 0.05;
+        const cy = oy - reach * k;
+        const r = size * (0.12 + k * 0.38);
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        g.addColorStop(0, `rgba(255,${Math.round(240 - k * 120)},${Math.round(170 - k * 150)},${0.85 * (1 - k)})`);
+        g.addColorStop(0.6, `rgba(255,${Math.round(120 - k * 60)},30,${0.5 * (1 - k)})`);
+        g.addColorStop(1, 'rgba(255,60,20,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        ctx.fill();
       }
+      ctx.restore();
+      ctx.save();
+      for (let i = 0; i < 10; i += 1) {
+        const k = ((this.time * 1.7 + i * 0.137) % 1);
+        ctx.globalAlpha = 1 - k;
+        ctx.fillStyle = i % 2 ? '#ffd27a' : '#ff8a3c';
+        ctx.beginPath();
+        ctx.arc(ox + Math.sin(i * 7.3 + this.time * 3) * size * 0.5 * k, oy - reach * (0.2 + k), Math.max(1, size * 0.025), 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     if (this.run.t < racer.ballUntil) {
-      const swing = Math.sin(this.run.t * 7.2) * size * 0.7;
+      // A heavy steel ball on a link chain, with a motion smear on the swing.
+      const phase = this.run.t * 7.2;
+      const swing = Math.sin(phase) * size * 0.8;
+      const vel = Math.cos(phase);
+      const ax0 = w / 2;
+      const ay0 = h * 0.84 - size * 0.22;
       const bx = w / 2 + swing;
-      const by = h * 0.74 + Math.abs(swing) * 0.2;
+      const by = h * 0.72 + Math.abs(swing) * 0.22;
+      const br = size * 0.3;
       ctx.save();
-      ctx.strokeStyle = 'rgba(35,39,51,0.8)';
-      ctx.lineWidth = Math.max(1.5, size * 0.05);
+      // smear
+      for (let i = 1; i <= 4; i += 1) {
+        const ps = Math.sin(phase - vel * i * 0.09) * size * 0.8;
+        ctx.globalAlpha = 0.12 * (5 - i) / 4;
+        ctx.fillStyle = '#5c6b7a';
+        ctx.beginPath();
+        ctx.arc(w / 2 + ps, h * 0.72 + Math.abs(ps) * 0.22, br, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // chain links
+      const links = 7;
+      ctx.lineWidth = Math.max(1.2, size * 0.022);
+      ctx.strokeStyle = '#3a4250';
+      for (let i = 0; i < links; i += 1) {
+        const k = (i + 0.5) / links;
+        const lx = ax0 + (bx - ax0) * k;
+        const ly = ay0 + (by - ay0) * k;
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, size * 0.03, size * 0.05, Math.atan2(by - ay0, bx - ax0) + Math.PI / 2 + (i % 2) * 1.2, 0, TAU);
+        ctx.stroke();
+      }
+      // ball
+      const g = ctx.createRadialGradient(bx - br * 0.35, by - br * 0.4, br * 0.1, bx, by, br);
+      g.addColorStop(0, '#e8eef5');
+      g.addColorStop(0.35, '#8fa3b8');
+      g.addColorStop(1, '#2c3440');
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(w / 2, h * 0.84 - size * 0.2);
-      ctx.lineTo(bx, by);
+      ctx.arc(bx, by, br, 0, TAU);
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, size * 0.03);
+      ctx.strokeStyle = INK;
       ctx.stroke();
-      folded(ctx, [[bx, by - size * 0.32], [bx + size * 0.32, by], [bx, by + size * 0.32], [bx - size * 0.32, by]], '#5c6b7a', INK, 2);
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(bx, by, size * 0.17, 0, TAU);
-      ctx.stroke();
+      // spikes
+      ctx.fillStyle = '#4a5563';
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * TAU + phase * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(bx + Math.cos(a - 0.22) * br, by + Math.sin(a - 0.22) * br);
+        ctx.lineTo(bx + Math.cos(a) * br * 1.35, by + Math.sin(a) * br * 1.35);
+        ctx.lineTo(bx + Math.cos(a + 0.22) * br, by + Math.sin(a + 0.22) * br);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -3186,6 +3371,16 @@ export class RaceGame {
     else if (leg === 'air') ctx.rotate(bodySteer * 0.08);
     else ctx.rotate(bodySteer * 0.06 + Math.sin(this.time * 2.4 + racer.bobPhase) * 0.02);
 
+    // Hit: a spin-out with a hop, easing out over the stun.
+    const hitAge = this.run.t - Math.max(racer.smackAt ?? -99, racer.shredAt ?? -99);
+    if (hitAge >= 0 && hitAge < 0.95) {
+      const k = hitAge / 0.95;
+      ctx.translate(0, -Math.sin(k * Math.PI) * size * 0.32);
+      ctx.rotate((1 - (1 - k) ** 3) * TAU * 2);
+      const wob = 1 + Math.sin(k * 30) * 0.08 * (1 - k);
+      ctx.scale(wob, 2 - wob);
+    }
+
     // Squash and stretch: the sheet compresses on a landing and pulls long
     // under a boost. Presentation only; the physics never sees it.
     const boostAge = this.time - (racer.boostAt ?? -99);
@@ -3204,6 +3399,167 @@ export class RaceGame {
     }
     if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
     this.drawForm(leg, size, pal, { own, steer, drift, boosting, number });
+    ctx.restore();
+    this.drawStatusFx(x, y, size, racer);
+  }
+
+  /**
+   * Everything that happens *to* a vehicle, drawn over it unrotated: an
+   * impact burst and dizzy stars on a hit, flames and smoke while burning,
+   * an afterburner on a jet, and a shockwave the moment a powerup fires.
+   */
+  drawStatusFx(x, y, size, racer) {
+    const { ctx } = this;
+    const t = this.run.t;
+    if (racer.deadAt !== null) return;
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Jet fold: a blue-white afterburner and a pressure cone.
+    if (t < (racer.jetUntil ?? -99)) {
+      const left = clamp((racer.jetUntil - t) / RACE.jetTime, 0, 1);
+      for (let i = 0; i < 3; i += 1) {
+        const flick = 0.8 + Math.sin(this.time * 40 + i * 2) * 0.2;
+        const len = size * (0.7 + i * 0.12) * flick;
+        const gx = (i - 1) * size * 0.16;
+        const g = ctx.createLinearGradient(gx, size * 0.2, gx, size * 0.2 + len);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)');
+        g.addColorStop(0.35, 'rgba(120,200,255,0.85)');
+        g.addColorStop(1, 'rgba(60,120,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(gx - size * 0.07, size * 0.2);
+        ctx.quadraticCurveTo(gx, size * 0.2 + len * 1.1, gx + size * 0.07, size * 0.2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.35 * left;
+      ctx.strokeStyle = '#bfe6ff';
+      ctx.lineWidth = Math.max(1, size * 0.03);
+      const cone = (this.time * 3) % 1;
+      ctx.beginPath();
+      ctx.ellipse(0, -size * 0.1, size * (0.6 + cone * 0.9), size * (0.25 + cone * 0.35), 0, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Burning: licking flames along the body and smoke rising off it.
+    if (t < (racer.burnUntil ?? -99)) {
+      for (let i = 0; i < 6; i += 1) {
+        const fx = (i - 2.5) * size * 0.16;
+        const h = size * (0.35 + 0.25 * Math.abs(Math.sin(this.time * 11 + i * 1.7)));
+        const g = ctx.createLinearGradient(fx, 0, fx, -h);
+        g.addColorStop(0, 'rgba(255,90,30,0.95)');
+        g.addColorStop(0.5, 'rgba(255,170,40,0.85)');
+        g.addColorStop(1, 'rgba(255,240,160,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(fx - size * 0.08, size * 0.05);
+        ctx.quadraticCurveTo(fx - size * 0.06, -h * 0.5, fx + Math.sin(this.time * 9 + i) * size * 0.05, -h);
+        ctx.quadraticCurveTo(fx + size * 0.06, -h * 0.5, fx + size * 0.08, size * 0.05);
+        ctx.fill();
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const k = (this.time * 0.9 + i * 0.25) % 1;
+        ctx.globalAlpha = 0.35 * (1 - k);
+        ctx.fillStyle = '#4a4650';
+        ctx.beginPath();
+        ctx.arc((i - 1.5) * size * 0.15 + Math.sin(k * 6 + i) * size * 0.08, -size * (0.4 + k * 1.1), size * (0.08 + k * 0.18), 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Impact: a comic starburst and an ink ring, right on the hit.
+    const hitAge = t - Math.max(racer.smackAt ?? -99, racer.shredAt ?? -99, racer.burnUntil !== undefined ? racer.burnUntil - RACE.burnTime : -99);
+    if (hitAge >= 0 && hitAge < 0.45) {
+      const k = hitAge / 0.45;
+      const r = size * (0.5 + k * 0.9);
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.rotate(k * 0.6);
+      ctx.beginPath();
+      for (let i = 0; i < 16; i += 1) {
+        const a = (i / 16) * TAU;
+        const rr = i % 2 ? r * 0.55 : r;
+        ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr * 0.8 - size * 0.2);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,248,220,0.9)';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, size * 0.04);
+      ctx.strokeStyle = ACCENT;
+      ctx.stroke();
+      ctx.restore();
+      ctx.save();
+      ctx.globalAlpha = (1 - k) * 0.8;
+      ctx.lineWidth = Math.max(1, size * 0.06 * (1 - k));
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, size * (0.6 + k * 1.6), size * (0.25 + k * 0.6), 0, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Stunned: dizzy stars circling over the cockpit.
+    if (t < (racer.stunUntil ?? -99) && racer.respawnAt === null) {
+      for (let i = 0; i < 5; i += 1) {
+        const a = this.time * 5 + (i * TAU) / 5;
+        const sx = Math.cos(a) * size * 0.45;
+        const sy = -size * 0.7 + Math.sin(a) * size * 0.12;
+        ctx.globalAlpha = Math.sin(a) > 0 ? 1 : 0.55;
+        this.star5(ctx, sx, sy, size * (0.07 + 0.02 * Math.sin(a)), i % 2 ? GOLD : '#fffdf4');
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // A powerup just fired: a shockwave in the item's colour, radial streaks,
+    // and its icon punching up out of the vehicle.
+    const useAge = t - (racer.usedAt ?? -99);
+    if (useAge >= 0 && useAge < 0.7) {
+      const k = useAge / 0.7;
+      const color = ITEM_COLOR[racer.usedItem] || GOLD;
+      const ease = 1 - (1 - k) ** 3;
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.lineWidth = Math.max(1.5, size * 0.1 * (1 - k));
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(0, -size * 0.1, size * (0.4 + ease * 1.8), size * (0.2 + ease * 0.8), 0, 0, TAU);
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1, size * 0.03);
+      for (let i = 0; i < 10; i += 1) {
+        const a = (i / 10) * TAU;
+        const r0 = size * (0.5 + ease * 0.9);
+        const r1 = r0 + size * 0.35 * (1 - k);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0 * 0.5 - size * 0.1);
+        ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1 * 0.5 - size * 0.1);
+        ctx.stroke();
+      }
+      ctx.translate(0, -size * (0.6 + ease * 0.6));
+      const pop = k < 0.25 ? k / 0.25 * 1.25 : 1.25 - (k - 0.25) * 0.4;
+      this.drawItemIcon(racer.usedItem, 0, 0, size * 0.55 * pop);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** A five-point star. */
+  star5(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    for (let i = 0; i < 10; i += 1) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const rr = i % 2 ? r * 0.45 : r;
+      ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = Math.max(0.8, r * 0.18);
+    ctx.strokeStyle = INK;
+    ctx.stroke();
     ctx.restore();
   }
 
