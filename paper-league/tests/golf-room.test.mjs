@@ -95,7 +95,7 @@ test('inputs: only seated, connected phones; validated; emotes rate limited', ()
   r.host('ABCD');
   const a = r.join('ABCD', { name: 'A' });
   assert.equal(r.input('ABCD', 5, { seq: 1, kind: 'arm' }), null, 'empty seat');
-  assert.deepEqual(r.input('ABCD', 0, { seq: 1, kind: 'swing', power: 9, accuracy: 0 }).power, 1.12);
+  assert.deepEqual(r.input('ABCD', 0, { seq: 1, kind: 'swing', power: 9, accuracy: 0 }).power, 1.3);
   assert.equal(r.input('ABCD', 0, { seq: 2, kind: 'teleport' }), null);
   assert.ok(r.input('ABCD', 0, { seq: 3, kind: 'emote', id: 'approved' }));
   assert.equal(r.input('ABCD', 0, { seq: 4, kind: 'emote', id: 'approved' }), null, 'cooldown');

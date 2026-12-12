@@ -747,6 +747,7 @@ export class HoopsGame {
     // Judge and draw the lift from the phone's own timestamp. The old code
     // used arrival time, so a jittery network could turn a clean snap late.
     const reading = motion.update(sample, now);
+    if (reading) this.liveGrip = { slot, at: now, ...motion.pose };
     if (!reading) return;
     // The first dip is the end of the idle wait and the start of the grab
     // gesture; record it before the 40 ms hold confirms the gather.
@@ -779,8 +780,8 @@ export class HoopsGame {
       }
       const event = this.session.release(slot, {
         timing: reading.release.timing,
-        // Strength is only a small hand wobble; timing is the skill.
-        power: 0.66,
+        aimX: motion.pose.side,
+        power: clamp(0.66 + (reading.release.snap - 200) / 1050, 0.42, 0.95),
       });
       if (!event) {
         // A rejected release must not strand the session holding an invisible
@@ -1897,7 +1898,7 @@ export class HoopsGame {
     const station = this.visualStation();
     const feet = this.project({ x: station.x, y: 0, z: station.z });
     if (!feet) return;
-    const s = feet.s * (this.w > 700 ? (this.players.length > 1 ? 0.62 : 0.68) : 0.92);
+    const s = feet.s * (this.w > 700 ? (this.players.length > 1 ? 0.76 : 0.86) : 1.01);
     if (!Number.isFinite(s) || s <= 0) return;
 
     const held = this.heldBall;
@@ -1914,6 +1915,7 @@ export class HoopsGame {
     const avatar = this.avatars.get(active.slot) || active.avatar || plainAvatar(active.name);
     const pose = hoopsPose({
       held: Boolean(held),
+      liveGrip: this.liveGrip?.slot === active.slot && performance.now() - this.liveGrip.at < 220 ? this.liveGrip : null,
       gather: gatherT,
       lift: liftT,
       follow: followT,

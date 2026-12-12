@@ -296,10 +296,10 @@ function inHazard(h, p, r = PHYS.ballRadius) {
 
 /**
  * Launch velocity for a frozen shot spec. Pure, shared with the preview and the
- * tests. `club` comes from GOLF_CLUBS; `power` 0..1.1; `accuracy` −1..1.
+ * tests. `club` comes from GOLF_CLUBS; `power` 0..1.3; `accuracy` −1..1.
  */
 export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}) {
-  const p = Math.max(0, Math.min(1.12, Number(power) || 0));
+  const p = Math.max(0, Math.min(1.3, Number(power) || 0));
   const over = Math.max(0, p - 1);
   const curve = Math.pow(Math.min(p, 1), club.curve || 1) + over * 0.6;
   // A power multiplier (the 2× perk) phases in between 8 % and 40 % power, so a
@@ -307,7 +307,8 @@ export function launchVelocity(club, aim, power, accuracy = 0, { mult = 1 } = {}
   const m = Math.max(0.1, Number(mult) || 1);
   const ramp = Math.max(0, Math.min(1, (p - 0.08) / 0.32));
   const k = 1 + (m - 1) * ramp * ramp * (3 - 2 * ramp);
-  const speed = Math.min(PHYS.maxSpeed, (club.minSpeed + (club.maxSpeed - club.minSpeed) * curve) * k);
+  const fullSwingBoost = club.id === 'putter' ? 1 : 1 + 0.12 * Math.max(0, Math.min(1, (p - 0.95) / 0.05));
+  const speed = Math.min(PHYS.maxSpeed, (club.minSpeed + (club.maxSpeed - club.minSpeed) * curve) * k * fullSwingBoost);
   const err = Math.max(-1, Math.min(1, Number(accuracy) || 0));
   // Harder to control at the top: the same input error spreads more above 85 % power.
   const spread = club.spread * (1 + Math.max(0, p - 0.85) / 0.27 * (club.topSpread || 0));

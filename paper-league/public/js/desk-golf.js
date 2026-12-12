@@ -577,6 +577,7 @@ export class DeskGolfGame {
     this.waiting = null;
     this.remotePose = null;
     this.sceneLoadedHole = null;
+    this.hitStats = [];
     this.workerMemory = Object.create(null);
     this.events = party.map(() => ({ holeInOnes: 0, elevatorFinish: false, perks: [], mugContact: false, managerContact: false }));
     S.release(this.swing);
@@ -1230,7 +1231,7 @@ export class DeskGolfGame {
         r.commit.accuracy = msg.accuracy;
         r.commit.source = msg.source;
         this._swingStarted();
-        if (this.remotePose) this.golfers[pi].setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[pi]]);
+        if (this.remotePose) this.golfers[pi].setSwing(-Math.min(1.3, this.remotePose.backswing) * THETA_MAX[this.clubs[pi]]);
         this.remotePose = null;
         this.remoteArmed = false;
         const spec = this._commit(r.commit);
@@ -1350,7 +1351,7 @@ export class DeskGolfGame {
 
   /** Gestures that arrive finished (a phone swing) still show a real backswing first. */
   _windUp(a, swingSpec) {
-    const want = -Math.min(1.12, swingSpec.power) * THETA_MAX[a.club];
+    const want = -Math.min(1.3, swingSpec.power) * THETA_MAX[a.club];
     if (a.theta0 > want * 0.5) { a.phase = 'back'; a.backFrom = a.theta0; a.theta0 = want; }
   }
 
@@ -1414,7 +1415,13 @@ export class DeskGolfGame {
     this.sim.player = a.player;
     const trig = K.liveTrigger(this.perks);
     this.world.triggers = trig ? [trig] : [];
-    strike(this.sim, launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy, { mult: mods.powerMult }), { bite: club.bite || 1 });
+    const velocity = launchVelocity(club, a.spec.aim, a.spec.power, a.spec.accuracy, { mult: mods.powerMult });
+    const heading = Math.atan2(velocity[0], -velocity[2]) - a.spec.aim;
+    const deviation = Math.atan2(Math.sin(heading), Math.cos(heading)) * 180 / Math.PI;
+    const speed = (Math.hypot(...velocity) * 0.36).toFixed(1); // 10 cm per simulation unit
+    this.hitStats[a.player] = `${speed} km/h launch · ${Math.round(a.spec.power * 100)}% input · ${Math.abs(deviation) < 0.5
+      ? 'on line' : `${Math.abs(deviation).toFixed(1)}° ${deviation < 0 ? 'left' : 'right'}`}`;
+    strike(this.sim, velocity, { bite: club.bite || 1 });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
     this.shotStartedAt = this.time;
@@ -1588,7 +1595,13 @@ export class DeskGolfGame {
       if (b.ok) {
         K.planHole(this.perks, r.holeIndex, this.hole, this.party.map((_, i) => i).filter((i) => !this.match.dnf[i]));
         if (b.empty) this._holeComplete();
-        else { this._startTurn(b.active, true); this._snapshot(); }
+        else {
+          this._startTurn(b.active, true);
+          // The elevator camera belongs to the previous room. Never lerp it
+          // across the intervening walls while the next tee accepts input.
+          this._updateCamera(0, true);
+          this._snapshot();
+        }
       }
       return;
     }
@@ -2002,10 +2015,10 @@ export class DeskGolfGame {
     if (!g.hopping) g.placeAt(g.addressPose({ x: b.p[0], y: b.p[1] - (b.radius - PHYS.ballRadius), z: b.p[2] }, this.aims[p]));
     if (S.swingActive(this.swing)) {
       if (this.swing.source === 'space') S.spaceTick(this.swing, performance.now());
-      g.setSwing(-Math.min(1.12, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
+      g.setSwing(-Math.min(1.3, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
     } else if (this.remotePose && this.time - this.remotePose.at < 0.6) {
       // Mirror the phone's backswing (limited-rate preview; the physics never reads it).
-      g.setSwing(-Math.min(1.12, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
+      g.setSwing(-Math.min(1.3, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
     } else {
       g.setSwing(Math.sin(this.time * 2.2) * 0.04);
     }
@@ -2107,7 +2120,7 @@ export class DeskGolfGame {
 
   /* ── camera ────────────────────────────────────────────────────────────── */
 
-  _updateCamera(dt) {
+  _updateCamera(dt, snap = false) {
     const c = this.cam;
     const m = this.match;
     const reduced = this.settings.reducedMotion;
@@ -2185,8 +2198,8 @@ export class DeskGolfGame {
       c.tLook.set(gp.x, gp.y + 0.3, gp.z);
       rate = reduced ? 6 : 1.6;
     }
-    c.pos.lerp(c.tPos, damp(rate, dt));
-    c.look.lerp(c.tLook, damp(rate * 1.2, dt));
+    c.pos.lerp(c.tPos, snap ? 1 : damp(rate, dt));
+    c.look.lerp(c.tLook, snap ? 1 : damp(rate * 1.2, dt));
     this._applyCamera(dt);
   }
 
@@ -2357,12 +2370,12 @@ export class DeskGolfGame {
     const remote = this.remotePose && this.time - this.remotePose.at < 0.6;
     const power = this.swing.phase === 'committed' && this.swing.spec ? this.swing.spec.power : (live ? this.swing.backswing : remote ? this.remotePose.backswing : (this.strokeAnim ? this.strokeAnim.power : 0));
     if (this.el['gh-fill']) {
-      this.el['gh-fill'].style.height = `${clamp(power / 1.12, 0, 1) * 100}%`;
+      this.el['gh-fill'].style.height = `${clamp(power / 1.3, 0, 1) * 100}%`;
       this.el['gh-fill'].classList.toggle('over', power > 1);
     }
     this._set('gh-power', live || remote || this.strokeAnim ? `${Math.round(power * 100)}%` : (this.remoteArmed ? 'ARMED' : '—'));
     const club = clubById(this.clubs[p]);
-    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.12) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total * (this.preview.mult || 1))}</span>`).join('');
+    const marks = this._rangeMarks(club).map((r) => `<span style="bottom:${(r.p / 1.3) * 100}%"><i></i>${Math.round(r.p * 100)}% · ${formatDistance(r.total * (this.preview.mult || 1))}</span>`).join('');
     this._set('gh-marks', marks);
     const pv = this.preview;
     let carry = '';
@@ -2377,6 +2390,7 @@ export class DeskGolfGame {
       notes.push(`${SURFACES[b.lie]?.label || 'Carpet'} lie`);
       carry += `<small>${notes.join(' · ')}</small>`;
     }
+    if (this.hitStats?.[p]) carry += `<small>Last hit · ${esc(this.hitStats[p])}</small>`;
     this._set('gh-carry', carry);
     if (this.el['gh-practice']) this.el['gh-practice'].hidden = !this.practice;
     if (this.el['gh-btn-practice']) { this.el['gh-btn-practice'].setAttribute('aria-pressed', String(this.practice)); this.el['gh-btn-practice'].classList.toggle('on', this.practice); }
@@ -2496,6 +2510,7 @@ export class DeskGolfGame {
         aimDeg: Math.round(((this.aims?.[i] || 0) * 180) / Math.PI), lie: SURFACES[b?.lie]?.label || 'Carpet',
         carry: mine && this.preview.land ? formatDistance(this.preview.carry) : null,
         carryNote: mine ? [this.preview.mult > 1 ? '2× power' : null, perk.big ? 'big ball' : null, (this.hole.drafts || []).length ? 'vent draft' : null].filter(Boolean).join(' · ') : null,
+        lastHit: this.hitStats?.[i] || null,
         overview: mine ? Boolean(this.overview) : false, grid: Boolean(this.grid),
         holeStrokes: M.holeTotal(cell), done: cell.done, pickedUp: cell.pickedUp, dnf: m.dnf[i],
         perk: perk.powerMult > 1 ? '2× power this hole' : perk.big ? 'Big Promotion: big ball' : perk.fire ? 'Everything Is Fine: higher bounce' : null,

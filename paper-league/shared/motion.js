@@ -24,10 +24,12 @@ export class SwingDetector {
   constructor({
     onThreshold = 150,   // deg/s to arm a swing
     offThreshold = 60,   // deg/s at which the swing has ended
+    minDirectional = 0,
+    minCoherence = 0,
     minTravel = 25,      // degrees of travel to count at all
     maxMs = 500,         // longer than this is a gesture, not a swing
   } = {}) {
-    Object.assign(this, { onThreshold, offThreshold, minTravel, maxMs });
+    Object.assign(this, { onThreshold, offThreshold, minDirectional, minCoherence, minTravel, maxMs });
     this.active = false;
     this.startedAt = 0;
     this.travel = 0;
@@ -58,7 +60,9 @@ export class SwingDetector {
     if (magnitude < this.offThreshold || tooLong) {
       this.active = false;
       this.lastAt = now;
-      if (this.travel >= this.minTravel && !tooLong) return this.report(now);
+      const directional = Math.hypot(this.sweep, this.lift);
+      if (!tooLong && this.travel >= this.minTravel && directional >= this.minDirectional
+        && directional >= this.travel * this.minCoherence) return this.report(now);
     }
     return null;
   }
@@ -246,10 +250,10 @@ export function shotFromGesture(swing, armed = null) {
 
 /** Smoothing + swing detection in one place, so the screen has one source of truth. */
 export class MotionReader {
-  constructor() {
+  constructor(swingOptions) {
     this.tilt = 0;
     this.target = 0;
-    this.swing = new SwingDetector();
+    this.swing = new SwingDetector(swingOptions);
     this.lastAt = 0;
     this.packets = 0;
     this.rate = 0;

@@ -53,7 +53,7 @@ const HAND_X = 0.2;
 const MAX_AGE = 0.3;
 /** the phone measures the swing's real direction; the lane wants a fraction of it
  *  (0.1 rad over 18 m is 1.8 m — a sure gutter — so a small pull stays a small miss) */
-const ANGLE_GAIN = 0.1;
+const ANGLE_GAIN = 0.34;
 /** how much of the measured wrist twist becomes spin (1 would hook ~0.8 m at 7.5 m/s) */
 const SPIN_GAIN = 0.8;
 /** where a bowler starts: a straight ball from here meets the pocket (1-3 for a right-hander) */

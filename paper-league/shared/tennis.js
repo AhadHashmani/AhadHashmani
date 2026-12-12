@@ -735,6 +735,7 @@ export class TennisMatch {
 
     const prevZ = b.z;
     const prevY = b.y;
+    const prevX = b.x;
 
     b.vy -= (GRAVITY + (b.dip || 0)) * step;
     b.vx += (b.curve || 0) * step;
@@ -751,11 +752,14 @@ export class TennisMatch {
 
     // Bounce.
     if (b.y <= 0 && b.vy < 0) {
+      const at = Math.max(0, Math.min(1, prevY / ((prevY - b.y) || 1)));
       b.y = 0;
       b.vy = -b.vy * 0.72;
       b.bounces += 1;
-      const inCourt = Math.abs(b.x) <= COURT.half && Math.abs(b.z) <= COURT.length;
-      this.onEvent({ type: 'bounce', x: b.x, z: b.z, inCourt, bounces: b.bounces });
+      const x = prevX + (b.x - prevX) * at;
+      const z = prevZ + (b.z - prevZ) * at;
+      const inCourt = Math.abs(x) <= COURT.half && Math.abs(z) <= COURT.length;
+      this.onEvent({ type: 'bounce', x, z, inCourt, bounces: b.bounces });
       if (!inCourt) return this.fault(b.vz > 0 ? 0 : 1, 'out');
       if (b.bounces >= 2) return this.fault(b.vz > 0 ? 1 : 0, 'double bounce');
     }

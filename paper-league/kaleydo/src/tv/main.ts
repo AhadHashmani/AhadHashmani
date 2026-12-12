@@ -16,8 +16,11 @@ import './ui/base.css';
 import './ui/ui.css';
 import { App } from './app';
 import { Flow } from './flow';
+import { useWideCourt } from './tennis/court';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
+// Paper League serves this build under /kaleydo/ and plays it locally: the wider court (see useWideCourt)
+useWideCourt(location.pathname.startsWith('/kaleydo/'));
 const app = new App(canvas);
 const flow = new Flow(app);
 (window as unknown as { kaleido: App; flow: Flow }).kaleido = app;

@@ -216,6 +216,9 @@ export class App {
   private smashW = 0;
   /** real time until the camera lets go after a smash was struck */
   private smashAfter = 0;
+  /** reaction shots: the rally's last hit was a perfect or a smash by a human; when the last one played */
+  private coolHit = false;
+  private lastFanAt = -99;
   private smashLand = { x: 0, y: 0, z: 0 };
   // ---- tennis frame scratch (a frame makes no vectors, poses or views of its own)
   private ballV: V3 = { x: 0, y: 0, z: 0 };
@@ -578,6 +581,21 @@ export class App {
       }
       this.rig.kick(k);
       this.rig2.kick(k);
+    }
+    if (e.type === 'hit') this.coolHit = e.p.human && (e.perfect || e.kind === 'smash');
+    if (e.type === 'point') {
+      // a big point (an ace, a perfect or smashed winner, a long rally): the camera finds a stunned fan
+      const big = e.reason === 'ace' || (this.coolHit && e.reason === 'winner') || e.rally >= 7;
+      if (big && !this.attract && !this.guest && !this.demo && !e.matchWon && this.realT - this.lastFanAt > 18) {
+        const ball = m.ball.seg;
+        const near = { x: ball.px, z: ball.pz };
+        const shot = this.stage.current?.fanReact(near);
+        if (shot) {
+          this.rig.fanShot = { pos: shot.pos, look: shot.look, t: 0, len: 1.9 };
+          this.lastFanAt = this.realT;
+        }
+      }
+      this.coolHit = false;
     }
     if (e.type === 'smash-chance') m.excitement = Math.max(m.excitement, 0.85);
     if (e.type === 'net' && !e.over) {

@@ -326,7 +326,7 @@ export function drawAvatar(ctx, avatar, pose = {}, scale = 110, flip = false) {
   const back = Math.cos(view) < -0.22;
   const side = Math.sin(view);
   const widthScale = 0.78 + 0.22 * Math.abs(Math.cos(view));
-  const ballR = animated.ball?.type === 'tennis' ? RIG_PROPS.tennis : RIG_PROPS.basketball;
+  const ballR = animated.ball?.type === 'tennis' ? RIG_PROPS.tennis : (animated.ball?.radius || RIG_PROPS.basketball);
   const sk = solveAthleteSkeleton({ ...animated, yaw: view, ballRadius: ballR });
   const detail = scale;
   // ~1.5 px of card wall at range, a little more up close (rig units are metres).
@@ -1166,6 +1166,7 @@ export function swingPose(progress, side = 1, kind = 'flat') {
  */
 export function hoopsPose({
   held = false,
+  liveGrip = null,
   gather = 0,
   lift = 0,
   follow = 99,
@@ -1188,7 +1189,7 @@ export function hoopsPose({
     crouch: Math.max(clip.crouch || 0, held ? 0.28 : 0.18),
     hipSway: -0.015,
     rigKey: `hoops:${slot}`,
-    ball: held ? { type: ball?.id || 'orange', spin: 0 } : null,
+    ball: held ? { type: ball?.id || 'orange', spin: 0, radius: 0.145 } : null,
     ballPainter,
     guide: held,
     racket: false,
@@ -1199,6 +1200,13 @@ export function hoopsPose({
     pose.armL = 0.3;
     pose.elbowL = 1.85;
     pose.wristL = -0.16;
+    if (liveGrip) {
+      pose.armR += liveGrip.rise * 0.48;
+      pose.elbowR -= liveGrip.rise * 0.22;
+      pose.wristR += liveGrip.side * 0.38;
+      pose.armL += liveGrip.rise * 0.2;
+      pose.wristL += liveGrip.side * 0.18;
+    }
   }
   if (sidestep > 0) {
     const side = sampleActionProgress('sidestep', sidestep);

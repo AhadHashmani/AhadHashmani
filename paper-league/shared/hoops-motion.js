@@ -179,6 +179,7 @@ export class HoopsMotion {
     // a slow lean or a walk.
     const dipAbs = Math.abs(dip);
     const sideways = Math.abs(gamma - this.grip.gamma);
+    this.pose = { rise: clamp(rise / 48, -1, 1), side: clamp((gamma - this.grip.gamma) / 32, -1, 1) };
 
     if (this.state === 'ready') {
       // A real pickup is a dip and a bump, not a slow lean or a walk. The
@@ -246,7 +247,8 @@ export class HoopsMotion {
         this.liftAt = 0;
         return { reset: true, phase: 'held' };
       }
-      if ((snap >= this.snapRate || jolt >= this.snapJolt) && liftMs > 90) {
+      const wristRelease = snap >= this.snapRate || (snap >= this.snapRate * 0.72 && jolt >= this.snapJolt);
+      if (wristRelease && liftMs > 90) {
         const timing = clamp((liftMs - this.idealMs) / this.windowMs, -1, 1);
         this.state = 'ready';
         this.lastRelease = { timing, liftMs, snap, at: t };

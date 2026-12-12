@@ -270,7 +270,7 @@ void main() {
   // anti-aliasing for scenes drawn without MSAA: where to sample the scene
   vec2 suv = uFxaa > 0.0 ? fxaaUv(tScene, uv, 1.0 / uRes) : uv;
   vec3 col;
-  if (uAberration > 0.0) {
+  if (uAberration > 0.0 && false) { // (Paper League: no colour fringing, it reads as blur)
     vec2 d = (uv - 0.5) * uAberration;
     col = vec3(texture2D(tScene, suv + d).r, texture2D(tScene, suv).g, texture2D(tScene, suv - d).b);
   } else col = texture2D(tScene, suv).rgb;
@@ -308,16 +308,15 @@ void main() {
   col = (col - 0.5) * uContrast + 0.5;
   col = col * uGain + uLift * (1.0 - col);
   float v = smoothstep(0.95, 0.25, length((uv - 0.5) * vec2(uRes.x / uRes.y, 1.0) * 0.9));
-  col *= mix(1.0 - uVignette, 1.0, v);
+  col *= mix(1.0 - uVignette * 0.5, 1.0, v); // (half strength: dark corners hid the court edges)
   col = mix(col, uFlashColor, uFlash);
   vec3 s = toSRGB(clamp(col, 0.0, 1.0));
   if (uLut > 0.0) s = mix(s, texture(tLut, s * (31.0 / 32.0) + 0.5 / 32.0).rgb, uLut);
-  if (uScan > 0.0) s *= 1.0 - uScan * (0.5 + 0.5 * sin(gl_FragCoord.y * 3.14159 * 0.66));
+  // (Paper League: no scanlines, no film grain; the paper tooth is a light touch — the picture stays crisp)
   if (uPaper > 0.0) {
     float f = fbm(gl_FragCoord.xy / 160.0) * 0.55 + vnoise(gl_FragCoord.xy / 2.5) * 0.3 + vnoise(gl_FragCoord.xy * vec2(0.04, 0.4)) * 0.15;
-    s *= 1.0 - uPaper * (f - 0.45);
+    s *= 1.0 - uPaper * 0.3 * (f - 0.45);
   }
-  s += (hash21(uv * uRes + fract(uTime) * 91.7) - 0.5) * uGrain;
   gl_FragColor = vec4(s, 1.0);
 }`;
 

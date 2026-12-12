@@ -43,6 +43,12 @@ const PAPER_MIX = [FX_COLORS.paper, FX_COLORS.white, FX_COLORS.cream, FX_COLORS.
  * preset.
  */
 export const FX_PRESETS = {
+  courtBounce: {
+    layers: [
+      { kind: 'ring', count: 1, life: [0.16, 0.22], size: [5, 8], grow: [45, 65], width: [1.5, 2], color: [FX_COLORS.paper], alpha: 0.75 },
+      { kind: 'shard', count: 6, speed: [55, 120], life: [0.18, 0.3], size: [2, 4], color: PAPER_MIX, gravity: 360, drag: 1, spin: [-4, 4], alpha: 0.8 },
+    ],
+  },
   /** A hit that folds the air: ring, shards, ink and star flecks. */
   creaseBoom: {
     layers: [
