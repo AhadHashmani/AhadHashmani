@@ -22,10 +22,12 @@
 //             screen is, a pull or a push across the body reads as an angle.
 //             Without a real backswing, against the calibrated "towards the
 //             screen" instead.
-//  • spin   — the wrist twist: angular velocity about the vertical over the
-//             last 100 ms. A pendulum swing turns about a horizontal axis, so
-//             anything about the vertical is the wrist. Counter-clockwise seen
-//             from above (a right-hander's hook) = +, which hooks left.
+//  • spin   — the wrist twist: how far the phone turned about the forearm
+//             (vertical at the bottom) over the last 250 ms, in proportion —
+//             7° is a plain swing, 75° a full hook. A pendulum swing turns about
+//             a horizontal axis, so anything about the forearm is the wrist.
+//             Counter-clockwise seen from above (a right-hander's hook) = +,
+//             which hooks left.
 //
 // The twist needs care for the line and the speed: it turns the phone about
 // the forearm, which is only vertical at the very bottom of the swing. Before
@@ -39,6 +41,7 @@
 // which convention a sample uses.
 
 import { qrot, type Vec3 } from './orient';
+import { BOWL_SPEED_MAX, BOWL_SPEED_MIN } from '../shared/protocol';
 
 type Quat = [number, number, number, number]; // x y z w
 
@@ -62,7 +65,7 @@ export interface BowlSample {
 }
 
 export interface BowlThrow {
-  /** ball speed, m/s (2.5 … 10.5) */
+  /** ball speed, m/s (MIN_SPEED … MAX_SPEED), in proportion to the hand's speed */
   speed: number;
   /** direction, radians (+ right), ±0.2: against the backswing, or the screen without one */
   angle: number;
@@ -70,7 +73,7 @@ export interface BowlThrow {
   spin: number;
   /** for tuning: peak swing rate, rad/s (swipe: upward px/ms) */
   peak: number;
-  /** for tuning: mean twist about the vertical, rad/s (swipe: curve, rad) */
+  /** how far the wrist turned through the release, rad, + counter-clockwise (swipe: the stroke's curve, rad) */
   twist: number;
   /** what the angle was measured against */
   ref: 'backswing' | 'screen' | null;
@@ -110,17 +113,21 @@ const N = 256; // ring buffer: the whole swing since the grip (≥ 2.5 s at 100 
 export const ARM_LENGTH = 0.65;
 const SPEED_WIN = 120; // ms before the release: the swing through the bottom
 const AXIS_WIN = 300; // ms before the release: the forward swing, for its axis (the line)
-const SPIN_WIN = 100; // ms before the release: the wrist twist
-const TWIST_DEAD = 0.8; // rad/s about the vertical that is just a wobbly swing
+const SPIN_WIN = 250; // ms before the release: the wrist twist (whenever in that time it happened)
+const TWIST_DEAD = 0.12; // rad (~7°) the hand turns in a plain swing anyway
 const TWIST_NOISE = 0.3; // rad/s (rms per sample) of turning off the swing axis worth explaining as a twist
-const TWIST_FULL = 6; // rad/s: a full hook
+const TWIST_FULL = 1.3; // rad (~75°): a full hook
 const MAX_ANGLE = 0.2;
 const MIN_LINE = 1.5; // rad/s: slower than this the direction is mostly noise
 const BACK_RATE = 1.5; // rad/s: a backswing is at least this fast…
 const BACK_MS = 150; // …for at least this long
 const BACK_TURN = 0.6; // rad: a bigger turn between backswing and release isn't a pull or a push
-export const MIN_SPEED = 2.5;
-export const MAX_SPEED = 10.5;
+export const MIN_SPEED = BOWL_SPEED_MIN;
+export const MAX_SPEED = BOWL_SPEED_MAX;
+/** ball speed per m/s of hand speed (the ball rolls off the fingertips a touch faster than the wrist moves) */
+export const SPEED_GAIN = 1.33;
+/** past this the speed eases into MAX_SPEED (still rising: a harder swing is always a faster ball) */
+const SPEED_KNEE = 11;
 /** the arm's pendulum angle with the ball held up in front, looked at (the TV draws it at the chest) */
 export const ARM_FRONT = 1.1;
 export const ARM_MAX = 2.2;
@@ -128,22 +135,23 @@ const PULL_MEMORY = 0.35; // s: how long the arm's direction read from the swing
 const PULL_RATE = 1.8; // rad/s: slower swings pull too little to read
 
 /**
- * Hand speed at the release (m/s) → ball speed (m/s). Linear through the
- * useful range — a relaxed swing (~7.5 rad/s ≈ 4.9 m/s at the hand) rolls at
- * ~6.6, a hard one (~12 rad/s) at ~9 — then eases into the ceiling. Even no
- * swing at all still rolls the ball gently.
+ * Hand speed at the release (m/s) → ball speed (m/s): proportional, so the
+ * ball rolls as fast as the throw was — a gentle roll (~3.5 rad/s ≈ 2.3 m/s at
+ * the hand) at ~3, a relaxed swing (~7.5 rad/s) at ~6.5, a hard one
+ * (~13 rad/s) at ~11 — easing into the ceiling only past that. No swing at all
+ * still rolls the ball gently (the floor), so it always reaches the pins.
  */
 export function ballSpeed(hand: number): number {
-  const lin = MIN_SPEED + 0.85 * Math.max(0, hand);
-  const knee = 9;
-  if (lin <= knee) return lin;
-  const room = MAX_SPEED - knee;
-  return knee + room * (1 - Math.exp(-(lin - knee) / room));
+  const lin = SPEED_GAIN * Math.max(0, hand);
+  if (lin <= SPEED_KNEE) return Math.max(MIN_SPEED, lin);
+  const room = MAX_SPEED - SPEED_KNEE;
+  return SPEED_KNEE + room * (1 - Math.exp(-(lin - SPEED_KNEE) / room));
 }
 
-function twistToSpin(w: number): number {
-  const a = Math.abs(w);
-  return a <= TWIST_DEAD ? 0 : Math.sign(w) * Math.min(1, (a - TWIST_DEAD) / (TWIST_FULL - TWIST_DEAD));
+/** how far the wrist turned (rad, + counter-clockwise from above) → spin −1..1, in proportion */
+export function twistToSpin(turned: number): number {
+  const a = Math.abs(turned);
+  return a <= TWIST_DEAD ? 0 : Math.sign(turned) * Math.min(1, (a - TWIST_DEAD) / (TWIST_FULL - TWIST_DEAD));
 }
 
 export class BowlDetector {
@@ -495,7 +503,7 @@ export class BowlDetector {
       // what's left once the turning about that one axis is taken out
       const res = m00 + m11 + m22 - (ax * ax * m00 + ay * ay * m11 + az * az * m22 + 2 * (ax * ay * m01 + ax * az * m02 + ay * az * m12));
       const hl = Math.hypot(ax, ay) || 1;
-      return { res, lx: ax / hl, ly: ay / hl };
+      return { res, lx: ax / hl, ly: ay / hl, L: [ax, ay, az] as Vec3 };
     };
 
     // Only when there is a twist to explain: with none, the plain fit is right
@@ -693,14 +701,29 @@ export class BowlDetector {
       }
     }
 
-    // spin: the wrist twist about the vertical just before letting go
-    let sz = 0,
-      m = 0;
+    // spin: how far the wrist turned the phone over the last 250 ms before
+    // letting go — an angle, so the hook follows how much the hand twisted,
+    // whenever in that time it did. With the forearm found, the turn about it
+    // (up the arm: counter-clockwise from above at the bottom = +); otherwise
+    // the turn about the vertical that the swing's own (fitted, maybe leaning)
+    // axis doesn't explain, so an arm swinging out to the side isn't a hook.
+    const L3 = best.L;
+    let up = 1;
+    if (arm && anchor) up = qrot(P[0], arm)[2] < 0 ? -1 : 1;
+    let twist = 0;
     for (let i = 0; i < n && t - T[all[i]] <= SPIN_WIN; i++) {
-      sz += W[i][2];
-      m++;
+      const w = W[i];
+      let r: number;
+      if (arm && anchor) r = up * dot(w, qrot(P[i], arm));
+      else {
+        const k = dot(w, L3);
+        r = w[2] - k * L3[2];
+      }
+      const older = i + 1 < all.length ? T[all[i + 1]] : T[all[i]] - 1000 / 60;
+      // (the newest sample's rate runs on to the release)
+      const span = clamp((i === 0 ? t - older : T[all[i]] - older) / 1000, 0, 0.05);
+      twist += r * span;
     }
-    const twist = m ? sz / m : 0;
 
     const hand = peak * ARM_LENGTH * Math.sqrt(this.sensitivity);
     return { speed: ballSpeed(hand), angle, spin: twistToSpin(twist), peak, twist, ref };
@@ -733,8 +756,8 @@ export function swipeThrow(pts: SwipePoint[]): BowlThrow {
   const fvx = (end.x - pts[k].x) / dt,
     fvy = (end.y - pts[k].y) / dt;
   const up = Math.max(0, -fvy); // px/ms
-  // ~1.5 px/ms is a relaxed flick (≈ a 6.3 m/s roll), ~3 a hard one
-  const speed = ballSpeed(up * 3);
+  // ~1.3 px/ms is a relaxed flick (≈ a 6.2 m/s roll), ~2.5 a hard one (≈ 12)
+  const speed = ballSpeed(up * 3.6);
 
   // the line: start → end, so a stroke curving into the pocket aims at it
   const p0 = pts[0];

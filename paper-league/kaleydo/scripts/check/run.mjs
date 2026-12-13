@@ -41,6 +41,7 @@ const CHECKS = [
   ['baseball-game-test.ts', 'baseball rules'],
   ['baseball-anim-test.ts', 'baseball animation: catcher, throw back, rewind'],
   ['sim.ts', 'tennis CPU-vs-CPU matches finish, and replay identically from the same seed'],
+  ['arcade-tennis-test.ts', 'arcade tennis: the wide court, no faults, curve shots, characters and abilities'],
 ];
 
 /** Slower: tuning reports and traces. A non-zero exit means one crashed; the numbers are for reading. */

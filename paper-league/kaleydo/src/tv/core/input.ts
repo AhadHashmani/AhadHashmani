@@ -44,6 +44,8 @@ export interface SwingEv {
   /** racket-head direction at contact, degrees (player frame), if calibrated */
   path?: number | null;
   attack?: number;
+  /** wrist roll through contact, −1..1 (a curve shot in arcade play) */
+  curve?: number;
   /** what the age is made of (pad swings), for the TV's latency readout */
   parts?: SwingAgeParts;
 }
@@ -193,6 +195,8 @@ export class Input {
   onButton: (slot: number, b: Btn, down: boolean) => void = () => {};
   onSeatsChanged: () => void = () => {};
   onWave: (slot: number) => void = () => {};
+  /** tennis (arcade): a player fired their character ability */
+  onAbility: (slot: number) => void = () => {};
   onPrep: (slot: number, side: 'fh' | 'bh') => void = () => {};
   /** tennis: a phone's swing has begun (its onset, before it is confirmed): `age` s ago, the side if the phone could tell */
   onSwingStart: (slot: number, side: 'fh' | 'bh' | undefined, age: number) => void = () => {};
@@ -432,7 +436,7 @@ export class Input {
         {
           const age = this.ageOf(rt, m.lat, m.age, SWING_AGE_MAX, m.ts);
           const a = this.ageParts;
-          this.onSwing({ slot: seat.slot, power: m.power, spin: m.spin, age, source: 'pad', side: m.side, path: m.path, attack: m.attack, parts: { detector: a.detector, uplink: a.uplink, transit: a.transit, sum: a.sum, transport: seat.transport } });
+          this.onSwing({ slot: seat.slot, power: m.power, spin: m.spin, age, source: 'pad', side: m.side, path: m.path, attack: m.attack, curve: m.curve, parts: { detector: a.detector, uplink: a.uplink, transit: a.transit, sum: a.sum, transport: seat.transport } });
         }
         break;
       case 'toss':
@@ -443,6 +447,9 @@ export class Input {
         break;
       case 'wave':
         this.onWave(seat.slot);
+        break;
+      case 'ability':
+        this.onAbility(seat.slot);
         break;
       case 'prep':
         this.onPrep(seat.slot, m.side);
@@ -565,6 +572,12 @@ export class Input {
     if (b) {
       e.preventDefault();
       if (!e.repeat) this.onButton(0, b, down);
+      return;
+    }
+    // E: a tennis character's ability (arcade play)
+    if (down && !e.repeat && e.key.toLowerCase() === 'e' && !this.bowlMode && !this.archeryMode && !this.duelMode) {
+      this.lastLocalInput = performance.now();
+      this.onAbility(0);
       return;
     }
     if (this.bowlMode) {

@@ -19,7 +19,12 @@ export interface ShotSpec {
   maxApex?: number;
   /** Rush: this flight's gravity is heavier by this factor (a faster ball still clears the net and drops in) */
   gMul?: number;
+  /** a curve shot (arcade): sideways bend, world x, −1..1; the ball still lands on (tx, tz) */
+  curve?: number;
 }
+
+/** sideways acceleration of a full curve, m/s² */
+export const CURVE_ACCEL = 9;
 
 export function gravityFor(spin: number) {
   return COURT.gravity * clamp(1 + 0.42 * spin, 0.62, 1.45);
@@ -57,6 +62,16 @@ export function buildShot(from: V3, spec: ShotSpec, t0: number): Seg {
       seg = mk(from, spec, T, g, k, t0);
     }
   }
+  if (spec.curve && Math.abs(spec.curve) > 0.02) {
+    // Bend it: a sideways pull while it flies, with the launch aimed off by the drift so it still lands on target.
+    const ax = clamp(spec.curve, -1, 1) * CURVE_ACCEL;
+    const tl = segTimeAtZ(seg, spec.tz);
+    const tau = tl === null ? T : Math.max(0.05, tl - t0);
+    const e = k > 1e-6 ? (1 - Math.exp(-k * tau)) / k : tau;
+    const drift = k > 1e-6 ? (ax / k) * (tau - e) : 0.5 * ax * tau * tau;
+    seg.vx -= drift / e;
+    seg.ax = ax;
+  }
   return seg;
 }
 
@@ -84,6 +99,8 @@ export interface SwingInput {
   smash?: boolean;
   /** the opponents' mean x (a perfect smash finds the open court) */
   oppX?: number;
+  /** a curve from the wrist's roll at contact (arcade), −1..1 in the player's own left/right */
+  curve?: number;
 }
 
 /** how fast a swing must be to smash a smash chance (slower: a push back) */
@@ -220,7 +237,7 @@ export function humanShot(
   depth = clamp(depth + rng.gauss() * sz, 0.8, 14);
 
   return {
-    spec: { tx, tz: fwd * depth, speed, spin: s, clear, netted: clear < 0, maxApex: kind === 'lob' ? 9 : 6 },
+    spec: { tx, tz: fwd * depth, speed, spin: s, clear, netted: clear < 0, maxApex: kind === 'lob' ? 9 : 6, curve: COURT.arcade && sw.curve ? clamp(sw.curve, -1, 1) * right : undefined },
     perfect,
     kind,
   };

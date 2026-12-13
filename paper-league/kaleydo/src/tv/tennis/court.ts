@@ -5,6 +5,8 @@ export const COURT = {
   halfL: 11.885,
   /** a real court; useWideCourt() widens it for local play */
   singlesHalfW: 4.115,
+  /** arcade rules (local play): no faults, a serve can land anywhere in the other court */
+  arcade: false,
   doublesHalfW: 5.485,
   service: 6.4,
   netH: 0.914,
@@ -22,7 +24,9 @@ export const COURT = {
  * world builds its court.
  */
 export function useWideCourt(on: boolean) {
-  COURT.singlesHalfW = on ? 4.8 : 4.115;
+  // the doubles alleys are part of the court: one big box, sideline to sideline
+  COURT.singlesHalfW = on ? COURT.doublesHalfW : 4.115;
+  COURT.arcade = on;
 }
 
 export function netHeightAt(x: number) {

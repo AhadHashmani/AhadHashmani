@@ -3,6 +3,7 @@
 import { COURT, netHeightAt, sideOf, inCourt, serviceBox, inBox, serveSideSign, fwdOf } from './court';
 import { type Seg, segPos, segVel, segTimeDown, segTimeAtZ, bounceSeg, predictPath, segApexY, PathBuf } from './ball';
 import { buildShot, humanShot, serveShot, type ShotSpec, type Stroke, type SwingInput } from './shot';
+import { charDef, ABILITY_RECHARGE, type CharId } from './characters';
 import { TPlayer, type Ctrl, type HitPlan, type AthleticMove, type SwingState } from './player';
 import { aiShot, recoveryPos, AI_LEVELS } from './ai';
 import { Score } from './score';
@@ -20,6 +21,8 @@ export interface PlayerSpec {
   look: Look;
   handed: 1 | -1;
   ctrl: Ctrl;
+  /** arcade play: which character (stats and ability) */
+  char?: CharId;
 }
 
 export interface MatchConfig {
@@ -48,6 +51,10 @@ export interface SwingIn {
   spin: number;
   side?: 'fh' | 'bh' | 'oh';
   path?: number | null;
+  /** arcade: where the racket face pointed at contact, degrees (− left, + right), from the phone's pose */
+  face?: number | null;
+  /** arcade: a curve from the wrist roll, −1..1 */
+  curve?: number;
 }
 
 export type PointReason = 'ace' | 'winner' | 'out' | 'net' | 'double' | 'unreturned' | 'wide' | 'long';
@@ -103,6 +110,7 @@ export type MatchEvent =
       lastHitter: TPlayer | null;
     }
   | { type: 'serve-ready'; p: TPlayer; second: boolean }
+  | { type: 'ability'; p: TPlayer; id: string; label: string; color: string }
   | { type: 'state'; state: MatchState }
   | { type: 'close-call'; pos: V3 };
 
@@ -252,6 +260,18 @@ export class Match {
     this.gravityScale = cfg.gravityScale ?? 1;
     cfg.players.forEach((ps, i) => {
       const p = new TPlayer(i, ps.team, ps.ctrl, ps.name, ps.look, ps.handed);
+      if (ps.char && COURT.arcade) {
+        const c = charDef(ps.char);
+        p.char = c;
+        p.maxSpeed *= c.speed;
+        p.accel *= c.accel;
+        p.powerMul = c.power;
+        p.reachMul = c.reach;
+        p.highReach = c.high;
+        // humans get a little extra reach in arcade play: easier to get a racket on it
+        if (p.human) p.reachMul *= 1.15;
+        p.abilityCharge = 0.6;
+      }
       this.players.push(p);
     });
     // doubles roles: first listed on each team plays back
@@ -597,9 +617,14 @@ export class Match {
       this.whiff(p, chosen, tau, Math.round(dt * 1000), tau < 0 ? 'early' : 'late');
       return;
     }
-    const aim = this.aimFor(p, chosen, inp.path);
+    let aim = this.aimFor(p, chosen, inp.path);
+    // arcade: point the racket face where you want it to go — it counts as much as the swing's path
+    if (COURT.arcade && inp.face !== null && inp.face !== undefined) {
+      const faceAim = clamp(inp.face / 28, -1, 1);
+      aim = aim === undefined ? faceAim : clamp(0.5 * aim + 0.5 * faceAim, -1, 1);
+    }
     lj.hit = true;
-    this.scheduleHit(p, { ...plan, stroke: chosen }, { power: inp.power, spin: inp.spin, tau, aim, crossed: chosen !== plan.stroke, dtMs: Math.round(dt * 1000), smash }, tEvent, true, tView);
+    this.scheduleHit(p, { ...plan, stroke: chosen }, { power: inp.power, spin: inp.spin, tau, aim, crossed: chosen !== plan.stroke, dtMs: Math.round(dt * 1000), smash, curve: inp.curve }, tEvent, true, tView);
   }
 
   /** an overhead on a ball high enough to put away: a smash chance */
@@ -921,7 +946,7 @@ export class Match {
       const p = segPos(s, this.ball.nextBounce, sp);
       if (sideOf(p.z) === R) {
         out = this.ball.serve
-          ? !inBox(serviceBox(this.ball.lastHitTeam, this.score.deuceCourt), p.x, p.z, 0.04)
+          ? !this.serveIn(this.ball.lastHitTeam, p.x, p.z, 0.04)
           : !inCourt(p.x, p.z, this.doubles, 0.04);
       }
     }
@@ -1055,6 +1080,7 @@ export class Match {
     if (this.poached.size) this.settlePoaches(t);
     this.stepBall(t0, t);
     this.applyPowerStates();
+    this.stepAbilities(dt);
     this.stepPlayers(dt);
     this.excitement = Math.max(0.15, this.excitement - dt * 0.05);
   }
@@ -1116,7 +1142,7 @@ export class Match {
             first = true;
             const slack = 0.035;
             const good = b.serve
-              ? inBox(serviceBox(H, this.score.deuceCourt), p.x, p.z, slack)
+              ? this.serveIn(H, p.x, p.z, slack)
               : inCourt(p.x, p.z, this.doubles, slack);
             if (!good) {
               out = true;
@@ -1126,7 +1152,7 @@ export class Match {
               this.letServe();
             } else {
               const edge = b.serve
-                ? inBox(serviceBox(H, this.score.deuceCourt), p.x, p.z, -0.12)
+                ? this.serveIn(H, p.x, p.z, -0.12)
                 : inCourt(p.x, p.z, this.doubles, -0.15);
               if (!edge) this.onEvent({ type: 'close-call', pos: p });
             }
@@ -1258,7 +1284,7 @@ export class Match {
 
       // stamina: sprints drain it; standing still (and the gaps between points) bring it back
       const sp = hyp2(p.vx, p.vz);
-      if (this.state === 'play') p.stamina -= Math.max(0, sp / p.runMul - 2.2) * 0.05 * dt;
+      if (this.state === 'play') p.stamina -= Math.max(0, sp / (p.runMul * p.dashMul) - 2.2) * 0.05 * dt * (p.char?.drain ?? 1);
       p.stamina = clamp(p.stamina + (this.state === 'play' ? (sp < 1.2 ? 0.045 : 0) : 0.45) * dt, 0, 1);
       if (p.tired > 0 && !p.tiredShown && this.state === 'play') {
         p.tiredShown = true;
@@ -1337,6 +1363,20 @@ export class Match {
 
   /** A fan or a magnet changes the shot being built (and is spent by it). */
   private applyPowerShot(p: TPlayer, spec: ShotSpec, oppX: number) {
+    if (p.char) spec.speed *= p.powerMul;
+    if (p.abilityShot === 'power') {
+      // Power Shot: a flat rocket
+      spec.speed *= 1.45;
+      spec.clear = Math.max(0.05, spec.clear * 0.55);
+      p.abilityShot = null;
+    } else if (p.abilityShot === 'pinpoint') {
+      // Pinpoint: deep into the corner away from them, curling in off the outside
+      const side = oppX > 0 ? -1 : 1;
+      spec.tx = side * (COURT.singlesHalfW - 0.45);
+      spec.tz = Math.sign(spec.tz || p.fwd) * (COURT.halfL - 1.3);
+      spec.curve = -side * 0.75;
+      p.abilityShot = null;
+    }
     if (this.powerUntil.fan[p.team] > this.t) {
       spec.speed *= 1.18;
       if (spec.clear > 0) spec.clear *= 0.9;
@@ -1354,7 +1394,43 @@ export class Match {
     for (const p of this.players) {
       const other = (1 - p.team) as 0 | 1;
       p.powerRun = this.powerUntil.feather[other] > this.t ? 0.42 : 1;
-      p.frozen = this.powerUntil.stamp[other] > this.t;
+      p.frozen = this.powerUntil.stamp[other] > this.t || p.frozenUntil > this.t;
+    }
+  }
+
+  // ------------------------------------------------------------ character abilities (arcade)
+
+  /** Fire a slot's ability (the phone's ABILITY button, E on a keyboard). Returns true if it went off. */
+  ability(slot: number): boolean {
+    const p = this.players.find((q) => q.slot === slot && q.char);
+    return p ? this.fireAbility(p) : false;
+  }
+
+  private fireAbility(p: TPlayer): boolean {
+    const c = p.char;
+    if (!c || p.abilityCharge < 1 || this.state === 'over' || this.state === 'intro') return false;
+    p.abilityCharge = 0;
+    const id = c.ability.id;
+    if (id === 'dash' || id === 'hop') p.abilityUntil = this.t + c.ability.seconds;
+    else if (id === 'power' || id === 'pinpoint') p.abilityShot = id;
+    else if (id === 'freeze') for (const q of this.team((1 - p.team) as 0 | 1)) q.frozenUntil = this.t + c.ability.seconds;
+    this.onEvent({ type: 'ability', p, id, label: c.ability.name, color: c.ability.color });
+    return true;
+  }
+
+  /** charge abilities during play, run the timed ones, and let the CPU use theirs */
+  private stepAbilities(dt: number) {
+    for (const p of this.players) {
+      const c = p.char;
+      if (!c) continue;
+      if (this.state === 'play' && p.abilityCharge < 1) p.abilityCharge = Math.min(1, p.abilityCharge + dt / ABILITY_RECHARGE);
+      const on = p.abilityUntil > this.t;
+      p.dashMul = on && c.ability.id === 'dash' ? 1.7 : 1;
+      // Super Hop: reach balls far above the head and take them out of the air
+      p.highReach = on && c.ability.id === 'hop' ? 5.4 : c.high;
+      if (!p.human && p.abilityCharge >= 1 && this.state === 'play' && this.ball.live && this.ball.lastHitTeam !== p.team && this.rng.chance(dt * 0.35)) {
+        this.fireAbility(p);
+      }
     }
   }
 
@@ -1522,7 +1598,18 @@ export class Match {
     this.endRallyTo(null, 1.4);
   }
 
+  /** where a serve must land: the service box, or (arcade rules) anywhere in the other court */
+  private serveIn(H: number, x: number, z: number, slack: number) {
+    if (COURT.arcade) return sideOf(z) !== H && inCourt(x, z, this.doubles, slack);
+    return inBox(serviceBox(H, this.score.deuceCourt), x, z, slack);
+  }
+
   private fault(reason: 'net' | 'out') {
+    // arcade rules: no faults — a missed serve is simply served again
+    if (COURT.arcade) {
+      this.letServe();
+      return;
+    }
     this.score.faults++;
     const double = this.score.faults >= 2;
     this.onEvent({ type: 'fault', double, reason });

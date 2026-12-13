@@ -3,6 +3,7 @@
 // decide *when* and *how* to swing.
 
 import { COURT, fwdOf } from './court';
+import type { CharDef } from './characters';
 import type { PathBuf, PathSample } from './ball';
 import type { Stroke, SwingInput } from './shot';
 import type { Look } from '../chars/look';
@@ -140,6 +141,20 @@ export class TPlayer {
   /** this player's natural "straight" swing path per stroke (degrees), learned */
   pathNeutral: Record<'fh' | 'bh' | 'oh', number> = { fh: 0, bh: 0, oh: 0 };
   hits = 0;
+  /** the character (arcade play): stats and ability, see characters.ts */
+  char: CharDef | null = null;
+  /** ball speed multiplier off this player's racket */
+  powerMul = 1;
+  /** side reach multiplier and the highest ball they can take */
+  reachMul = 1;
+  highReach = 3.0;
+  /** ability: 0..1 charge, and the ability's running effect until this sim time */
+  abilityCharge = 0;
+  abilityUntil = -1;
+  /** a one-shot ability (Power Shot, Pinpoint) waiting for the next hit */
+  abilityShot: 'power' | 'pinpoint' | null = null;
+  /** frozen by an opponent's Freeze until this sim time */
+  frozenUntil = -1;
 
   constructor(
     public id: number,
@@ -165,8 +180,10 @@ export class TPlayer {
 
   /** running speed factor: a tired player loses up to a quarter of their pace */
   get pace() {
-    return (1 - 0.24 * this.tired) * this.runMul * this.powerRun;
+    return (1 - 0.24 * this.tired) * this.runMul * this.powerRun * this.dashMul;
   }
+  /** Dash: the fox runs much faster while it lasts */
+  dashMul = 1;
   get slot() {
     return this.ctrl.kind === 'human' ? this.ctrl.slot : -1;
   }
@@ -282,7 +299,7 @@ export class TPlayer {
       if (!(team0 ? s.z > 0.4 : s.z < -0.4)) continue;
       if (s.t < now + 0.08) continue;
       if (opts.mustBounce && s.bounces === 0) continue;
-      if (s.y < 0.22 || s.y > 3.0) continue;
+      if (s.y < 0.22 || s.y > this.highReach) continue;
       if (opts.at !== undefined && Math.abs(s.t - opts.at) > (opts.spread ?? 0.2)) continue;
       const volley = s.bounces === 0;
       const overhead = s.y > 1.95;
@@ -299,11 +316,11 @@ export class TPlayer {
           sz = s.z - fwd * REACH.ohFwd;
         } else if (ci === 0) {
           stroke = 'fh';
-          sx = s.x - fs * REACH.fhSide;
+          sx = s.x - fs * REACH.fhSide * this.reachMul;
           sz = s.z - fwd * REACH.fhFwd;
         } else {
           stroke = 'bh';
-          sx = s.x + fs * REACH.bhSide;
+          sx = s.x + fs * REACH.bhSide * this.reachMul;
           sz = s.z - fwd * REACH.bhFwd;
         }
         const d = hyp2(sx - this.x, sz - this.z);

@@ -486,6 +486,41 @@ export class Hud {
     }
   }
 
+  private abil: { el: HTMLElement; name: HTMLElement; who: HTMLElement; fill: HTMLElement; key: string }[] = [];
+  /**
+   * The characters' abilities, top-left (your side) and top-right (the other side): who, the ability, a charge
+   * bar that fills over the rally, and a glow when it is ready or running.
+   */
+  setAbilities(list: { team: 0 | 1; name: string; who: string; color: string; charge: number; active: boolean }[]) {
+    for (const team of [0, 1] as const) {
+      let a = this.abil[team];
+      const info = list.find((x) => x.team === team);
+      if (!a) {
+        const name = h('b', null, '');
+        const who = h('span', { class: 'who' }, '');
+        const fill = h('i', { class: 'fill' });
+        const el = h('div', { class: `abil abil-${team ? 'right' : 'left'}` }, who, name, h('div', { class: 'bar' }, fill));
+        this.el.append(el);
+        a = this.abil[team] = { el, name, who, fill, key: '' };
+      }
+      if (!info) {
+        a.el.hidden = true;
+        continue;
+      }
+      a.el.hidden = false;
+      const ready = info.charge >= 1;
+      const key = `${info.who}|${info.name}|${Math.round(info.charge * 50)}|${ready}|${info.active}`;
+      if (key === a.key) continue;
+      a.key = key;
+      a.who.textContent = info.who;
+      a.name.textContent = info.active ? `${info.name}!` : ready ? `${info.name} · READY` : info.name;
+      a.el.style.setProperty('--ac', info.color);
+      a.fill.style.width = `${Math.round(Math.min(1, info.charge) * 100)}%`;
+      a.el.classList.toggle('ready', ready && !info.active);
+      a.el.classList.toggle('active', info.active);
+    }
+  }
+
   update(dt: number) {
     this.time += dt;
     if (this.calloutQueue.length && this.time >= this.calloutUntil && this.calloutQueue[0].at <= this.time) {

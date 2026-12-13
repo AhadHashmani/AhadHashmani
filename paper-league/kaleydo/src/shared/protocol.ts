@@ -28,6 +28,8 @@ export interface SwingMsg {
   /** horizontal direction the racket head was travelling at contact, degrees
    *  relative to the calibrated "towards the screen" (− left, + right); null if uncalibrated */
   path?: number | null;
+  /** curve from the wrist rolling through contact, −1..1 (+ = bends to the player's right) */
+  curve?: number;
 }
 
 /** Appearance a player picks on their phone. */
@@ -51,6 +53,8 @@ export type PadMsg =
   | { type: 'btn'; b: PadButton; down: boolean }
   | { type: 'prefs'; name: string; handed: Handed; look?: LookPrefs; demo?: string[] }
   | { type: 'wave'; power: number }
+  /** tennis (arcade): fire this player's character ability */
+  | { type: 'ability' }
   /** a backswing: the player is setting up on this side */
   | { type: 'prep'; side: 'fh' | 'bh'; lat: number; ts?: number }
   /** tennis: a swing has just begun (its rotation is ramping up, ~100 ms before the peak that confirms it) — the character's stroke can start; the 'swing' that follows decides everything. `age` ms since that onset */
@@ -116,8 +120,52 @@ export type PadFx =
   /** tennis: you smashed it */
   | 'smash';
 
+/** bowling: one throw, as the phone's stats show it */
+export interface BowlThrowStat {
+  /** km/h */
+  kph: number;
+  /** the line, degrees: + right of straight down the lane */
+  line: number;
+  /** the hook it was given: boards at the head pin, + left, − right */
+  hook: number;
+  /** how it went (absent while it rolls) */
+  mark?: 'strike' | 'spare' | 'split' | 'gutter' | 'miss' | 'pins';
+  pins?: number;
+}
+
+/** bowling: the game so far, for a phone whose player isn't bowling right now (and for theirs, after) */
+export interface BowlStats {
+  /** who's bowling now; frame and ball count from 0 */
+  up: { name: string; color: string; cpu: boolean; you: boolean; frame: number; ball: number; score: number; last: BowlThrowStat | null };
+  /** you, if you're in this game */
+  me: {
+    score: number;
+    /** the frame you're on (0-based; 10 = done) */
+    frame: number;
+    place: number;
+    of: number;
+    strikes: number;
+    spares: number;
+    gutters: number;
+    /** fastest and average ball, km/h (0 before the first) */
+    best: number;
+    avg: number;
+    last: BowlThrowStat | null;
+    /** each frame's boxes as the scoreboard writes them ('X', '7/', '9-', 'X7/'), '' not yet bowled */
+    frames: string[];
+    /** each frame's running total, null while it waits on bonus balls or isn't bowled */
+    totals: (number | null)[];
+  } | null;
+  /** everyone's total, in order of play */
+  board: { name: string; color: string; score: number; up: boolean; you: boolean }[];
+}
+
 export type TVMsg =
   | { type: 'welcome'; slot: number; color: string; name: string }
+  /** tennis (arcade): your character's ability and how charged it is (0..1); active while it runs */
+  | { type: 'ability'; name: string; color: string; charge: number; active: boolean }
+  /** bowling: the game's stats for this phone (sent at each turn, release and result) */
+  | { type: 'bowlstats'; s: BowlStats }
   | { type: 'full' }
   /** lock: show the panel but don't take input (bowling while your ball rolls,
    *  archery while your arrow flies — the last throw and the verdict stay in view) */
@@ -211,6 +259,10 @@ export type ServerToPad =
   | { type: 'pong'; t: number; st: number }
   | { type: 'link'; transport: string; st: number }
   | { type: 'bye'; reason: string };
+
+/** bowling: the ball's speed range, m/s. The phone maps the swing into it (pad/bowl.ts ballSpeed), the TV keeps throws within it */
+export const BOWL_SPEED_MIN = 2.5;
+export const BOWL_SPEED_MAX = 13;
 
 export const PLAYER_COLORS = ['#ff5a6e', '#3aa8ff', '#ffc53d', '#35d49a'];
 export const PLAYER_COLOR_NAMES = ['Red', 'Blue', 'Yellow', 'Green'];
