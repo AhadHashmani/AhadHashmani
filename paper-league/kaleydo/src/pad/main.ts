@@ -8,6 +8,7 @@ import './pad.css';
 import { PadLink, type LinkStatus } from './link';
 import { SwingDetector, type MotionSample, type SwingEvent } from './swing';
 import { BowlDetector, swipeThrow, MIN_SPEED, MAX_SPEED, type BowlSample, type BowlThrow, type SwipePoint } from './bowl';
+import { BowlStatsView } from './bowlstats';
 import { SwordDetector, swipeStrike, guardLine, type GuardLine, type SwordSample, type SwordStrike } from './sword';
 import { qrot, type Vec3 } from './orient';
 import { MotionFront, bowlSample, rawMotion, swordSample, swingSample, type Motion, type RawMotion, type RawOrient } from './pipeline';
@@ -15,7 +16,7 @@ import { Recorder, captureName } from './capture';
 import { PadAudio } from './audio';
 import { keepPortrait, toDevice } from './portrait';
 import { haptic } from './haptic';
-import type { Handed, LookPrefs, PadButton, PadFx, PadMode, PadMsg, ServerToPad } from '../shared/protocol';
+import type { BowlStats, Handed, LookPrefs, PadButton, PadFx, PadMode, PadMsg, ServerToPad } from '../shared/protocol';
 import { HAIRS, HAIR_NAMES, EYES, SKIN_TONES, HAIR_TONES } from '../shared/protocol';
 import { hashStr } from '../shared/hash';
 import { playerLook } from '../tv/chars/look';
@@ -325,6 +326,15 @@ const skipPanel = h('div', { class: 'panel skip' }, panelTop(pauseBtn(), h('div'
 const waitTitle = h('div', { class: 'wtitle' }, 'Connecting…');
 const waitHint = h('div', { class: 'whint' }, '');
 const waitPanel = h('div', { class: 'panel wait' }, h('div', { class: 'wicon' }, h('div', { class: 'spinner' }), h('i', { class: 'tvglyph' }, ICON.tv())), waitTitle, waitHint);
+// bowling: while someone else bowls, the game's stats fill the waiting screen
+const bowlStatsView = new BowlStatsView();
+waitPanel.append(bowlStatsView.el);
+let bowlStats: BowlStats | null = null;
+function showBowlStats() {
+  const on = !!bowlStats && (mode === 'wait' || mode === 'watch');
+  waitPanel.classList.toggle('stats', on);
+  if (on) bowlStatsView.show(bowlStats!);
+}
 
 // bowling: the phone is the ball. Hold the big grip pad (the ball is in your
 // hand), swing back and forward, let go at the bottom. Move (◀ ▶) and aim
@@ -845,6 +855,8 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
   locked = lock && (m === 'bowl' || m === 'bow');
   bowlPanel.classList.toggle('locked', locked && m === 'bowl');
   bowPanel.classList.toggle('locked', locked && m === 'bow');
+  // (the stats belong to the bowling game: anything but its turns and waits means it's over)
+  if (m !== 'bowl' && m !== 'wait' && m !== 'watch') bowlStats = null;
   if (m === 'bowl') sport = 'bowl';
   else if (m === 'sword') sport = 'duel';
   else if (m === 'bow') sport = 'archery';
@@ -874,6 +886,7 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
     // waiting on the link: a spinner; otherwise the TV is where it's at
     waitPanel.classList.toggle('busy', link.status !== 'online' || slot < 0);
   }
+  showBowlStats();
   if (m === 'menu') {
     menuTitle.textContent = title || 'PAPER LEAGUE';
     menuHint.textContent = hint || 'Use the pad · A to choose';
@@ -993,6 +1006,11 @@ function onMessage(m: ServerToPad) {
       break;
     case 'score':
       scoreLine.textContent = m.line;
+      break;
+    case 'bowlstats':
+      bowlStats = m.s;
+      sport = 'bowl';
+      showBowlStats();
       break;
     case 'fx': {
       if (sport === 'duel') {
@@ -1816,7 +1834,9 @@ function showThrow(r: BowlThrow) {
   popAgain(gripWrap);
   const deg = Math.round((Math.abs(r.angle) * 180) / Math.PI);
   const line = deg < 1 ? 'straight' : `${deg}° ${r.angle > 0 ? 'right' : 'left'}`;
-  const hook = Math.abs(r.spin) < 0.15 ? 'no hook' : `${Math.abs(r.spin) > 0.6 ? 'big hook' : 'hook'} ${r.spin > 0 ? '←' : '→'}`;
+  // the hook in proportion to the twist (and, with motion, how far the wrist turned)
+  const turned = !motionOK || !r.twist ? '' : ` (${Math.round((Math.abs(r.twist) * 180) / Math.PI)}° twist)`;
+  const hook = Math.abs(r.spin) < 0.05 ? 'no hook' : `hook ${Math.round(Math.abs(r.spin) * 100)}% ${r.spin > 0 ? '←' : '→'}${turned}`;
   bowlShot.textContent = `${r.speed.toFixed(1)} m/s · ${line} · ${hook}`;
   audio.swish(p);
   clearTimeout(gripIdleTimer);

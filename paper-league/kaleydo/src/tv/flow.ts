@@ -33,6 +33,7 @@ import { RANGE } from './archery/range';
 const RANGE_FULL = RANGE.fullSpeed;
 import type { DuelEvent, Duelist } from './duel/types';
 import type { BowlEvent } from './bowling/game';
+import { BowlStatsBook } from './bowling/stats';
 import type { MatchmakingEvent, PadMode, PadMsg } from '../shared/protocol';
 import type { NetEnd, NetStart } from '../shared/net';
 import { PHONE, SITE_URL } from './phone';
@@ -2717,6 +2718,17 @@ export class Flow {
   private bowlHud: BowlHud | null = null;
   private bowlCfg: { world: string; cpu: number } | null = null;
   private bowlRoll = { x: 0, z: 0, on: false };
+  private bowlStats = new BowlStatsBook();
+
+  /** each bowler's phone: the game's stats (shown while someone else bowls) */
+  private sendBowlStats() {
+    const g = this.app.bowl;
+    if (!g || this.app.attract) return;
+    for (const seat of this.app.input.seats) {
+      if (!seat || !seat.pid || !seat.connected) continue;
+      this.app.link.toPad(seat.pid, { type: 'bowlstats', s: this.bowlStats.view(g.bowlers, g.current, seat.slot, g.state === 'result' || g.state === 'sweep') });
+    }
+  }
 
   /** Who's bowling, an optional CPU, and where. */
   private bowlSetup(): Screen {
@@ -2775,6 +2787,7 @@ export class Flow {
   async beginBowling(world: string, cpu: number) {
     this.toast(foldverseQuip('bowling'), '#ffb347');
     this.bowlStreak.clear();
+    this.bowlStats = new BowlStatsBook();
     this.bowlCfg = { world, cpu };
     this.go(null);
     this.hud?.el.remove();
@@ -2798,6 +2811,7 @@ export class Flow {
     this.bowlHud = new BowlHud(g.bowlers);
     this.hudLayer.append(this.bowlHud.el);
     this.bowlHud.setHint(this.bowlHint());
+    this.sendBowlStats();
     const def = worldDef(world);
     if (this.audio) {
       this.audio.playSong(def.song);
@@ -2844,6 +2858,8 @@ export class Flow {
     if (!g) return;
     const pan = (x: number) => Math.max(-1, Math.min(1, x / 4));
     const padOf = (slot: number) => (slot >= 0 ? this.app.input.seats[slot]?.pid : undefined);
+    if (!this.app.attract) this.bowlStats.event(e);
+    if (e.type === 'turn' || e.type === 'release' || e.type === 'result') this.sendBowlStats();
     switch (e.type) {
       case 'turn':
         hud?.update(g.current);
@@ -3576,6 +3592,8 @@ export class Flow {
       if (!force && this.padModes.get(seat.pid) === key) continue;
       this.padModes.set(seat.pid, key);
       this.app.link.toPad(seat.pid, lock ? { type: 'mode', mode, title, hint, lock } : step ? { type: 'mode', mode, title, hint, step } : { type: 'mode', mode, title, hint });
+      // bowling: the stats ride with every change of the phone's screen (it shows them while it waits)
+      if (!this.screen && this.app.sport === 'bowling' && g && !this.app.attract) this.app.link.toPad(seat.pid, { type: 'bowlstats', s: this.bowlStats.view(g.bowlers, g.current, seat.slot, g.state === 'result' || g.state === 'sweep') });
     }
   }
 

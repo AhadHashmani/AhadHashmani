@@ -1352,6 +1352,203 @@ section {
   text-align: center;
 }
 
+/* bowling: the game's stats while someone else bowls */
+.bstats {
+  display: none;
+  width: 100%;
+  max-width: 420px;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wait.stats {
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+}
+
+.wait.stats .wicon {
+  display: none;
+}
+
+.wait.stats .wtitle {
+  font-size: 24px;
+}
+
+.wait.stats .whint {
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.wait.stats .bstats {
+  display: flex;
+}
+
+.bs-box {
+  background: var(--pearl);
+  border-radius: 18px;
+  padding: 10px 12px;
+  box-shadow: 0 1px 0 var(--line), 0 6px 16px rgba(29, 28, 51, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bs-box[hidden] {
+  display: none;
+}
+
+.bs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.bs-k {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.bs-sub {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.bs-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--pc);
+}
+
+.bs-up > b {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.bs-last {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.bs-score {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--pc-deep);
+}
+
+.bs-card {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  margin: 2px 0;
+}
+
+.bs-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 6px;
+  background: var(--fill);
+  padding: 2px 0;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-frame.now {
+  background: var(--pc-soft);
+  box-shadow: inset 0 0 0 1.5px var(--pc);
+}
+
+.bs-n {
+  font-size: 9px;
+  color: var(--ink-2);
+}
+
+.bs-marks {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.bs-tot {
+  font-size: 10px;
+  color: var(--ink-2);
+}
+
+.bs-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.bs-count {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--fill);
+  border-radius: 12px;
+  padding: 4px 0;
+}
+
+.bs-count b {
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.bs-count span {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.bs-speeds {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.bs-speeds:empty {
+  display: none;
+}
+
+.bs-board {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 15px;
+}
+
+.bs-row.up {
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+
+.bs-row.you {
+  background: var(--pc-soft);
+}
+
+.bs-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ------------------------------------------------------------ footer, flash, toast */
 
 .flash {
