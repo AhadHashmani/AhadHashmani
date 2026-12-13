@@ -458,6 +458,39 @@ function tap(el, fn) {
   });
 }
 
+/*
+ * Paper Hoops fallback pad. Press and hold the big button to raise (the TV's
+ * release meter climbs), slide sideways to aim, let go to shoot. It sends
+ * commands, never fake motion, so the motion reader is untouched.
+ */
+let hoopsHold = null;
+let hoopsMoveAt = 0;
+function hoopsAim(e) {
+  const width = Math.max(120, $('swing')?.getBoundingClientRect().width || 240);
+  return Math.max(-1, Math.min(1, (e.clientX - hoopsHold.x0) / (width * 0.4)));
+}
+$('swing')?.addEventListener('pointerdown', (e) => {
+  if (mode !== 'hoops') return;
+  hoopsHold = { x0: e.clientX };
+  $('swing').setPointerCapture?.(e.pointerId);
+  socket.emit('command', { type: 'hoops-tap', phase: 'down', aim: 0, slot });
+});
+$('swing')?.addEventListener('pointermove', (e) => {
+  if (mode !== 'hoops' || !hoopsHold) return;
+  const now = performance.now();
+  if (now - hoopsMoveAt < 50) return;
+  hoopsMoveAt = now;
+  socket.emit('command', { type: 'hoops-tap', phase: 'move', aim: hoopsAim(e), slot });
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  $('swing')?.addEventListener(type, (e) => {
+    if (mode !== 'hoops' || !hoopsHold) return;
+    socket.emit('command', { type: 'hoops-tap', phase: 'up', aim: hoopsAim(e), slot });
+    hoopsHold = null;
+    navigator.vibrate?.(12);
+  });
+}
+
 function paintHand() {
   $('hand').textContent = hand === 'right' ? 'HAND: R' : 'HAND: L';
   $('hand').classList.toggle('armed', hand === 'left');
@@ -469,7 +502,7 @@ function paintHand() {
       : mode === 'isles'
         ? `${which} hand · swing to flap`
         : mode === 'hoops'
-          ? `${which} hand · dip to grab · snap to shoot`
+          ? 'hold SHOOT · slide to aim · let go'
           : mode === 'golf'
             ? `${which} hand · swing to hit when you are up`
             : mode === 'hockey'
@@ -515,7 +548,7 @@ function setMode(next) {
   $('rail-note').innerHTML = isles
     ? 'Tilt to bank <b>·</b> hold THROW, swing, release <b>·</b> BOOST flaps'
     : hoops
-      ? 'Hold still to lock your grip <b>·</b> dip down/out to grab <b>·</b> raise &amp; snap in the gold window <b>·</b> RESET recalibrates'
+      ? 'Hold still to lock your grip <b>·</b> raise the phone, flick in the green <b>·</b> point left/right to aim <b>·</b> RESET recalibrates'
       : golf
         ? 'When you are up: tilt to aim <b>·</b> swing to hit <b>·</b> CLUB cycles driver, iron, wedge, putter <b>·</b> A is a gentle putt'
         : hockey
@@ -534,11 +567,14 @@ function setMode(next) {
   // Golf keeps the big SWING button as a putt fallback. Air hockey is
   // tilt-only, so its pad goes away and only pause/reset remain.
   if (pad) pad.hidden = isles || lobby || hockey;
-  if ($('swing')) $('swing').hidden = hoops || hockey;
+  if ($('swing')) $('swing').hidden = hockey;
+  // In Paper Hoops the big button is the no-sensor fallback: hold to raise,
+  // slide to aim, let go to shoot. Motion stays the main controller.
+  const swingLabel = $('swing')?.querySelector('b');
+  if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : 'SWING';
   if ($('chip')) $('chip').hidden = hockey;
   if ($('use')) $('use').hidden = isles || hoops || golf || hockey;
-  // No sensor fallback exists in hoops: there is no button shot at all.
-  if ($('enable-buttons')) $('enable-buttons').hidden = hoops;
+  if ($('enable-buttons')) $('enable-buttons').hidden = false;
   // Golf and hockey keep the tilt rail; it is the aim/mallet axis.
   if (rail) rail.hidden = isles || lobby || hoops;
   // The auth form is the way a guest signs in; keep it in the lobby, hide it
@@ -560,7 +596,7 @@ function setMode(next) {
   }
   if ($('gate-copy')) {
     $('gate-copy').textContent = hoops
-      ? 'Hold still to calibrate your grip, dip down and out to grab, then raise and snap. No fire button — the phone is the shot.'
+      ? 'Hold still to calibrate your grip. The rack hands you each ball: raise the phone, then flick your wrist forward when the meter is green. Point the phone left or right to aim.'
       : golf
         ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
         : hockey

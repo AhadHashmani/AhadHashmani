@@ -1,51 +1,74 @@
 /**
- * Hoops motion: one-handed grab → lift → wrist snap.
+ * Hoops motion: raise the phone, flick through the release.
  *
- * The phone only reports orientation and motion. This state machine lives on
- * the screen (like the rest of the rules) and turns those samples into the
- * three beats the contest needs. It deliberately does not use a button, a
- * pinch, or an aim cursor:
+ * The phone only streams orientation and motion. This state machine lives on
+ * the screen (like the rest of the rules) and turns those samples into one
+ * shot reading. The rack hands the ball over automatically, so there is no
+ * pickup gesture; the shot itself is two natural beats:
  *
- *   READY   phone is held in the calibrated grip
- *   HELD    a deliberate down-and-out dip has picked a ball off the rack
- *   LIFTING the phone is rising; the timing window is open
- *   RELEASED a wrist snap let the ball go
+ *   IDLE      no ball in hand (the rack is feeding the next one)
+ *   HELD      ball in hand; the phone has to sit near the comfortable grip
+ *             once (so a follow-through cannot count as the next raise)
+ *   RAISING   the phone has tipped back toward the set point. The release
+ *             meter climbs with it; its green band is the perfect set height
+ *   FLICKING  a forward wrist flick has started; its peak speed is measured
+ *             for a few frames, then the ball is released
  *
- * A calibration sample is the player's comfortable one-handed grip. The grab
- * is a dip away from that grip plus a real acceleration impulse, so walking
- * and hand tremor do not pick up a ball. The release is a rotation-rate snap
- * during the lift, so a stale packet or a second flick with empty hands has
- * nothing to release.
+ * Three numbers come out of a release, each a normalized error where 0 is the
+ * ideal and ±1 is the edge of the playable range:
+ *
+ *   arc    how high the phone was set when the flick began (flat ↔ high)
+ *   power  how fast the flick was, on a log scale (short ↔ long)
+ *   aim    which way the phone pointed before the raise (left ↔ right)
+ *
+ * Forgiveness lives in three places: the ideal flick speed adapts to the
+ * player's own practice shots, aim is read while the phone is still low (where
+ * its yaw is steady) and drifts back to centre while the ball is held, and the
+ * shot solver ignores small errors entirely (see RELEASE.dead in hoops.js).
  */
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const wrapDeg = (d) => {
+  let v = d % 360;
+  if (v > 180) v -= 360;
+  if (v < -180) v += 360;
+  return v;
+};
 
 export const HOOPS_MOTION = {
   /** samples averaged into the comfortable grip */
   calibrationSamples: 18,
-  /** degrees away from the calibrated grip that starts a pickup */
-  grabDip: 17,
-  /** how long the dip and bump must hold before it counts as a gather */
-  grabHoldMs: 40,
-  /** m/s² away from gravity needed to confirm the dip is deliberate */
-  grabJolt: 4.6,
-  /** degrees above the grip before the lift is considered started */
+  /** degrees of tip-back above the grip that start the raise */
   liftRise: 10,
-  /** ms from lift start to a clean wrist snap */
-  idealMs: 420,
-  /** how far early/late maps to a full miss */
-  windowMs: 260,
-  /** deg/s of pitch/roll wrist snap */
-  snapRate: 235,
-  /** fallback forward acceleration for devices with a noisy gyro */
-  snapJolt: 7.4,
-  /** a lift held this long without a snap relaxes back to HELD */
-  maxLiftMs: 1650,
+  /** the phone must come back under this rise once before a raise counts */
+  rearmRise: 7,
+  /** a raise that sinks back under this rise is a lowered ball */
+  lowerRise: 4,
+  /** the ideal set point: degrees above the grip when the flick starts */
+  idealRise: 38,
+  /** degrees of set error that make a full ±1 arc error */
+  arcTolerance: 26,
+  /** the ideal forward flick speed, deg/s, before practice personalises it */
+  idealRate: 420,
+  /** a flick this many times too fast (or too slow) is a full ±1 power error */
+  rateSpan: 2.1,
+  /** forward rotation that starts a flick, deg/s */
+  snapRate: 170,
+  /** how long the flick's peak is measured before the ball leaves the hand */
+  flickWindowMs: 70,
+  /** degrees of yaw that make a full ±1 aim error */
+  aimSpan: 16,
+  /** aim is only read while the phone is this close to the grip */
+  aimReadRise: 24,
+  /** how much of the held yaw drifts back to centre per second */
+  aimRecentre: 0.35,
+  /** how far back the set point is looked up when the flick starts */
+  setLookbackMs: 180,
 };
 
 export function timingInfo(timing = 0) {
   const t = clamp(Number(timing) || 0, -1, 1);
-  const clean = Math.abs(t) <= 0.2;
+  const clean = Math.abs(t) <= 0.26;
   return {
     timing: t,
     clean,
@@ -54,49 +77,118 @@ export function timingInfo(timing = 0) {
   };
 }
 
+/** The release reading → normalized errors. Pure, shared with the tests. */
+export function releaseErrors({ rise, rate, aimDeg }, cfg = HOOPS_MOTION) {
+  const ideal = cfg.idealRate;
+  const arc = (rise - cfg.idealRise) / cfg.arcTolerance;
+  const power = Math.log(Math.max(1, rate) / ideal) / Math.log(cfg.rateSpan);
+  const aim = (aimDeg || 0) / cfg.aimSpan;
+  return {
+    arc: clamp(arc, -1.6, 1.6),
+    power: clamp(power, -1.6, 1.6),
+    aim: clamp(aim, -1.6, 1.6),
+  };
+}
+
+/**
+ * The keyboard / tap fallback: hold to raise, let go to shoot. The meter
+ * climbs at a steady pace, so the release point is the arc; power is the
+ * ideal (a key has no speed) and aim comes from the arrow keys or a drag.
+ */
+export const TAP_SHOT = {
+  /** degrees of virtual rise per second while held */
+  risePerSecond: 62,
+};
+
+export function tapRelease(holdMs, aim = 0, cfg = HOOPS_MOTION) {
+  const rise = Math.max(0, (Number(holdMs) || 0) / 1000) * TAP_SHOT.risePerSecond;
+  const errors = releaseErrors({ rise, rate: cfg.idealRate, aimDeg: clamp(aim, -1, 1) * cfg.aimSpan * 0.9 }, cfg);
+  return { ...errors, rise, rate: cfg.idealRate, source: 'tap' };
+}
+
+export function tapMeter(holdMs, cfg = HOOPS_MOTION) {
+  const rise = Math.max(0, (Number(holdMs) || 0) / 1000) * TAP_SHOT.risePerSecond;
+  return clamp(rise / meterMax(cfg), 0, 1);
+}
+
+export function meterMax(cfg = HOOPS_MOTION) {
+  return cfg.idealRise + cfg.arcTolerance;
+}
+
+/** Meter positions (0..1) of the perfect and good bands, for drawing. */
+export function meterBands({ perfect = 0.26, good = 0.52, fire = 1 } = {}, cfg = HOOPS_MOTION) {
+  const max = meterMax(cfg);
+  const at = (rise) => clamp(rise / max, 0, 1);
+  const p = perfect * fire * cfg.arcTolerance;
+  const g = good * fire * cfg.arcTolerance;
+  return {
+    ideal: at(cfg.idealRise),
+    perfect: [at(cfg.idealRise - p), at(cfg.idealRise + p)],
+    good: [at(cfg.idealRise - g), at(cfg.idealRise + g)],
+  };
+}
+
 export class HoopsMotion {
   constructor(opts = {}) {
     Object.assign(this, HOOPS_MOTION, opts);
-    this.grip = { beta: 60, gamma: 0, samples: 0, sumBeta: 0, sumGamma: 0 };
+    this.baseIdealRate = this.idealRate;
+    this.grip = { beta: 60, gamma: 0, alpha: 0, samples: 0, sumBeta: 0, sumGamma: 0, alphaX: 0, alphaY: 0 };
     this.calibrated = false;
-    this.state = 'ready';
-    this.lastT = -Infinity;
-    this.liftAt = 0;
-    this.lastRelease = null;
-    this.lastSeenAt = 0;
-    this.grabDelta = 0;
-    this.grabGamma = 0;
-    this.grabCandidateAt = 0;
-    this.grabAxis = '';
-    this.grabDir = 0;
+    this.flicks = [];
+    this.clear();
   }
 
-  reset() {
-    this.state = 'ready';
+  clear() {
+    this.state = 'idle';
+    this.primed = false;
     this.lastT = -Infinity;
-    this.liftAt = 0;
-    this.lastRelease = null;
     this.lastSeenAt = 0;
-    this.grabDelta = 0;
-    this.grabGamma = 0;
-    this.grabCandidateAt = 0;
-    this.grabAxis = '';
-    this.grabDir = 0;
+    this.prevBeta = null;
+    this.prevT = null;
+    this.betaVel = 0;
+    this.liftAt = 0;
+    this.rise = 0;
+    this.history = [];
+    this.flick = null;
+    this.aimDeg = 0;
+    this.aimHold = 0;
+    this.prevAimT = 0;
+    this.lastRelease = null;
+    this.pose = { rise: 0, side: 0 };
+  }
+
+  /** Keep the grip, forget the gesture. The ball (if any) is the caller's. */
+  reset() {
+    const calibrated = this.calibrated;
+    this.clear();
+    this.calibrated = calibrated;
+  }
+
+  /** The rack put a ball in the hand. */
+  arm() {
+    if (this.state === 'held' || this.state === 'raising') return;
+    this.state = 'held';
+    this.primed = false;
+    this.flick = null;
+    this.liftAt = 0;
+  }
+
+  /** The ball left the hand some other way (horn, drop, recalibration). */
+  disarm() {
+    this.state = 'idle';
+    this.flick = null;
+    this.liftAt = 0;
+  }
+
+  get holding() {
+    return this.state === 'held' || this.state === 'raising' || this.state === 'flicking';
   }
 
   /** Start a fresh comfortable-grip calibration window. */
   beginCalibration() {
-    this.grip = { beta: 60, gamma: 0, samples: 0, sumBeta: 0, sumGamma: 0 };
+    this.grip = { beta: 60, gamma: 0, alpha: 0, samples: 0, sumBeta: 0, sumGamma: 0, alphaX: 0, alphaY: 0 };
     this.calibrated = false;
-    this.state = 'ready';
-    this.lastT = -Infinity;
-    this.liftAt = 0;
-    this.lastSeenAt = 0;
-    this.grabDelta = 0;
-    this.grabGamma = 0;
-    this.grabCandidateAt = 0;
-    this.grabAxis = '';
-    this.grabDir = 0;
+    this.clear();
   }
 
   /**
@@ -108,19 +200,27 @@ export class HoopsMotion {
     if (!sample) return this.calibrated;
     const beta = Number(sample.beta);
     if (!Number.isFinite(beta)) return this.calibrated;
-    this.grip.samples += 1;
-    this.grip.sumBeta += beta;
-    this.grip.sumGamma += Number.isFinite(Number(sample.gamma)) ? Number(sample.gamma) : 0;
-    if (this.grip.samples >= this.calibrationSamples) this.finishCalibration();
+    const g = this.grip;
+    g.samples += 1;
+    g.sumBeta += beta;
+    g.sumGamma += Number.isFinite(Number(sample.gamma)) ? Number(sample.gamma) : 0;
+    const alpha = Number(sample.alpha);
+    if (Number.isFinite(alpha)) {
+      // Average yaw on the unit circle: 359° and 1° are neighbours.
+      g.alphaX += Math.cos((alpha * Math.PI) / 180);
+      g.alphaY += Math.sin((alpha * Math.PI) / 180);
+    }
+    if (g.samples >= this.calibrationSamples) this.finishCalibration();
     return this.calibrated;
   }
 
   finishCalibration() {
-    if (!this.grip.samples) return false;
-    this.grip.beta = this.grip.sumBeta / this.grip.samples;
-    this.grip.gamma = this.grip.sumGamma / this.grip.samples;
+    const g = this.grip;
+    if (!g.samples) return false;
+    g.beta = g.sumBeta / g.samples;
+    g.gamma = g.sumGamma / g.samples;
+    g.alpha = (g.alphaX || g.alphaY) ? (Math.atan2(g.alphaY, g.alphaX) * 180) / Math.PI : 0;
     this.calibrated = true;
-    this.state = 'ready';
     return true;
   }
 
@@ -129,20 +229,44 @@ export class HoopsMotion {
     if (!Number.isFinite(beta)) return false;
     this.grip = {
       beta,
-      gamma: Number.isFinite(Number(sample.gamma)) ? Number(sample.gamma) : 0,
+      gamma: Number(sample.gamma) || 0,
+      alpha: Number(sample.alpha) || 0,
       samples: 1,
       sumBeta: beta,
-      sumGamma: Number(sample?.gamma) || 0,
+      sumGamma: Number(sample.gamma) || 0,
+      alphaX: 0,
+      alphaY: 0,
     };
     this.calibrated = true;
-    this.state = 'ready';
-    this.liftAt = 0;
     return true;
   }
 
+  /** Practice flicks teach the reader this player's natural flick speed. */
+  learnFlick(rate) {
+    const r = Number(rate);
+    if (!Number.isFinite(r) || r <= 0) return this.idealRate;
+    this.flicks.push(r);
+    if (this.flicks.length > 5) this.flicks.shift();
+    const sorted = [...this.flicks].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    // Lean toward the player's own speed but never all the way: a habitually
+    // limp flick still lands a little short until it gets some snap.
+    const blended = this.baseIdealRate * 0.35 + median * 0.65;
+    this.idealRate = clamp(blended, 260, 640);
+    return this.idealRate;
+  }
+
+  /** 0..1 position of the release meter for the current rise. */
+  meter() {
+    return clamp(this.rise / meterMax(this), 0, 1);
+  }
+
   /**
-   * Feed one sample. Returns an event object:
-   *   { grab } | { lift } | { release: { timing, liftMs } } | { progress }
+   * Feed one sample. Returns a reading:
+   *   { phase, meter, rise }                     every sample
+   *   + { raise: true }                           the raise started
+   *   + { lower: true }                           a raise sank back down
+   *   + { release: { arc, power, aim, ... } }     the ball left the hand
    * Duplicate/out-of-order samples return null. This is the one place that
    * decides whether a gesture counts, so a second flick cannot become a shot.
    */
@@ -159,124 +283,112 @@ export class HoopsMotion {
     const beta = Number(sample.beta);
     if (!Number.isFinite(beta)) return null;
     const gamma = Number(sample.gamma) || 0;
-    // Some phones expose only orientation, or only linear acceleration with
-    // gravity removed. Neither may masquerade as a wrist snap: the old
-    // `|| 0` fallback turned a missing accelerometer into a 9.81 m/s² jolt.
-    const a = sample.a || null;
-    const hasAccel = Boolean(a) && [a.x, a.y, a.z].some((v) => Number.isFinite(Number(v)));
-    const accel = hasAccel ? Math.hypot(Number(a.x) || 0, Number(a.y) || 0, Number(a.z) || 0) : 0;
-    const hasGravity = hasAccel && (sample.hasGravity === true || (sample.hasGravity === undefined && accel > 4));
-    const jolt = hasAccel ? (hasGravity ? Math.abs(accel - 9.81) : accel) : 0;
-    const r = sample.r || {};
-    const rx = Number(r.x) || 0;
-    const ry = Number(r.y) || 0;
-    const snap = Math.hypot(rx, ry);
-    const dip = this.grip.beta - beta;
-    const rise = beta - this.grip.beta;
-    // A dip can be the phone tipping down or the hand dropping it low; both
-    // move beta away from the calibrated grip. The absolute deviation is what
-    // makes the gesture work in either grip, while the jolt gate still rejects
-    // a slow lean or a walk.
-    const dipAbs = Math.abs(dip);
-    const sideways = Math.abs(gamma - this.grip.gamma);
-    this.pose = { rise: clamp(rise / 48, -1, 1), side: clamp((gamma - this.grip.gamma) / 32, -1, 1) };
+    const alpha = Number(sample.alpha);
 
-    if (this.state === 'ready') {
-      // A real pickup is a dip and a bump, not a slow lean or a walk. The
-      // out-and-down arc can show up mostly as pitch or mostly as roll, so
-      // either axis counts once the acceleration confirms intent. The gesture
-      // must also survive a short confirmation window, which rejects a single
-      // jolt from a fumble or a footfall.
-      const candidate = Math.max(dipAbs, sideways) >= this.grabDip && jolt >= this.grabJolt;
-      // A real pick-up keeps pushing the same way for the confirmation beat.
-      // A shake alternates direction, so it can never hold the same vector
-      // long enough to gather a ball.
-      const axis = Math.abs(dip) >= sideways ? 'beta' : 'gamma';
-      const dir = Math.sign(axis === 'beta' ? dip : gamma - this.grip.gamma);
-      if (candidate) {
-        if (!this.grabCandidateAt || axis !== this.grabAxis || dir !== this.grabDir) {
-          // Sensor time, like the release window. A burst of buffered packets
-          // still carries the player's real dip duration.
-          this.grabCandidateAt = t;
-          this.grabAxis = axis;
-          this.grabDir = dir;
-          return { progress: 0, phase: 'ready', arming: true, dip, rise };
-        }
-        if (t - this.grabCandidateAt >= this.grabHoldMs) {
-          this.state = 'held';
-          this.liftAt = 0;
-          this.grabCandidateAt = 0;
-          this.grabAxis = '';
-          this.grabDir = 0;
-          this.grabDelta = dip;
-          this.grabGamma = gamma - this.grip.gamma;
-          return { grab: true, dip, dipAbs, sideways, jolt };
-        }
-        return { progress: 0, phase: 'ready', arming: true, dip, rise };
-      }
-      this.grabCandidateAt = 0;
-      this.grabAxis = '';
-      this.grabDir = 0;
-      return { progress: 0, phase: 'ready', dip, rise };
+    // Pitch velocity from the orientation itself is sign-reliable on every
+    // phone; the gyro magnitude only counts when the pitch confirms the phone
+    // really is tipping forward (a fast cock-back must never shoot).
+    if (this.prevBeta !== null && t > this.prevT) {
+      const raw = ((beta - this.prevBeta) / (t - this.prevT)) * 1000;
+      this.betaVel = this.betaVel * 0.35 + raw * 0.65;
     }
+    this.prevBeta = beta;
+    this.prevT = t;
+    const r = sample.r || {};
+    const gyro = Math.hypot(Number(r.x) || 0, Number(r.y) || 0);
+    const forward = this.betaVel < -45 ? Math.max(-this.betaVel, gyro) : Math.max(0, -this.betaVel);
+
+    const rise = beta - this.grip.beta;
+    this.rise = Math.max(0, rise);
+    this.history.push({ t, rise });
+    while (this.history.length && t - this.history[0].t > 400) this.history.shift();
+
+    // Aim: yaw away from the grip (turning the phone right is +), read only
+    // while the phone is low enough for its yaw to be steady.
+    if (rise < this.aimReadRise) {
+      let yaw = 0;
+      if (Number.isFinite(alpha)) yaw = wrapDeg(this.grip.alpha - alpha);
+      const side = clamp(gamma - this.grip.gamma, -40, 40) * 0.25;
+      const target = clamp(yaw + side, -40, 40);
+      this.aimDeg = target;
+      if (this.state === 'held' && this.prevAimT) {
+        // A slow drift (a player who simply faces a little left) relaxes
+        // back to centre; a deliberate turn just before the shot does not.
+        this.aimHold += ((t - this.prevAimT) / 1000) * this.aimRecentre;
+        this.aimHold = clamp(this.aimHold, 0, 1);
+      }
+      this.prevAimT = t;
+    }
+    const aimNow = this.aimDeg * (1 - this.aimHold * 0.6);
+    this.pose = { rise: clamp(rise / 48, -1, 1), side: clamp(aimNow / this.aimSpan, -1, 1) };
+
+    const base = { phase: this.state, meter: this.meter(), rise: this.rise, aim: clamp(aimNow / this.aimSpan, -1, 1) };
+
+    if (this.state === 'idle') return base;
 
     if (this.state === 'held') {
-      // Coming back through the calibrated grip is the start of the raise. The
-      // return can be mostly pitch or mostly roll, so take whichever axis moved
-      // most on the gather and wait for it to come back toward the grip.
-      const usedBeta = Math.abs(this.grabDelta) >= this.grabDip;
-      const usedGamma = Math.abs(this.grabGamma) >= this.grabDip;
-      const betaBack = usedBeta && Math.abs(dip) <= Math.max(2.5, Math.abs(this.grabDelta) * 0.62);
-      const gammaBack = usedGamma && Math.abs(gamma - this.grip.gamma) <= Math.max(2.5, Math.abs(this.grabGamma) * 0.62);
-      if ((betaBack || gammaBack) && sideways < 48) {
-        this.state = 'lifting';
-        // Sensor time, not packet-arrival time: Wi-Fi jitter must not turn a
-        // clean wrist snap into an early or late shot.
+      if (!this.primed) {
+        if (rise <= this.rearmRise) {
+          this.primed = true;
+          this.aimHold = 0;
+        }
+        return { ...base, primed: this.primed };
+      }
+      if (rise >= this.liftRise) {
+        this.state = 'raising';
         this.liftAt = t;
-        return { lift: true, rise, dipAbs, betaBack, gammaBack };
+        return { ...base, phase: 'raising', raise: true };
       }
-      return { progress: 0, phase: 'held', dip, rise };
+      return base;
     }
 
-    if (this.state === 'lifting') {
-      const liftMs = Math.max(0, t - this.liftAt);
-      // A long pause is a reset, not an accidental late release: the player
-      // can settle and lift again with the same ball in hand.
-      if (liftMs > this.maxLiftMs) {
+    if (this.state === 'raising') {
+      if (forward >= this.snapRate) {
+        // The set point is the highest the phone got just before the flick:
+        // by the first flick sample the pitch has already started to fall.
+        let set = this.rise;
+        for (const h of this.history) if (t - h.t <= this.setLookbackMs) set = Math.max(set, h.rise);
+        this.flick = { at: t, set, peak: forward, aimDeg: aimNow };
+        this.state = 'flicking';
+        return { ...base, phase: 'flicking', flick: true };
+      }
+      if (rise < this.lowerRise) {
         this.state = 'held';
+        this.primed = true;
         this.liftAt = 0;
-        return { reset: true, phase: 'held' };
+        return { ...base, phase: 'held', lower: true };
       }
-      const wristRelease = snap >= this.snapRate || (snap >= this.snapRate * 0.72 && jolt >= this.snapJolt);
-      if (wristRelease && liftMs > 90) {
-        const timing = clamp((liftMs - this.idealMs) / this.windowMs, -1, 1);
-        this.state = 'ready';
-        this.lastRelease = { timing, liftMs, snap, at: t };
-        return {
-          release: { timing, liftMs, snap, ...timingInfo(timing) },
-          phase: 'released',
-        };
-      }
-      return {
-        progress: clamp(liftMs / (this.idealMs + this.windowMs), 0, 1),
-        liftMs,
-        phase: 'lifting',
-      };
+      return base;
     }
 
-    return { progress: 0, phase: this.state };
-  }
+    if (this.state === 'flicking') {
+      const f = this.flick;
+      f.peak = Math.max(f.peak, forward);
+      const done = t - f.at >= this.flickWindowMs || forward < this.snapRate * 0.5;
+      if (!done) return { ...base, phase: 'flicking' };
+      const errors = releaseErrors({ rise: f.set, rate: f.peak, aimDeg: f.aimDeg }, this);
+      const release = {
+        ...errors,
+        rise: f.set,
+        rate: f.peak,
+        aimDeg: f.aimDeg,
+        liftMs: Math.max(0, f.at - this.liftAt),
+        // Older readers looked for a one-axis timing; power is its heir.
+        timing: errors.power,
+        ...timingInfo(errors.power),
+      };
+      this.lastRelease = { ...release, at: t };
+      this.state = 'idle';
+      this.flick = null;
+      this.liftAt = 0;
+      return { ...base, phase: 'released', release };
+    }
 
-  /** How far through the release meter the current lift is, 0..1. */
-  liftProgress(now = 0) {
-    if (this.state !== 'lifting' || !this.liftAt) return 0;
-    // The meter is a little longer than the legal window so the clean band
-    // sits under the thumb instead of at the very end of the track.
-    return clamp((now - this.liftAt) / (this.idealMs + this.windowMs + 120), 0, 1);
+    return base;
   }
 
   /** A phone that has stopped sending cannot keep a ball in the air. */
   isStale(now = Date.now(), maxMs = 280) {
-    return this.state !== 'ready' && this.lastSeenAt > 0 && now - this.lastSeenAt > maxMs;
+    return this.holding && this.lastSeenAt > 0 && now - this.lastSeenAt > maxMs;
   }
 }
