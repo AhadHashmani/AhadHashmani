@@ -8,6 +8,7 @@ import type { BowlPhysics } from './physics';
 import { BowlScore } from './score';
 import type { Look } from '../chars/look';
 import { Rng, clamp } from '../core/math';
+import { BOWL_SPEED_MAX, BOWL_SPEED_MIN } from '../../shared/protocol';
 
 export interface Bowler {
   name: string;
@@ -55,7 +56,16 @@ const MAX_AGE = 0.3;
  *  (0.1 rad over 18 m is 1.8 m — a sure gutter — so a small pull stays a small miss) */
 const ANGLE_GAIN = 0.34;
 /** how much of the measured wrist twist becomes spin (1 would hook ~0.8 m at 7.5 m/s) */
-const SPIN_GAIN = 0.8;
+const SPIN_GAIN = 0.7;
+
+/** The phone's spin (−1..1, from how far the wrist turned) → the ball's: in proportion, so a
+ *  little twist is a little hook and a big one a big hook (at 6.5 m/s: a 30° twist ~8 boards,
+ *  50° ~16, a full 75° ~26 — from the middle of the lane, that last one wants a step to the side) */
+export function ballSpin(padSpin: number) {
+  return clamp(padSpin, -1, 1) * SPIN_GAIN;
+}
+/** a release slower than this right after the grip is a thumb brushing the grip, not a throw */
+const TAP_SPEED = BOWL_SPEED_MIN + 0.05;
 /** where a bowler starts: a straight ball from here meets the pocket (1-3 for a right-hander) */
 export const START_X = 0.065 - HAND_X;
 /** ◀ ▶ and ↖ ↗: a press steps (a board), holding keeps going after a moment */
@@ -193,11 +203,10 @@ export class BowlingGame {
     if (this.state !== 'approach' || this.pending) return;
     this.gripUpT = -1;
     // a tap with no swing behind it: not a throw (a thumb brushing the grip)
-    if (r.speed < 2.8 && this.t - age - this.gripT < 0.6) return this.cancel();
+    if (r.speed < TAP_SPEED && this.t - age - this.gripT < 0.6) return this.cancel();
     const angle = r.angle * ANGLE_GAIN;
-    // a little wrist turn is a little hook, a real twist a big one: a stray turn
-    // doesn't wreck a straight ball; the hardest twist curves about 23 boards
-    const spin = Math.sign(r.spin) * Math.pow(Math.min(1, Math.abs(r.spin)), 1.5) * SPIN_GAIN;
+    // the hook follows the twist (the phone already leaves out the turn of a plain swing)
+    const spin = ballSpin(r.spin);
     // the ball leaves the hand at the foul line: if the bowler isn't there yet,
     // they hurry through the last steps and let go on arrival
     if (this.body.step >= 0.9) this.throwBall(r.speed, angle, spin, 0, age);
@@ -344,7 +353,7 @@ export class BowlingGame {
   private throwBall(speed: number, angle: number, spin: number, dx = 0, age = 0) {
     const b = this.bowler;
     const x = clamp(this.releaseX(b) + dx, -LANE.width / 2 + LANE.ballR, LANE.width / 2 - LANE.ballR);
-    const th: BallThrow = { x, speed: clamp(speed, 2.5, 10.5), angle: clamp(b.aim + angle, -0.2, 0.2), spin: clamp(spin, -1, 1) };
+    const th: BallThrow = { x, speed: clamp(speed, BOWL_SPEED_MIN, BOWL_SPEED_MAX), angle: clamp(b.aim + angle, -0.2, 0.2), spin: clamp(spin, -1, 1) };
     this.lastThrow = th;
     this.phys.throw(th);
     this.gripping = false;

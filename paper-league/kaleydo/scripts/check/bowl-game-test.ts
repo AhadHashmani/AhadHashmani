@@ -97,3 +97,49 @@ console.log(fail ? `${fail} failures` : 'All referee checks passed.');
   console.log(bad ? `${bad} bowling latency checks FAILED` : 'All bowling latency checks passed.');
   if (bad) process.exit(1);
 }
+
+// The phones' stats: each bowler's throws, marks and the scoreboard, as a phone sees them.
+{
+  const { BowlStatsBook } = await import('../../src/tv/bowling/stats');
+  const { BowlScore } = await import('../../src/tv/bowling/score');
+  const { ballSpin } = await import('../../src/tv/bowling/game');
+  type B = import('../../src/tv/bowling/game').Bowler;
+  const mk = (name: string, slot: number, cpu: number | null): B => ({ name, color: '#f00', look: {} as never, handed: 1, slot, cpu, score: new BowlScore(), x: 0, aim: 0 });
+  const you = mk('Ana', 0, null);
+  const cpu = mk('CPU', -1, 0.6);
+  const book = new BowlStatsBook();
+  let bad = 0;
+  const check = (ok: boolean, name: string, got?: unknown) => {
+    if (!ok) bad++;
+    console.log(`${ok ? '✓' : '✗'} ${name}${got === undefined ? '' : ` — ${JSON.stringify(got)}`}`);
+  };
+  const roll = (b: B, speed: number, spin: number, angle: number, pins: number, mark: 'strike' | 'spare' | 'gutter' | 'pins') => {
+    book.event({ type: 'release', bowler: b, t: { x: 0, speed, angle, spin }, kph: speed * 3.6 });
+    const frame = b.score.frame,
+      ball = b.score.ball;
+    b.score.add(pins);
+    book.event({ type: 'result', bowler: b, pins, standing: [], mark, frame, ball });
+  };
+  roll(you, 8, ballSpin(0.5), 0.02, 10, 'strike');
+  roll(cpu, 7, 0.3, 0, 7, 'pins');
+  const mid = book.view([you, cpu], 1, 0);
+  check(mid.up.name === 'CPU' && mid.up.cpu && !mid.up.you, 'who is bowling now', mid.up);
+  check(mid.up.last?.kph === 25 && mid.up.last.mark === 'pins' && mid.up.last.pins === 7, "the bowler up: their last ball's speed and pins", mid.up.last);
+  const me = mid.me!;
+  check(me.strikes === 1 && me.spares === 0 && me.gutters === 0, 'your strikes, spares, gutters', me);
+  check(me.last?.kph === 29 && me.best === 29 && me.last.mark === 'strike', 'your last ball and best speed', me.last);
+  check(me.last!.hook > 5, 'your last ball hooked left (+ boards) by its spin', me.last!.hook);
+  check(Math.abs(me.last!.line - 1.1) < 0.05, 'your line, degrees right', me.last!.line);
+  check(me.frames[0] === 'X' && me.frames.length === 10 && me.frame === 1 && me.place === 1 && me.of === 2, 'your scorecard, frame and place', { f: me.frames, frame: me.frame, place: me.place });
+  check(mid.board.length === 2 && mid.board[0].you && mid.board[1].up, "everyone's totals, you and who's up marked", mid.board);
+  const settling = book.view([you, cpu], 1, 0, true);
+  check(settling.up.frame === 0 && settling.up.ball === 0 && mid.up.ball === 1, 'while the pins settle, the bowler up is still on the ball just bowled', [settling.up.frame, settling.up.ball]);
+  const cpuPhone = book.view([you, cpu], 1, 3);
+  check(cpuPhone.me === null, 'a phone with no bowler in the game: no "you" stats');
+  roll(cpu, 7, 0, 0, 0, 'gutter');
+  roll(you, 5, 0, 0, 0, 'gutter');
+  const later = book.view([you, cpu], 0, 0).me!;
+  check(later.gutters === 1 && later.avg === Math.round((29 + 18) / 2) && later.best === 29, 'gutters and average speed', later);
+  console.log(bad ? `${bad} bowling stats checks FAILED` : 'All bowling stats checks passed.');
+  if (bad) process.exit(1);
+}

@@ -9,7 +9,10 @@
 // acceleration on the end of the arm.
 //
 //   npx tsx scripts/check/bowl-pad-test.ts
-import { BowlDetector, swipeThrow, type BowlThrow, type SwipePoint } from '../../src/pad/bowl';
+import { ARM_LENGTH, BowlDetector, MAX_SPEED, MIN_SPEED, SPEED_GAIN, ballSpeed, swipeThrow, twistToSpin, type BowlThrow, type SwipePoint } from '../../src/pad/bowl';
+import { ballSpin } from '../../src/tv/bowling/game';
+import { BowlPhysics } from '../../src/tv/bowling/physics';
+import { HEAD_Z } from '../../src/tv/bowling/lane';
 import { Orientation, quatFromEuler } from '../../src/pad/orient';
 
 type Quat = [number, number, number, number]; // x y z w
@@ -303,8 +306,8 @@ const base: Swing = { back: 1.2, peak: 7.5, dir: 0, twist: 0, late: 10 };
 type Case = { name: string; sw: Partial<Swing>; want: (r: Result) => boolean; su?: Partial<Setup> };
 const CASES: Case[] = [
   { name: 'relaxed, straight', sw: {}, want: (r) => r.thr.speed >= 6 && r.thr.speed <= 7.3 && straight(r) && Math.abs(r.thr.spin) < 0.08 },
-  { name: 'hard, straight', sw: { back: 1.45, peak: 13, late: 0 }, want: (r) => r.thr.speed >= 8.8 && straight(r) && Math.abs(r.thr.spin) < 0.08 },
-  { name: 'slow roll', sw: { back: 0.7, peak: 3.5 }, want: (r) => r.thr.speed >= 3.5 && r.thr.speed <= 5 && straight(r) },
+  { name: 'hard, straight', sw: { back: 1.45, peak: 13, late: 0 }, want: (r) => r.thr.speed >= 10.3 && straight(r) && Math.abs(r.thr.spin) < 0.08 },
+  { name: 'slow roll', sw: { back: 0.7, peak: 3.5 }, want: (r) => r.thr.speed >= 2.7 && r.thr.speed <= 3.6 && straight(r) },
   { name: 'from the ball held up in front', sw: { start: 1.1 }, want: (r) => r.thr.speed >= 6 && r.thr.speed <= 7.3 && straight(r) },
   { name: 'hook (counter-clockwise twist)', sw: { peak: 8, twist: 1.6 }, want: (r) => r.thr.spin > 0.5 && Math.abs(r.thr.angle) < 0.05 },
   { name: 'reverse hook (clockwise twist)', sw: { peak: 8, twist: -1.6 }, want: (r) => r.thr.spin < -0.5 && Math.abs(r.thr.angle) < 0.05 },
@@ -389,7 +392,7 @@ console.log('\n— timing');
   const lateLong = simulate({ ...base, late: 200 }, su);
   check('very late release (arm on the way up) is slower', lateLong.thr.speed < onTime.thr.speed - 0.3, `${lateLong.thr.speed.toFixed(2)} m/s`);
   const hard = simulate({ ...base, back: 1.5, peak: 20, late: 0 }, su);
-  check('very hard swing stays under the ceiling', hard.thr.speed <= 10.5 && hard.thr.speed > 9.8, `${hard.thr.speed.toFixed(2)} m/s`);
+  check('very hard swing stays under the ceiling', hard.thr.speed <= MAX_SPEED && hard.thr.speed > MAX_SPEED - 0.5, `${hard.thr.speed.toFixed(2)} m/s`);
   const noisy = simulate(base, { ...su, noise: 0.12, seed: 99 });
   check('very noisy gyro (0.12 rad/s, ~10× a phone): no spin, ~straight', Math.abs(noisy.thr.spin) < 0.08 && Math.abs(noisy.thr.angle) < 0.05, fmt(noisy.thr));
   // the line's precision over many throws (straight pendulums, all grips, 60/100 Hz)
@@ -472,7 +475,7 @@ function stroke(length: number, ms: number, heading = 0, bend = 0, down = false)
 }
 const swipes: { name: string; pts: SwipePoint[]; want: (r: BowlThrow) => boolean }[] = [
   { name: 'relaxed flick up', pts: stroke(220, 300), want: (r) => r.speed >= 5.5 && r.speed <= 7.3 && r.angle === 0 && r.spin === 0 },
-  { name: 'hard flick up', pts: stroke(420, 280), want: (r) => r.speed >= 9 && r.angle === 0 },
+  { name: 'hard flick up', pts: stroke(420, 280), want: (r) => r.speed >= 10 && r.angle === 0 },
   { name: 'slow drag up', pts: stroke(120, 450), want: (r) => r.speed >= 2.5 && r.speed < 4.5 },
   { name: 'flick up and to the right', pts: stroke(260, 300, 0.4), want: (r) => r.angle > 0.05 && r.angle <= 0.2 },
   { name: 'flick up and to the left', pts: stroke(260, 300, -0.4), want: (r) => r.angle < -0.05 },
@@ -484,6 +487,84 @@ const swipes: { name: string; pts: SwipePoint[]; want: (r: BowlThrow) => boolean
 for (const s of swipes) {
   const r = swipeThrow(s.pts);
   check(s.name, s.want(r), fmt(r));
+}
+
+// ------------------------------------------------------------------ the speed follows the throw
+console.log('\n— speed mapping: the ball as fast as the throw');
+{
+  // the mapping itself: proportional to the hand's speed until the ceiling's knee, never flat
+  const hands = [2, 3, 4, 5, 6, 7, 8];
+  const prop = hands.every((v) => Math.abs(ballSpeed(v) - SPEED_GAIN * v) < 1e-9);
+  check('ball speed ∝ hand speed through the playing range (2–8 m/s at the hand)', prop, hands.map((v) => `${v}→${ballSpeed(v).toFixed(2)}`).join(' '));
+  let rising = true;
+  for (let v = 0.5; v < 30; v += 0.25) if (ballSpeed(v + 0.25) < ballSpeed(v) || (SPEED_GAIN * v > MIN_SPEED && ballSpeed(v + 0.25) <= ballSpeed(v))) rising = false;
+  check('a harder swing is always a faster ball (no early clamp)', rising && ballSpeed(10) < ballSpeed(11) && ballSpeed(11) < ballSpeed(13), `hand 10/11/13 m/s → ${ballSpeed(10).toFixed(2)} / ${ballSpeed(11).toFixed(2)} / ${ballSpeed(13).toFixed(2)}`);
+  check('never past the ceiling, never under the floor', ballSpeed(1e3) <= MAX_SPEED && ballSpeed(0) === MIN_SPEED, `${ballSpeed(0)} … ${ballSpeed(1e3).toFixed(2)} m/s`);
+
+  // through the whole detector: swings from a gentle roll to a hard throw
+  const su: Setup = { grip: GRIPS[1].q, screen: 0.4, calErr: 0, hz: 60, noise: 0.03, seed: 31 };
+  const peaks = [3, 4.5, 6, 7.5, 9, 10.5, 12, 14];
+  const sp = peaks.map((pk) => simulate({ ...base, back: Math.min(1.5, 0.45 + pk * 0.08), peak: pk, late: 0 }, su).thr.speed);
+  const line = peaks.map((pk, i) => `${pk}→${sp[i].toFixed(1)}`).join(' ');
+  let up = true;
+  for (let i = 1; i < sp.length; i++) if (sp[i] < sp[i - 1] + 0.4) up = false;
+  check('swing 3 → 14 rad/s: each faster swing rolls ≥ 0.4 m/s faster', up, line);
+  check('range: a gentle roll is slow, a hard throw fast', sp[0] < 3.5 && sp[sp.length - 1] > 11, line);
+  // faithful: the speed tracks the hand's (ω × arm) through the playing range
+  let worst = 0;
+  for (let i = 0; i < 6; i++) worst = Math.max(worst, Math.abs(sp[i] / (SPEED_GAIN * peaks[i] * ARM_LENGTH) - 1));
+  check('ball speed within 8% of gain × the swing\'s hand speed (3–10.5 rad/s)', worst < 0.08, `worst ${(worst * 100).toFixed(1)}%`);
+  const ratio = sp[5] / sp[1];
+  check('twice … 2⅓× the swing is about that much faster a ball', ratio > 2.1 && ratio < 2.6, `${peaks[5]} vs ${peaks[1]} rad/s → ×${ratio.toFixed(2)}`);
+}
+
+// ------------------------------------------------------------------ the curve follows the twist
+console.log('\n— curve: the wrist twist bends the ball');
+{
+  check('twist → spin: none inside the dead zone, then in proportion, capped', twistToSpin(0.1) === 0 && Math.abs(twistToSpin(0.71) - 0.5) < 1e-9 && twistToSpin(2) === 1 && twistToSpin(-0.71) === -twistToSpin(0.71), `0.1→${twistToSpin(0.1)} 0.71→${twistToSpin(0.71).toFixed(2)} 2→${twistToSpin(2)}`);
+  const su: Setup = { grip: GRIPS[0].q, screen: -0.7, calErr: 0, hz: 60, noise: 0.03, seed: 77 };
+  const twists = [-1.4, -0.9, -0.5, -0.25, 0, 0.25, 0.5, 0.9, 1.4];
+  const spins = twists.map((tw) => simulate({ ...base, peak: 8, twist: tw }, su).thr.spin);
+  const line = twists.map((tw, i) => `${tw}→${spins[i] >= 0 ? '+' : ''}${spins[i].toFixed(2)}`).join(' ');
+  let mono = true;
+  for (let i = 1; i < spins.length; i++) if (spins[i] < spins[i - 1] - 1e-9 || (twists[i] > 0 && twists[i - 1] >= 0 && spins[i] <= spins[i - 1] && spins[i] < 1)) mono = false;
+  check('spin rises with the twist, both ways', mono && spins[4] === 0, line);
+  check('direction follows the twist: counter-clockwise +, clockwise −', twists.every((tw, i) => tw === 0 || Math.sign(spins[i]) === Math.sign(tw)), line);
+  const mid = spins[6];
+  check('a 30° twist is a clear part-hook, a 50° one more, 80° ~full', mid > 0.2 && mid < 0.45 && spins[7] > 0.5 && spins[7] < 0.8 && spins[8] > 0.9, line);
+  // the twist counts whenever in the last quarter second it happened
+  const early = simulate({ ...base, peak: 8, twist: 0.9, twistAt: -130 }, su).thr.spin;
+  const atLetGo = simulate({ ...base, peak: 8, twist: 0.9, twistAt: -60 }, su).thr.spin;
+  check('a twist a little before letting go counts as much', Math.abs(early - atLetGo) < 0.12, `${early.toFixed(2)} vs ${atLetGo.toFixed(2)}`);
+
+  // and on the lane: the ball really bends, in proportion (the TV's physics)
+  const P = await BowlPhysics.load();
+  const empty = new Array(10).fill(false);
+  const cross = (speed: number, padSpin: number) => {
+    P.rack(empty);
+    P.throw({ x: 0, speed, angle: 0, spin: ballSpin(padSpin) });
+    let px = P.view.ball.x,
+      pz = P.view.ball.z;
+    for (let t = 0; t < 30; t += 1 / 240) {
+      P.step(1 / 240);
+      const b = P.view.ball;
+      if (b.gutter) return b.x < 0 ? -1 : 1; // (off the lane: at least the half-width)
+      if (b.z <= HEAD_Z) return px + (b.x - px) * ((HEAD_Z - pz) / (b.z - pz));
+      px = b.x;
+      pz = b.z;
+    }
+    return NaN;
+  };
+  const BOARD = 1.0541 / 39;
+  const moved = spins.map((s) => cross(6.5, s));
+  const boards = moved.map((m) => m / BOARD);
+  const bl = twists.map((tw, i) => `${tw}→${boards[i] >= 0 ? '+' : ''}${boards[i].toFixed(1)}`).join(' ');
+  check('on the lane at 6.5 m/s: no twist rolls straight', Math.abs(boards[4]) < 0.5, bl);
+  check('a 30° twist bends ≥ 6 boards, a full one ≥ 20 (hook left = −x)', -boards[6] >= 6 && -boards[8] >= 20 && boards[2] >= 6 && boards[0] >= 20, `boards ${bl}`);
+  check('a 50° twist from the middle stays on the lane (the big hooks want a step aside)', Math.abs(boards[7]) < 19 && Math.abs(boards[1]) < 19, bl);
+  let bend = true;
+  for (let i = 1; i < boards.length; i++) if (boards[i] > boards[i - 1] + 0.3) bend = false;
+  check('the bend follows the twist, both ways', bend, bl);
 }
 
 {
