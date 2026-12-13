@@ -24,6 +24,8 @@ export interface Seg {
   spin: number;
   /** base gravity of the world this flight started in (spin-free) */
   g0?: number;
+  /** a curve shot: sideways acceleration (world x, m/s²) while in the air; gone after the bounce */
+  ax?: number;
   /** a floated, mishit ball wobbles in the air (display only, metres) */
   wob?: number;
 }
@@ -34,6 +36,8 @@ export function segPos(s: Seg, t: number, out: V3): V3 {
   const tau = Math.max(0, t - s.t0);
   const e = E(s.k, tau);
   out.x = s.px + s.vx * e;
+  // (a curve: dv/dt = ax − k·v, so x gains (ax/k)·(τ − E))
+  if (s.ax) out.x += s.k > 1e-6 ? (s.ax / s.k) * (tau - e) : 0.5 * s.ax * tau * tau;
   out.z = s.pz + s.vz * e;
   if (s.k > 1e-6) {
     const gk = s.g / s.k;
@@ -48,6 +52,7 @@ export function segVel(s: Seg, t: number, out: V3): V3 {
   const tau = Math.max(0, t - s.t0);
   const d = Math.exp(-s.k * tau);
   out.x = s.vx * d;
+  if (s.ax) out.x += s.k > 1e-6 ? (s.ax / s.k) * (1 - d) : s.ax * tau;
   out.z = s.vz * d;
   if (s.k > 1e-6) {
     const gk = s.g / s.k;

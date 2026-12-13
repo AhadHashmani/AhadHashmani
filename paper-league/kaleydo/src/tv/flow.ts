@@ -1,5 +1,6 @@
 // Game flow: screens, menus, match lifecycle, pads, audio cues.
 
+import { CHARACTERS, charDef, type CharId } from './tennis/characters';
 import { h, clear, replay } from './ui/dom';
 import { Nav } from './ui/menu';
 import { Hud, type TeamInfo } from './ui/hud';
@@ -44,6 +45,9 @@ const PHONE_RACE = 3;
 type Level = 'rookie' | 'club' | 'pro' | 'ace';
 
 export interface Settings {
+  /** tennis (arcade): your character, and the other side's ('random' = a different one each match) */
+  tennisChar: CharId;
+  tennisOpp: CharId | 'random';
   level: Level;
   games: number;
   doubles: boolean;
@@ -74,6 +78,8 @@ const DEFAULTS: Settings = {
   games: 2,
   doubles: false,
   teamPreset: 0,
+  tennisChar: 'fox',
+  tennisOpp: 'random',
   voice: true,
   music: 0.7,
   sfx: 0.9,
@@ -1217,6 +1223,13 @@ export class Flow {
     const rFormat = row('Format');
     const rLevel = row('CPU level');
     const rLen = row('Match');
+    // characters (arcade play): who you are and who you face, with their stats and ability
+    const rChar = row('Your character');
+    const rOpp = row('Opponent');
+    const charInfo = h('div', { class: 'charinfo' });
+    const pips = (n: number) => '●'.repeat(n) + '○'.repeat(5 - n);
+    const charIds = CHARACTERS.map((c) => c.id);
+    const oppIds: (CharId | 'random')[] = ['random', ...charIds];
     const go = h('div', { class: 'row go' }, 'Choose a world ▶');
     const refresh = () => {
       // (Kaleydo picks the worlds itself: no world screen to go to)
@@ -1238,6 +1251,15 @@ export class Flow {
         navRef.items[2].disabled = !cpu;
       }
       rLen.v.textContent = S.games === 1 ? '1 game' : S.games === 2 ? 'Best of 3 games' : 'Best of 5 games';
+      const c = charDef(S.tennisChar);
+      rChar.v.textContent = c.name;
+      rOpp.v.textContent = S.tennisOpp === 'random' ? 'Random' : charDef(S.tennisOpp).name;
+      clear(charInfo);
+      charInfo.append(
+        h('div', { class: 'cstats' }, `Speed ${pips(c.bars.speed)}   Power ${pips(c.bars.power)}   Reach ${pips(c.bars.reach)}`),
+        h('div', { class: 'cability', style: `--ac:${c.ability.color}` }, h('b', null, `${c.ability.name}`), ` — ${c.ability.blurb}. ${c.blurb}.`),
+      );
+      rChar.r.hidden = rOpp.r.hidden = charInfo.hidden = !COURT.arcade;
       clear(teamsView);
       teamsView.append(this.teamChips(p.t0, S.doubles), h('span', { class: 'vs' }, 'vs'), this.teamChips(p.t1, S.doubles));
       this.save();
@@ -1273,6 +1295,20 @@ export class Flow {
         onRight: () => ((S.games = cyc([1, 2, 3], S.games, 1)), refresh()),
         onSelect: () => ((S.games = cyc([1, 2, 3], S.games, 1)), refresh()),
       },
+      {
+        el: rChar.r,
+        onLeft: () => ((S.tennisChar = cyc(charIds, S.tennisChar, -1)), refresh()),
+        onRight: () => ((S.tennisChar = cyc(charIds, S.tennisChar, 1)), refresh()),
+        onSelect: () => ((S.tennisChar = cyc(charIds, S.tennisChar, 1)), refresh()),
+        disabled: !COURT.arcade,
+      },
+      {
+        el: rOpp.r,
+        onLeft: () => ((S.tennisOpp = cyc(oppIds, S.tennisOpp, -1)), refresh()),
+        onRight: () => ((S.tennisOpp = cyc(oppIds, S.tennisOpp, 1)), refresh()),
+        onSelect: () => ((S.tennisOpp = cyc(oppIds, S.tennisOpp, 1)), refresh()),
+        disabled: !COURT.arcade,
+      },
       rush.item,
       kal.item,
       {
@@ -1286,8 +1322,8 @@ export class Flow {
       },
     ]);
     navRef = nav;
-    nav.focus(6);
-    sheet.append(title, desc, teamsView, rTeams.r, rFormat.r, rLevel.r, rLen.r, h('div', { class: 'feats' }, rush.r, kal.r), go, h('div', { class: 'hintline' }, '◀ ▶ change · A select · B back'));
+    nav.focus(8);
+    sheet.append(title, desc, teamsView, rTeams.r, rFormat.r, rLevel.r, rLen.r, rChar.r, rOpp.r, charInfo, h('div', { class: 'feats' }, rush.r, kal.r), go, h('div', { class: 'hintline' }, '◀ ▶ change · A select · B back'));
     const el = h('div', { class: 'screen setup' }, sheet);
     refresh();
     const scr = this.navScreen('setup', el, nav, () => this.go(this.mainMenu()), { title: 'Tennis', hint: '◀ ▶ to change' });
@@ -1544,6 +1580,15 @@ export class Flow {
     const doubles = S.doubles || p.t0.length > 1 || p.t1.length > 1;
     const ai = AI_LEVELS[S.level];
     const players: PlayerSpec[] = [];
+    // characters (arcade play): your side plays as yours; the other side as the pick, or a different random one
+    const mine = S.tennisChar;
+    const others = CHARACTERS.map((c) => c.id).filter((id) => id !== mine);
+    const theirs: CharId = S.tennisOpp === 'random' ? this.rng.pick(others) : S.tennisOpp;
+    const dress = (spec: PlayerSpec, id: CharId) => {
+      if (!COURT.arcade) return spec;
+      const c = charDef(id);
+      return { ...spec, char: id, look: { ...spec.look, friend: c.slug, friendScale: c.size } };
+    };
     const teamNames: [string, string] = ['', ''];
     const colors: [string, string] = ['', ''];
     for (const team of [0, 1] as const) {
@@ -1558,12 +1603,12 @@ export class Flow {
             // same human controls both players; partner gets a twin look
             spec.look = { ...spec.look, hair: this.rng.pick(['cap', 'band', 'bun', 'spiky'] as const), shorts: '#f7f6fb' };
           }
-          players.push(spec);
+          players.push(dress(spec, team === 0 ? mine : i === 0 ? theirs : this.rng.pick(others)));
           if (i < slots.length) names.push(spec.name);
           if (!colors[team]) colors[team] = this.app.input.seats[slot]?.color ?? '#3aa8ff';
         } else {
           const look = randomLook(this.rng, team === 1 ? this.rng.pick(['#6c6a84', '#4b4f73', '#8a5a9a', '#3d6b6b']) : undefined);
-          players.push({ team, name: 'CPU', look, handed: this.rng.chance(0.2) ? -1 : 1, ctrl: { kind: 'cpu', ai } });
+          players.push(dress({ team, name: 'CPU', look, handed: this.rng.chance(0.2) ? -1 : 1, ctrl: { kind: 'cpu', ai } }, team === 0 ? (i === 0 ? mine : this.rng.pick(others)) : i === 0 ? theirs : this.rng.pick(others)));
           if (i === 0) names.push('CPU');
           if (!colors[team]) colors[team] = '#6c6a84';
         }
@@ -1598,7 +1643,8 @@ export class Flow {
       this.warmSoon(this.kaleidoOrder[1], 1500);
     }
     this.app.paused = false;
-    cfg.timingScale = this.settings.relaxed ? 1.45 : 1;
+    // (arcade play swings with a wider window: easier to get a good hit)
+    cfg.timingScale = Math.max(this.settings.relaxed ? 1.45 : 1, COURT.arcade ? 1.35 : 1);
     this.app.startMatch(cfg, world);
     // the ball's halo shows who hit it: players' own colours, and a bright contrast for CPU teams
     const hasHuman = (t: 0 | 1) => cfg.players.some((p) => p.team === t && p.ctrl.kind === 'human');
@@ -3105,6 +3151,19 @@ export class Flow {
         }
         break;
       }
+      case 'ability': {
+        // a character ability: the court bursts in its colour and the HUD names it over the player
+        if (!real) break;
+        a?.sfx.ooh();
+        a?.sfx.swish(1, pan(e.p.x));
+        this.hud?.float(`${e.label.toUpperCase()}!`, { x: e.p.x, y: 2.9, z: e.p.z }, 'perfect', e.p.team);
+        this.toast(`${e.p.char?.name.split(' ')[0] ?? ''} · ${e.label}`, e.color);
+        if (this.mine(e.p)) {
+          const seat = this.app.input.seats[e.p.slot];
+          if (seat?.pid) this.app.link.toPad(seat.pid, { type: 'fx', fx: 'perfect', label: e.label.toUpperCase(), detail: 'ABILITY' });
+        }
+        break;
+      }
       case 'net':
         a?.sfx.net(e.cord, pan(e.pos.x));
         if (real && e.cord && e.over) a?.sfx.ooh();
@@ -3756,6 +3815,7 @@ export class Flow {
     this.time += dt;
     this.screen?.update?.(dt);
     this.hud?.update(dt);
+    if (this.app.sport === 'tennis') this.hud?.setAbilities(this.app.abilityHud());
     if (this.app.sport === 'bowling') this.bowlFrame(dt);
     else if (this.app.sport === 'duel') this.duelFrame(dt);
     else if (this.app.sport === 'archery') this.archeryFrame(dt);

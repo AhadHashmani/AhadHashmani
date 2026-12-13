@@ -298,7 +298,13 @@ const heldBat = heldEl('bat');
 // tap buttons: a stroke without the motion (or to try the game first)
 const bhBtn = h('button', { class: 'hit-btn bh' }, h('b', {}, 'BACKHAND'), h('span', {}, 'tap'));
 const fhBtn = h('button', { class: 'hit-btn fh' }, h('b', {}, 'FOREHAND'), h('span', {}, 'tap'));
-const hitRow = h('div', { class: 'hit-row' }, bhBtn, fhBtn);
+// the character's ability (arcade tennis): fills as it charges, glows when ready, one tap fires it
+const abilFill = h('i', { class: 'abil-fill' });
+const abilName = h('b', {}, 'ABILITY');
+const abilSub = h('span', {}, 'charging');
+const abilBtn = h('button', { class: 'abil-btn' }, abilFill, abilName, abilSub);
+abilBtn.hidden = true;
+const hitRow = h('div', { class: 'hit-row' }, bhBtn, abilBtn, fhBtn);
 const playPanel = h(
   'div',
   { class: 'panel play' },
@@ -967,6 +973,9 @@ function setStatus(s: LinkStatus) {
 
 function onMessage(m: ServerToPad) {
   switch (m.type) {
+    case 'ability':
+      showAbility(m);
+      break;
     case 'welcome':
       slot = m.slot;
       setColor(m.color || PLAYER_COLORS[m.slot] || '#8a7dff');
@@ -1373,6 +1382,7 @@ function emitSwing(sw: SwingEvent, touch = false) {
   link.send({
     type: 'swing',
     seq: ++seq,
+    curve: touch ? 0 : swingCurve(sw),
     power: +sw.power.toFixed(3),
     spin: +sw.spin.toFixed(3),
     peak: +sw.peak.toFixed(2),
@@ -2120,6 +2130,38 @@ function drawCancel() {
   } catch {}
   link.send({ type: 'draw', down: false, lat: Math.round(link.lat) });
   drawIdle();
+}
+
+// ------------------------------------------------------------------ character ability
+
+abilBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (!joined || !abilBtn.classList.contains('ready')) return;
+  link.send({ type: 'ability' });
+  popAgain(abilBtn);
+  haptic(0.8);
+});
+
+/** the TV's word on this player's ability: its name, colour, charge and whether it is running */
+function showAbility(m: { name: string; color: string; charge: number; active: boolean }) {
+  abilBtn.hidden = false;
+  abilBtn.style.setProperty('--ac', m.color);
+  abilFill.style.height = `${Math.round(Math.min(1, m.charge) * 100)}%`;
+  abilName.textContent = m.name.toUpperCase();
+  const ready = m.charge >= 1 && !m.active;
+  abilSub.textContent = m.active ? 'ACTIVE!' : ready ? 'TAP!' : `${Math.round(m.charge * 100)}%`;
+  abilBtn.classList.toggle('ready', ready);
+  abilBtn.classList.toggle('active', m.active);
+}
+
+/**
+ * A curve from the wrist: how fast the phone was rolling about its own long axis (the racket's shaft) at the
+ * swing's peak, −1..1, mirrored for a left hand. Small rolls are ignored, so a normal swing stays straight.
+ */
+function swingCurve(sw: SwingEvent): number {
+  const roll = (sw.omega?.[1] ?? 0) * detector.handed;
+  const k = Math.max(-1, Math.min(1, roll / 12));
+  return Math.abs(k) < 0.25 ? 0 : +(Math.sign(k) * (Math.abs(k) - 0.25) / 0.75).toFixed(2);
 }
 
 // ------------------------------------------------------------------ tap to hit

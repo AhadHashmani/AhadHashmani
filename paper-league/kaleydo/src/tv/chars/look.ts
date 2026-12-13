@@ -22,6 +22,9 @@ export interface Look {
   /** body proportions */
   height: number;
   girth: number;
+  /** a tennis character (arcade): this player's own paper animal (GLB slug) and its size, whatever the sport's default */
+  friend?: string;
+  friendScale?: number;
 }
 
 export const SKINS = ['#ffdcc2', '#f6c9a4', '#e9b48a', '#d49a6a', '#b77a4e', '#8d5a36', '#6b4226', '#f3d1b5'];

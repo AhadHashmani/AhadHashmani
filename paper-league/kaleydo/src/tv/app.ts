@@ -219,6 +219,9 @@ export class App {
   /** reaction shots: the rally's last hit was a perfect or a smash by a human; when the last one played */
   private coolHit = false;
   private lastFanAt = -99;
+  /** this match's reaction shots: at most two, and at most one disappointed fan */
+  private fanShots = 0;
+  private fanSad = false;
   private smashLand = { x: 0, y: 0, z: 0 };
   // ---- tennis frame scratch (a frame makes no vectors, poses or views of its own)
   private ballV: V3 = { x: 0, y: 0, z: 0 };
@@ -254,6 +257,9 @@ export class App {
     this.stage.fx = this.quality.current.fx;
     this.input = new Input(this.link);
     this.input.onSwing = (e) => this.swing(e);
+    this.input.onAbility = (slot) => {
+      if (this.sport === 'tennis' && this.match && !this.paused && !this.attract && !this.guest) this.match.ability(slot);
+    };
     // `;` shows the swing latency readout (a tuning tool for a real phone; off unless asked for)
     window.addEventListener('keydown', (e) => {
       if (e.key !== ';' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.tagName === 'INPUT') return;
@@ -411,6 +417,9 @@ export class App {
     this.pendingEvents = [];
     this.match = new Match(cfg);
     this.match.onEvent = (e) => this.event(e);
+    this.fanShots = 0;
+    this.fanSad = false;
+    this.lastFanAt = this.realT;
     // (a guest TV may have had the main camera at the far end)
     this.rig.side = 0;
     // (a split screen is for two people at this screen: a phone that joined through a guest TV plays on its own screen)
@@ -490,6 +499,49 @@ export class App {
     if (this.anims[d.index]) this.livePoses[d.index] = this.anims[d.index].pose;
   }
 
+  /**
+   * Where the phone's racket face points, degrees left/right of straight at the net (player frame), from the
+   * streamed pose; null when there is no recent pose. The face is the phone's screen, taken towards the net.
+   */
+  private racketFace(slot: number): number | null {
+    const r = this.input.racket[slot];
+    if (!r || performance.now() - r.t > 400) return null;
+    const n = r.n;
+    const s = n[1] >= 0 ? 1 : -1;
+    const x = n[0] * s, y = n[1] * s;
+    if (Math.hypot(x, y) < 0.35) return null; // the face is flat (pointing up/down): no left/right in it
+    return (Math.atan2(x, y) * 180) / Math.PI;
+  }
+
+  /** each side's character ability for the HUD: name, colour, charge and whether it is running */
+  abilityHud(): { team: 0 | 1; name: string; who: string; color: string; charge: number; active: boolean }[] {
+    const m = this.match;
+    if (!m || this.attract) return [];
+    const out: { team: 0 | 1; name: string; who: string; color: string; charge: number; active: boolean }[] = [];
+    for (const team of [0, 1] as const) {
+      const p = m.team(team).find((q) => q.char);
+      if (!p?.char) continue;
+      const active = p.abilityUntil > m.t || p.abilityShot !== null || m.team((1 - team) as 0 | 1).some((q) => q.frozenUntil > m.t);
+      out.push({ team, name: p.char.ability.name, who: p.char.name.split(' ')[0], color: p.char.ability.color, charge: p.abilityCharge, active });
+    }
+    return out;
+  }
+
+  private abilitySent = 0;
+  /** tell each phone its ability's charge (a few times a second) so its ABILITY button fills */
+  private abilityTick(m: Match, dt: number) {
+    this.abilitySent += dt;
+    if (this.abilitySent < 0.25 || this.attract || this.guest) return;
+    this.abilitySent = 0;
+    for (const p of m.players) {
+      if (!p.human || !p.char) continue;
+      const seat = this.input.seats[p.slot];
+      if (!seat?.pid) continue;
+      const active = p.abilityUntil > m.t || p.abilityShot !== null;
+      this.link.toPad(seat.pid, { type: 'ability', name: p.char.ability.name, color: p.char.ability.color, charge: Math.round(p.abilityCharge * 100) / 100, active });
+    }
+  }
+
   private swing(e: SwingEv) {
     if (this.demoTaken(e.slot)) return;
     if (this.sport === 'baseball') {
@@ -511,7 +563,7 @@ export class App {
     const power = (e.source === 'key' || e.source === 'touch') && chance && e.power > 0.3 ? Math.max(e.power, 0.92) : e.power;
     // (a swing's age is real time; in bullet time the sim has moved on less)
     const age = clamp(e.age, 0, SWING_AGE_MAX);
-    m.humanSwing(e.slot, { power, spin: e.spin, side: e.side, path: e.path }, m.t - age * this.timeScale + this.slippedSince(age));
+    m.humanSwing(e.slot, { power, spin: e.spin, side: e.side, path: e.path, face: this.racketFace(e.slot), curve: e.curve }, m.t - age * this.timeScale + this.slippedSince(age));
     // (for the readout: what the age was made of, and how the swing was judged)
     const j = m.lastJudge;
     const pt = e.parts;
@@ -584,15 +636,22 @@ export class App {
     }
     if (e.type === 'hit') this.coolHit = e.p.human && (e.perfect || e.kind === 'smash');
     if (e.type === 'point') {
-      // a big point (an ace, a perfect or smashed winner, a long rally): the camera finds a stunned fan
-      const big = e.reason === 'ace' || (this.coolHit && e.reason === 'winner') || e.rally >= 7;
-      if (big && !this.attract && !this.guest && !this.demo && !e.matchWon && this.realT - this.lastFanAt > 18) {
+      // A big point (an ace, a perfect or smashed winner, a long rally) can cut to a fan: a stunned one when a
+      // human wins it, a disappointed one when a human loses it. Rare on purpose: one or two a match, well spaced.
+      const big = e.reason === 'ace' || (this.coolHit && e.reason === 'winner') || e.rally >= 8;
+      const humanWon = m.team(e.winner).some((p) => p.human);
+      const humanLost = m.team((1 - e.winner) as 0 | 1).some((p) => p.human);
+      const mood = humanWon ? 'surprised' : humanLost && !this.fanSad ? 'disappointed' : null;
+      const chance = this.fanShots === 0 ? 0.55 : 0.3;
+      if (big && mood && this.fanShots < 2 && !this.attract && !this.guest && !this.demo && !e.matchWon && this.realT - this.lastFanAt > 45 && Math.random() < chance) {
         const ball = m.ball.seg;
         const near = { x: ball.px, z: ball.pz };
-        const shot = this.stage.current?.fanReact(near);
+        const shot = this.stage.current?.fanReact(near, mood);
         if (shot) {
           this.rig.fanShot = { pos: shot.pos, look: shot.look, t: 0, len: 1.9 };
           this.lastFanAt = this.realT;
+          this.fanShots++;
+          if (mood === 'disappointed') this.fanSad = true;
         }
       }
       this.coolHit = false;
@@ -1724,6 +1783,7 @@ export class App {
       ball.z = demo.ball.z;
     }
     this.rig.update(m, realDt, this.realT, ball);
+    this.abilityTick(m, realDt);
     if (split) {
       if (this.rig2.mode !== this.rig.mode) this.rig2.setMode(this.rig.mode);
       this.rig2.update(m, realDt, this.realT, ball);

@@ -147,7 +147,7 @@ export class Crowd {
    * A reaction shot: a front-row fan near `near` (the court point the camera should keep behind it, x/z) jumps
    * up surprised. Returns where a camera should sit and look, or null if this stand has no front row.
    */
-  react(near: { x: number; z: number }, dur = 1.8): { pos: THREE.Vector3; look: THREE.Vector3 } | null {
+  react(near: { x: number; z: number }, dur = 1.8, mood: FanMood = 'surprised'): { pos: THREE.Vector3; look: THREE.Vector3 } | null {
     if (!this.front.length) return null;
     // the front-row fan closest to the near end's side, with a little randomness
     const scored = this.front
@@ -162,6 +162,7 @@ export class Crowd {
     const shirt = this.shirts[Math.floor(Math.random() * this.shirts.length)];
     const skin = this.skins[Math.floor(Math.random() * this.skins.length)];
     this.hero.dress(shirt, skin);
+    this.hero.mood = mood;
     this.hero.group.position.copy(f.head).add(new THREE.Vector3(0, -0.98 * f.scale, 0));
     this.hero.group.rotation.y = f.facing;
     this.hero.group.scale.setScalar(f.scale);
@@ -212,12 +213,15 @@ export class Crowd {
   }
 }
 
+export type FanMood = 'surprised' | 'disappointed';
+
 /**
  * One fan built for a close-up: a proper face (whites, pupils, brows, a mouth that opens) and hands. pose()
  * plays the surprise: a jolt back, eyes wide, brows up, mouth a big O, hands to the cheeks, then a cheer.
  */
 class HeroFan {
   group = new THREE.Group();
+  mood: FanMood = 'surprised';
   private body: THREE.Mesh;
   private head: THREE.Group;
   private skinMat = new THREE.MeshStandardMaterial({ color: '#f1c7a0', roughness: 0.6 });
@@ -261,6 +265,30 @@ class HeroFan {
     this.group.visible = false;
   }
 
+  /** disappointed: head drops, brows tilt up in the middle, a frown, hands on the head, a sigh */
+  private slump(t: number, len: number, k: (a: number, b: number) => number, ease: (x: number) => number) {
+    const sad = ease(k(0.15, 0.6)) * (1 - ease(k(len - 0.2, len + 0.3)));
+    const sigh = Math.sin(t * 2.2) * 0.04 * sad;
+    this.head.position.set(0, 0.98 - 0.06 * sad + sigh * 0.5, -0.02 * sad);
+    this.head.rotation.x = 0.32 * sad;
+    this.head.rotation.z = 0.08 * sad * Math.sin(t * 1.5);
+    for (const e of this.eyes) e.scale.set(1, 1.15 - 0.45 * sad, 0.5);
+    this.brows.forEach((b, i) => {
+      b.position.y = 0.1 + 0.01 * sad;
+      b.rotation.z = (i ? 1 : -1) * 0.4 * sad;
+    });
+    // a frown: the mouth flattens wide and slides down
+    this.mouth.scale.set(0.9 + 0.5 * sad, 0.3 - 0.12 * sad, 0.5);
+    this.mouth.position.y = -0.09 - 0.015 * sad;
+    // hands come up onto the top of the head
+    this.hands.forEach((h, i) => {
+      const sx = i ? 1 : -1;
+      const downX = sx * 0.3, downY = 0.45, downZ = -0.05;
+      const topX = sx * 0.16, topY = 1.2 - 0.06 * sad, topZ = 0.02;
+      h.position.set(downX + (topX - downX) * sad, downY + (topY - downY) * sad, downZ + (topZ - downZ) * sad);
+    });
+  }
+
   dress(shirt: THREE.Color, skin: THREE.Color) {
     this.shirtMat.color.copy(shirt);
     this.skinMat.color.copy(skin);
@@ -269,6 +297,7 @@ class HeroFan {
   pose(t: number, len: number) {
     const k = (a: number, b: number) => Math.max(0, Math.min(1, (t - a) / (b - a)));
     const ease = (x: number) => x * x * (3 - 2 * x);
+    if (this.mood === 'disappointed') return this.slump(t, len, k, ease);
     const shock = ease(k(0.1, 0.35)) * (1 - ease(k(len - 0.3, len)));
     const cheer = ease(k(len - 0.5, len + 0.3));
     // jolt back and up, then settle into a cheer

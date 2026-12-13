@@ -110,6 +110,19 @@ export const FRIENDS = [
     extras: ['long ears', 'pink inner ears', 'round tail'],
   },
   {
+    slug: 'leap-the-frog',
+    gear: '#ffc94d',
+    sport: 'tennis',
+    animal: 'frog',
+    name: 'Leap the Frog',
+    main: '#5cc96a',
+    shade: '#3f9c4f',
+    belly: '#e8f7c8',
+    ink: '#1f2a20',
+    accent: '#ff8fa3',
+    extras: ['bulging eyes on top', 'wide grin', 'long springy legs'],
+  },
+  {
     slug: 'bruno-the-bear',
     gear: '#2a6fdb',
     sport: 'baseball',
@@ -355,6 +368,22 @@ function buildFriend(friend) {
     limb(head, 'Headband', 0.185, 0.185, 0.045, [0, 0.1, 0], mats.gear);
     card(head, 'BandTail1', [0.03, 0.16, 0.01], [0.04, 0.03, -0.18], mats, { front: 'gear', side: 'gear', rot: [0.3, 0, 0.3] });
     card(head, 'BandTail2', [0.03, 0.13, 0.01], [-0.02, 0.03, -0.18], mats, { front: 'gear', side: 'gear', rot: [0.4, 0, -0.2] });
+  } else if (friend.animal === 'frog') {
+    // bulging eyes sit on top of a wide, flat head; a long grin; big springy legs and webbed feet
+    for (const s of [-1, 1]) {
+      const side = s < 0 ? 'L' : 'R';
+      facet(head, `EyeBulge${side}`, [0.16, 0.15, 0.15], [s * 0.1, 0.17, 0.04], mats.main, { seg: [10, 8] });
+      facet(head, `TopEyeWhite${side}`, [0.11, 0.11, 0.06], [s * 0.1, 0.19, 0.11], mats.white, { seg: [10, 8] });
+      facet(head, `TopPupil${side}`, [0.06, 0.07, 0.04], [s * 0.1, 0.19, 0.14], mats.ink, { seg: [8, 6] });
+      // longer, bent back legs and big flat feet
+      facet(s < 0 ? legL : legR, 'Thigh', [0.16, 0.2, 0.22], [s * 0.03, -0.05, -0.03], mats.main, { seg: [8, 5] });
+      facet(s < 0 ? legL : legR, 'WebFoot', [0.22, 0.05, 0.28], [s * 0.04, -0.25, 0.08], mats.shade, { seg: [8, 3] });
+    }
+    card(head, 'Grin', [0.22, 0.014, 0.012], [0, -0.07, 0.17], mats, { front: 'ink', side: 'ink' });
+    facet(head, 'Throat', [0.2, 0.1, 0.1], [0, -0.12, 0.1], mats.belly, { seg: [8, 5] });
+    // tennis gear: a yellow cap turned backwards
+    facet(head, 'Cap', [0.3, 0.1, 0.28], [0, 0.12, -0.04], mats.gear, { seg: [9, 5] });
+    facet(head, 'CapBrim', [0.18, 0.02, 0.12], [0, 0.1, -0.2], mats.gear, { seg: [8, 3] });
   } else if (friend.animal === 'bear') {
     for (const s of [-1, 1]) {
       const side = s < 0 ? 'L' : 'R';

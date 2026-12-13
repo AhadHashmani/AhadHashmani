@@ -4609,3 +4609,33 @@ html.phone .phend .hintline {
 .title .lockup.wordmark { font-size: calc(var(--u) * 15); background: radial-gradient(ellipse at 50% 45%, #fffaf0 0%, #f4e7cf 70%); }
 .mini-logo.wordmark { font-size: calc(var(--u) * 7); justify-content: flex-start; }
 .boot-intro.wordmark { font-size: calc(var(--u) * 15); background: #f7edda; }
+
+/* tennis characters: ability badges, top-left (you) and top-right (the other side) */
+.abil {
+  position: absolute;
+  top: calc(var(--u) * 13);
+  min-width: calc(var(--u) * 26);
+  padding: calc(var(--u) * 1) calc(var(--u) * 1.6);
+  border-radius: calc(var(--u) * 1.6);
+  background: rgba(20, 18, 36, 0.78);
+  color: #fff;
+  font-family: Fredoka, sans-serif;
+  box-shadow: 0 calc(var(--u) * 0.5) calc(var(--u) * 1.5) rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.abil-left { left: calc(var(--u) * 3); }
+.abil-right { right: calc(var(--u) * 3); text-align: right; top: calc(var(--u) * 11); }
+.abil .who { display: block; font-size: calc(var(--u) * 1.7); opacity: 0.75; text-transform: uppercase; letter-spacing: 0.08em; }
+.abil b { display: block; font-size: calc(var(--u) * 2.6); }
+.abil .bar { margin-top: calc(var(--u) * 0.7); height: calc(var(--u) * 0.9); border-radius: 99px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.abil .fill { display: block; height: 100%; width: 0; background: var(--ac, #ffc94d); transition: width 0.25s linear; }
+.abil.ready { box-shadow: 0 0 0 calc(var(--u) * 0.35) var(--ac, #ffc94d), 0 0 calc(var(--u) * 3) var(--ac, #ffc94d); }
+.abil.active { background: var(--ac, #ffc94d); color: #1d1a26; animation: abil-pulse 0.5s ease-in-out infinite alternate; }
+.abil.active .bar { display: none; }
+@keyframes abil-pulse { to { transform: scale(1.06); } }
+
+/* the tennis setup's character card */
+.charinfo { margin: calc(var(--u) * 0.6) 0 calc(var(--u) * 1.2); padding: calc(var(--u) * 1.2) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 1.4); background: rgba(255, 255, 255, 0.08); }
+.charinfo .cstats { font-family: ui-monospace, Menlo, monospace; font-size: calc(var(--u) * 1.9); letter-spacing: 0.04em; opacity: 0.9; }
+.charinfo .cability { margin-top: calc(var(--u) * 0.5); font-size: calc(var(--u) * 1.9); opacity: 0.85; }
+.charinfo .cability b { color: var(--ac, #ffc94d); }

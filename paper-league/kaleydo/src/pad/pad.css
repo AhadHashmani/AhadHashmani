@@ -2720,3 +2720,34 @@ section {
   border-radius: 10px; background: #fff9e9; color: #261c42; font: inherit;
 }
 .bowl-curve button[aria-pressed="true"] { background: #332353; color: white; }
+
+/* the character ability button, between backhand and forehand */
+.abil-btn {
+  position: relative;
+  flex: 0 0 92px;
+  min-height: 76px;
+  border: 0;
+  border-radius: 22px;
+  overflow: hidden;
+  color: #fff;
+  background: #2b2948;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  font: inherit;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.28);
+}
+.abil-btn[hidden] { display: none; }
+.abil-btn .abil-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--ac, #ffc94d); opacity: 0.45; transition: height 0.25s linear; }
+.abil-btn b, .abil-btn span { position: relative; }
+.abil-btn b { font-size: 12px; letter-spacing: 0.04em; }
+.abil-btn span { font-size: 11px; opacity: 0.85; }
+.abil-btn.ready { background: var(--ac, #ffc94d); color: #1d1a26; animation: abil-glow 0.6s ease-in-out infinite alternate; }
+.abil-btn.ready .abil-fill { opacity: 0; }
+.abil-btn.active { background: #fff; color: #1d1a26; }
+@keyframes abil-glow { to { box-shadow: 0 6px 0 rgba(0, 0, 0, 0.28), 0 0 22px var(--ac, #ffc94d); transform: translateY(-2px); } }
+/* three buttons in the row: the stroke labels a size down so they fit */
+.hit-row:has(.abil-btn:not([hidden])) .hit-btn b { font-size: 15px; letter-spacing: 0.02em; }

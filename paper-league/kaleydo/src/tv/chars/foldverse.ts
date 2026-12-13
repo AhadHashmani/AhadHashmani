@@ -77,6 +77,22 @@ export const FOLDVERSE_FRIENDS: Record<FoldverseSport, FoldverseFriend> = {
   },
 };
 
+/** Extra friends that are not a sport's default (tennis characters): slug → friend. */
+export const EXTRA_FRIENDS: FoldverseFriend[] = [
+  { slug: 'leap-the-frog', name: 'Leap the Frog', animal: 'frog', quips: ['Leap the Frog: why wait for the bounce?', 'The frog takes everything out of the air.'] },
+];
+
+/** the friend a rig wears: its look's own character (tennis), else the sport's default */
+function friendFor(rig: Rig, sport: FoldverseSport): FoldverseFriend {
+  const slug = rig.look.friend;
+  if (slug) {
+    const all = [...Object.values(FOLDVERSE_FRIENDS), ...EXTRA_FRIENDS];
+    const f = all.find((x) => x.slug === slug);
+    if (f) return f;
+  }
+  return FOLDVERSE_FRIENDS[sport] ?? FOLDVERSE_FRIENDS.tennis;
+}
+
 /** A Foldverse line for the big screen (never empty, never repeats immediately). */
 export function foldverseQuip(sport: FoldverseSport, rng: () => number = Math.random): string {
   const friend = FOLDVERSE_FRIENDS[sport] ?? FOLDVERSE_FRIENDS.tennis;
@@ -124,7 +140,7 @@ function friendAsset(friend: FoldverseFriend): Promise<GLTF> {
  */
 export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
   if (states.has(rig)) return;
-  const friend = FOLDVERSE_FRIENDS[sport] ?? FOLDVERSE_FRIENDS.tennis;
+  const friend = friendFor(rig, sport);
   const state: FriendState = {
     sport,
     friend,
@@ -142,7 +158,7 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
       if (states.get(rig) !== state) return;
       const group = gltf.scene.clone(true);
       group.name = `${friend.name}Friend`;
-      group.scale.setScalar(0.92);
+      group.scale.setScalar(rig.look.friendScale ?? 0.92);
       group.position.set(0, 0, 0);
       // the Blender face looks down +Z; Kaleydo's rig faces the play down -Z
       group.rotation.y = Math.PI;
@@ -234,7 +250,7 @@ export function setFoldverseSport(rig: Rig, sport: FoldverseSport) {
     equipFoldverse(rig, sport);
     return;
   }
-  const next = FOLDVERSE_FRIENDS[sport] ?? FOLDVERSE_FRIENDS.tennis;
+  const next = friendFor(rig, sport);
   void friendAsset(next)
     .then(() => {
       // another change landed while this one loaded, or this one is already stale

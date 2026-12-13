@@ -599,8 +599,8 @@ export abstract class World {
   }
 
   /** a reaction shot: a front-row fan near `near` reacts; where a camera should look from, or null */
-  fanReact(near: { x: number; z: number }) {
-    return this.crowd?.react(near) ?? null;
+  fanReact(near: { x: number; z: number }, mood: 'surprised' | 'disappointed' = 'surprised') {
+    return this.crowd?.react(near, 1.9, mood) ?? null;
   }
 
   protected addCrowd(c: Crowd) {
@@ -896,6 +896,14 @@ export abstract class World {
     }
     if (e.type === 'point') this.crowd?.cheerNow(e.rally > 4 ? 1 : 0.7);
     if (e.type === 'hit' && (e.perfect || e.kind === 'smash')) this.flash = e.kind === 'smash' ? 0.35 : 0.2;
+    if (e.type === 'ability') {
+      // a character ability: a ring and sparks in its colour around the player
+      const c = new THREE.Color(e.color);
+      this.smashFx.shock(e.p.x, 1.2, e.p.z, 0.7);
+      this.particles.burst({ x: e.p.x, y: 1.2, z: e.p.z, count: 34, speed: [2, 6], life: [0.35, 0.8], size: [0.14, 0.42], shrink: 0.2, colors: [c, new THREE.Color('#ffffff')], shape: 'soft', drag: 2.4, gravity: -1.2, alpha: 0.95 });
+      this.flash = Math.max(this.flash, 0.2);
+      this.flashColor.copy(c);
+    }
     if (e.type === 'power') {
       // a powerup earned in the rally: a coloured ring and sparks around the
       // player, clear even when the camera is on the far baseline
