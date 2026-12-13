@@ -1,22 +1,29 @@
 /**
  * Paper Hoops — a paper three-point contest.
  *
- * The shape follows AIBA Percent Battle's timed 3PT contest and the player's
- * brief: five physical racks around the arc (left corner, left wing, top of
- * the key, right wing, right corner), plus two deep Splash Shots between the
- * wings and the top. A rack is four orange balls worth one and a striped Money
- * Ball worth two; one rack is chosen before the round as the five-ball Money
- * Rack (every ball worth two). Each Splash Shot is one ball worth three.
+ * Five physical racks around the arc (left corner, left wing, top of the key,
+ * right wing, right corner), plus two deep Splash Shots between the wings and
+ * the top. A rack is four orange balls worth one and a striped Money Ball worth
+ * two; one rack is chosen before the round as the five-ball Money Rack (every
+ * ball worth two). Each Splash Shot is one ball worth three.
  *
  * That is 27 attempts and a maximum of 40 points:
  *   4 standard racks × 6 = 24
  *   1 Money Rack × 10   = 10
  *   2 Splash Shots × 3  =  6
  *
- * The shot model follows the free-throw solver used by
- * popcornylu/basketball-3d (MIT): choose a flight time and solve the launch
- * velocity through a target point. The contest is decided here, headlessly;
- * the phone only reports motion and the screen only draws the returned state.
+ * A shot is three normalized release errors read from the phone — arc (how
+ * high the phone was set when the flick started), power (how fast the flick
+ * was) and aim (which way the phone pointed). Zero is the ideal release. The
+ * errors are graded (PERFECT / GOOD / OK / OFF), softened by a forgiveness
+ * dead zone, turned into a launch velocity and then flown through a small
+ * rigid-body step: a torus rim that rattles, a backboard that banks, a score
+ * gate that only counts a ball that drops all the way through the iron, and a
+ * net that takes the pace off a make. Swishes, bank shots, rim-ins and
+ * in-and-outs all fall out of the same physics instead of a dice roll.
+ *
+ * The contest is decided here, headlessly; the phone only reports motion and
+ * the screen only draws the returned state.
  */
 
 export const HOOPS = {
@@ -31,9 +38,19 @@ export const HOOPS = {
   maxShots: 27,
   maxPoints: 40,
   practiceShots: 3,
-  cleanWindow: 0.2,
-  /** a deliberate release is judged by time from lift, not swing strength */
+  /** a perfect release (kept as the old name for the timing alias) */
+  cleanWindow: 0.26,
   shotsPerRack: 5,
+  /** jump-shot release point above the floor */
+  releaseHeight: 2.12,
+  /** iron thickness of the torus rim */
+  rimTube: 0.022,
+  /** the ideal launch angle, degrees */
+  launchAngle: 51,
+  /** 3-2-1 before the 60-second clock */
+  countdown: 3,
+  /** consecutive swishes that set a shooter On Fire */
+  fireAt: 3,
 };
 
 /** Five physical racks. `rack` is the index used by the Money Rack picker. */
@@ -122,146 +139,412 @@ export function ballAt(station, index, moneyRack = 2) {
   return list[clamp(Math.round(index) || 0, 0, list.length - 1)];
 }
 
+
+/* ── release grading ──────────────────────────────────────────────────── */
+
+/**
+ * Grade bands on the worst of the three release errors. PERFECT is the clear
+ * window the meter paints green; GOOD still makes most shots; OK is a coin
+ * flip off the iron; OFF is a miss. On Fire widens every band.
+ */
+export const RELEASE = {
+  perfect: 0.26,
+  good: 0.52,
+  ok: 0.8,
+  /** errors inside this dead zone fly exactly like a perfect release */
+  dead: 0.26,
+  /** On Fire multiplies every band by this */
+  fireBonus: 1.35,
+  /** aim counts a little less than arc and power toward the grade */
+  aimWeight: 0.8,
+  /** degrees of launch angle per unit of shaped arc error */
+  arcDegrees: 10.5,
+  /** fraction of launch speed per unit of shaped power error */
+  powerScale: 0.027,
+  /** degrees of sideways launch per unit of shaped aim error */
+  aimDegrees: 2.8,
+};
+
+const sign = (v) => (v < 0 ? -1 : 1);
+
+/** Inside the dead zone an error is zero; beyond it the error ramps back up. */
+export function shapeError(error, dead = RELEASE.dead) {
+  const e = clamp(Number(error) || 0, -1.6, 1.6);
+  const a = Math.abs(e);
+  if (a <= dead) return 0;
+  return sign(e) * ((a - dead) / (1 - dead));
+}
+
+export function gradeRelease({ arc = 0, power = 0, aim = 0 } = {}, { fire = false } = {}) {
+  const k = fire ? RELEASE.fireBonus : 1;
+  const worst = Math.max(Math.abs(arc), Math.abs(power), Math.abs(aim) * RELEASE.aimWeight);
+  const grade = worst <= RELEASE.perfect * k ? 'perfect'
+    : worst <= RELEASE.good * k ? 'good'
+      : worst <= RELEASE.ok * k ? 'ok' : 'off';
+  // The miss direction the player should correct first.
+  const axes = [
+    ['arc', Math.abs(arc), arc < 0 ? 'FLAT' : 'HIGH'],
+    ['power', Math.abs(power), power < 0 ? 'SHORT' : 'LONG'],
+    ['aim', Math.abs(aim) * RELEASE.aimWeight, aim < 0 ? 'LEFT' : 'RIGHT'],
+  ].sort((a, b) => b[1] - a[1]);
+  const [axis, , hint] = axes[0];
+  const label = grade === 'perfect' ? 'PERFECT' : grade === 'good' ? 'GOOD' : grade === 'ok' ? 'OK' : 'OFF';
+  return {
+    grade,
+    label,
+    perfect: grade === 'perfect',
+    worst,
+    axis: grade === 'perfect' ? null : axis,
+    hint: grade === 'perfect' ? null : hint,
+    quality: grade === 'perfect' ? 1 : grade === 'good' ? 0.78 : grade === 'ok' ? 0.5 : 0.2,
+  };
+}
+
+/* ── launch ───────────────────────────────────────────────────────────── */
+
 export function ballStart(station) {
-  return { x: station.x, y: 1.88, z: station.z };
+  return { x: station.x, y: HOOPS.releaseHeight, z: station.z };
+}
+
+/** Launch speed that puts the ball through the rim centre at angle θ. */
+export function launchSpeed(start, angleDeg, gravity = HOOPS.gravity) {
+  const d = Math.hypot(start.x, start.z);
+  const dy = HOOPS.rim - start.y;
+  const th = (angleDeg * Math.PI) / 180;
+  const c = Math.cos(th);
+  const denom = 2 * c * c * (d * Math.tan(th) - dy);
+  if (denom <= 0) return NaN;
+  return Math.sqrt((gravity * d * d) / denom);
+}
+
+export function idealLaunch(station) {
+  const start = ballStart(station);
+  const angle = isSplash(station) ? HOOPS.launchAngle - 1.5 : HOOPS.launchAngle;
+  return { start, angle, speed: launchSpeed(start, angle) };
 }
 
 /**
- * Solve one shot.
+ * Solve one shot from a release reading.
  *
- * `timing` is the skill: −1 is a very early release, 0 is the clean window,
- * +1 is very late. Early aims short and low; late carries long and high. The
- * old `power` value survives as a small hand-strength wobble, never as the
- * primary miss axis. `lean` is kept for telemetry/tests but the round aims
- * automatically, so it has only a tiny effect.
+ * `arc`, `power` and `aim` are the normalized release errors (−1..1, 0 ideal):
+ * a flat set point is −arc, a slow flick is −power, a phone pointed left is
+ * −aim. The old `timing` input survives as an alias for power (early = short,
+ * late = long) so a keyboard release and older callers still fly.
  */
 export function solveShot({
   station = STATIONS[0],
+  arc = 0,
+  power = null,
+  aim = null,
   aimX = 0,
-  aimY = 0,
-  power = 0.66,
   timing = 0,
+  fire = false,
   rng = Math.random,
   gravity = HOOPS.gravity,
 } = {}) {
-  const start = ballStart(station);
-  const p = clamp(power, 0.35, 1);
-  const t = clamp(Number(timing) || 0, -1, 1);
-  const lean = clamp(aimX, -1, 1);
-  const nose = clamp(aimY, -1, 1);
-  const powerError = (p - 0.66) * 0.22;
-  const splash = isSplash(station);
-  const spread = 0.012 + Math.abs(powerError) * 0.16;
-  // The target is just past the rim plane. A late ball aims behind the iron
-  // and carries a little higher, so it hits the backboard or the back iron;
-  // an early ball drops short of the front iron.
-  const targetX = lean * 0.18 + nose * 0.01 + (rng() - 0.5) * spread;
-  const targetZ = -t * (splash ? 0.82 : 1.02) + powerError * 0.22 + (rng() - 0.5) * spread * 0.5;
-  const targetY = HOOPS.rim + t * 0.25 + powerError * 0.35 + (rng() - 0.5) * spread * 0.3;
-  const horizontal = Math.hypot(targetX - start.x, targetZ - start.z);
-  const base = 0.9 + horizontal * 0.045 + (splash ? 0.11 : 0);
-  const flight = clamp(base + t * 0.2 + powerError * 0.06, 0.82, 1.9);
-  const vx = (targetX - start.x) / flight;
-  const vz = (targetZ - start.z) / flight;
-  const vy = (targetY - start.y + 0.5 * gravity * flight * flight) / flight;
-  const shot = simulate({ start, velocity: { x: vx, y: vy, z: vz }, flight, gravity });
-  const clean = Math.abs(t) <= HOOPS.cleanWindow;
+  const powerErr = Number.isFinite(Number(power)) && power !== null ? Number(power) : (Number(timing) || 0);
+  const aimErr = Number.isFinite(Number(aim)) && aim !== null ? Number(aim) : (Number(aimX) || 0);
+  const arcErr = Number(arc) || 0;
+  const release = { arc: clamp(arcErr, -1.6, 1.6), power: clamp(powerErr, -1.6, 1.6), aim: clamp(aimErr, -1.6, 1.6) };
+  const verdict = gradeRelease(release, { fire });
+  const dead = fire ? RELEASE.dead * RELEASE.fireBonus : RELEASE.dead;
+  const sArc = shapeError(release.arc, dead);
+  const sPow = shapeError(release.power, dead);
+  const sAim = shapeError(release.aim, dead);
+
+  const ideal = idealLaunch(station);
+  const start = ideal.start;
+  const angle = ideal.angle + sArc * RELEASE.arcDegrees;
+  // A higher or flatter set still carries about the same distance — the hand
+  // corrects most of it — so arc mostly changes the entry angle, while the
+  // flick speed is what makes a ball short or long.
+  const resolved = launchSpeed(start, angle, gravity);
+  const carry = Number.isFinite(resolved) ? resolved * 0.55 + ideal.speed * 0.45 : ideal.speed;
+  const jitter = 1 + (rng() - 0.5) * 0.006;
+  const speed = carry * (1 + sPow * RELEASE.powerScale) * jitter;
+  const toHoop = Math.atan2(-start.x, -start.z);
+  // Minus: a positive aim turns toward the shooter's right (screen right).
+  const yaw = toHoop - ((sAim * RELEASE.aimDegrees + (rng() - 0.5) * 0.25) * Math.PI) / 180;
+  const th = (angle * Math.PI) / 180;
+  const horizontal = speed * Math.cos(th);
+  const velocity = {
+    x: Math.sin(yaw) * horizontal,
+    y: speed * Math.sin(th),
+    z: Math.cos(yaw) * horizontal,
+  };
+  const shot = simulate({ start, velocity: { ...velocity }, gravity, rng });
   return {
     ...shot,
     station: station.id,
     stationIndex: STATIONS.indexOf(station),
     label: station.label,
     kindStation: station.kind,
-    splash,
-    power: p,
-    lean,
-    nose,
-    timing: t,
-    timingLabel: clean ? 'CLEAN' : t < 0 ? 'EARLY' : 'LATE',
-    clean,
-    target: { x: targetX, y: targetY, z: targetZ },
+    splash: isSplash(station),
+    release,
+    grade: verdict.grade,
+    gradeLabel: verdict.label,
+    perfect: verdict.perfect,
+    hint: verdict.hint,
+    // Older callers read a CLEAN/EARLY/LATE timing label off power.
+    timing: release.power,
+    timingLabel: verdict.perfect ? 'CLEAN' : release.power < 0 ? 'EARLY' : 'LATE',
+    clean: verdict.perfect,
+    lean: release.aim,
+    power: release.power,
+    angle,
+    speed,
     start,
-    velocity: { x: vx, y: vy, z: vz },
+    velocity,
+    target: { x: 0, y: HOOPS.rim, z: 0 },
   };
 }
 
-/** Step the ball until it hits the floor or the backboard, watching the rim. */
-export function simulate({ start, velocity, flight = 1.2, gravity = HOOPS.gravity }) {
-  const dt = 1 / 120;
+/* ── flight ───────────────────────────────────────────────────────────── */
+
+const BOARD = { halfWidth: 0.92, bottom: 2.73, top: 3.94 };
+
+/**
+ * Fly a ball until it is decided and has dropped away. Returns the sampled
+ * path (60 Hz), the contact events in time order and the verdict.
+ *
+ * The rim is a torus: the closest point on the hoop circle pushes the ball out
+ * along the contact normal with some restitution and a little deterministic
+ * rattle. A make is only counted when the ball enters the cylinder from above
+ * and leaves through the bottom gate still moving down; a ball that rolls in
+ * and pops back out is an in-and-out, not a make.
+ */
+export function simulate({ start, velocity, gravity = HOOPS.gravity, rng = Math.random, maxTime = 4 }) {
+  const dt = 1 / 240;
+  const R = HOOPS.ballRadius;
+  const ringR = HOOPS.rimRadius;
+  const tube = HOOPS.rimTube;
+  const rimY = HOOPS.rim;
+  const boardZ = HOOPS.backboardZ;
   let x = start.x;
   let y = start.y;
   let z = start.z;
-  let prevY = y;
-  let prevX = x;
-  let prevZ = z;
+  let vx = velocity.x;
+  let vy = velocity.y;
+  let vz = velocity.z;
   let t = 0;
-  let crossed = false;
-  let result = null;
-  let rimHit = false;
-  let boardHit = false;
-  let boardAt = null;
-  let landing = null;
-  const crossingTime = flight;
+  const path = [{ t: 0, x, y, z }];
+  const events = [];
+  let rimHits = 0;
+  let boardHits = 0;
+  let floorHits = 0;
+  let armed = false;
+  let wasArmed = false;
+  let scored = false;
+  let scoreAt = null;
+  let impact = null;
+  let crossing = null;
+  let lastContact = 0;
+  let nextSample = 1 / 60;
+  let prevY = y;
+  let lastRimAt = -1;
+  let lastBoardAt = -1;
 
-  for (let i = 0; i < 360; i++) {
-    prevX = x;
+  const clearR = ringR - R * 0.55;
+  const upper = rimY + R * 0.5;
+  const lower = rimY - R * 0.75;
+
+  while (t < maxTime) {
     prevY = y;
-    prevZ = z;
+    const prevZ = z;
+    const prevX = x;
+    vy -= gravity * dt;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
     t += dt;
-    x += velocity.x * dt;
-    z += velocity.z * dt;
-    velocity.y -= gravity * dt;
-    y += velocity.y * dt;
 
-    const boardPlane = HOOPS.backboardZ + HOOPS.ballRadius;
-    if (!boardHit && prevZ > boardPlane && z <= boardPlane) {
-      const f = (prevZ - boardPlane) / Math.max(1e-6, prevZ - z);
-      const bx = lerp(prevX, x, f);
-      const by = lerp(prevY, y, f);
-      if (Math.abs(bx) < 0.92 && by > 2.73 && by < 3.94) {
-        boardHit = true;
-        boardAt = { x: bx, y: by, z: HOOPS.backboardZ };
+    // Backboard face: a flat sheet facing the shooter.
+    const face = boardZ + R;
+    if (vz < 0 && prevZ >= face && z < face) {
+      const f = (prevZ - face) / Math.max(1e-9, prevZ - z);
+      const bx = prevX + (x - prevX) * f;
+      const by = prevY + (y - prevY) * f;
+      if (Math.abs(bx) < BOARD.halfWidth + R * 0.5 && by > BOARD.bottom - R * 0.5 && by < BOARD.top + R * 0.5) {
+        z = face + (face - z) * 0.4;
+        const speed = Math.abs(vz);
+        vz = -vz * 0.58;
+        vx *= 0.86;
+        vy *= 0.9;
+        boardHits += 1;
+        lastContact = t;
+        if (!impact) impact = { x: bx, y: by, z: boardZ };
+        if (t - lastBoardAt > 0.05) events.push({ type: 'board', t, x: bx, y: by, z: boardZ, speed });
+        lastBoardAt = t;
       }
     }
 
-    if (!crossed && prevY >= HOOPS.rim && y < HOOPS.rim && velocity.y < 0) {
-      crossed = true;
-      const f = (prevY - HOOPS.rim) / Math.max(1e-6, prevY - y);
-      const cx = lerp(prevX, x, f);
-      const cz = lerp(prevZ, z, f);
-      const d = Math.hypot(cx, cz);
-      rimHit = d > HOOPS.rimRadius;
-      if (d <= HOOPS.rimRadius) result = 'swish';
-      else if (d <= HOOPS.rimOuter) result = 'rim';
-      else result = 'miss';
-      landing = { x: cx, y: HOOPS.rim, z: cz, distance: d, at: t };
+    // Rim: a torus of tube radius `tube` around a ring of radius `ringR`.
+    const rxz = Math.hypot(x, z);
+    if (Math.abs(y - rimY) < R + tube + 0.05 && rxz > 1e-5 && Math.abs(rxz - ringR) < R + tube + 0.05) {
+      const nx = x / rxz;
+      const nz = z / rxz;
+      let dx = x - nx * ringR;
+      let dy = y - rimY;
+      let dz = z - nz * ringR;
+      const d = Math.hypot(dx, dy, dz);
+      const minD = R + tube;
+      if (d < minD && d > 1e-6) {
+        dx /= d; dy /= d; dz /= d;
+        const push = minD - d;
+        x += dx * push; y += dy * push; z += dz * push;
+        const vn = vx * dx + vy * dy + vz * dz;
+        if (vn < 0) {
+          const e = 0.5;
+          vx -= (1 + e) * vn * dx;
+          vy -= (1 + e) * vn * dy;
+          vz -= (1 + e) * vn * dz;
+          // Iron is not glass: a little scrub and a deterministic rattle.
+          vx = vx * 0.9 + (rng() - 0.5) * 0.36;
+          vz = vz * 0.9 + (rng() - 0.5) * 0.36;
+          rimHits += 1;
+          lastContact = t;
+          if (t - lastRimAt > 0.06) events.push({ type: 'rim', t, x, y, z, speed: Math.abs(vn) });
+          lastRimAt = t;
+        }
+      }
     }
 
-    if (y <= HOOPS.floor + HOOPS.ballRadius) {
-      y = HOOPS.floor + HOOPS.ballRadius;
-      if (!landing) landing = { x, y, z, distance: Math.hypot(x, z), at: t };
-      break;
+    // The rim-plane crossing, kept for the board chip and the camera.
+    if (!crossing && prevY >= rimY && y < rimY && vy < 0) {
+      crossing = { x, y: rimY, z, distance: Math.hypot(x, z), at: t };
     }
+
+    // Score gate.
+    if (!scored) {
+      const r = Math.hypot(x, z);
+      if (!armed && prevY > upper && y <= upper && vy < 0 && r < clearR) {
+        armed = true;
+        wasArmed = true;
+      }
+      if (armed && (vy >= 0 || r > clearR + 0.04)) armed = false;
+      if (armed && prevY > lower && y <= lower && vy < 0) {
+        armed = false;
+        scored = true;
+        scoreAt = t;
+        events.push({ type: 'score', t, x, y, z, clean: rimHits === 0 && boardHits === 0 });
+      }
+    } else if (y < rimY && y > rimY - 0.5) {
+      // The net: it grabs the ball, takes the pace off and centres it.
+      vx *= 0.86; vz *= 0.86;
+      if (vy < -1.4) vy *= 0.93;
+      x *= 0.96; z *= 0.96;
+    }
+
+    if (y <= R) {
+      y = R + (R - y) * 0.3;
+      if (vy < 0) {
+        const speed = Math.abs(vy);
+        vy = -vy * 0.62;
+        vx *= 0.8;
+        vz *= 0.8;
+        floorHits += 1;
+        if (speed > 0.8) events.push({ type: 'floor', t, x, y: 0, z, speed });
+      }
+    }
+
+    if (t >= nextSample) {
+      path.push({ t, x, y, z });
+      nextSample += 1 / 60;
+    }
+
+    const decided = scored ? t - scoreAt > 0.7
+      : (y < rimY - 0.7 && t - lastContact > 0.25 && vy < 0) || floorHits >= 1;
+    if (decided && (floorHits >= 2 || (scored && t - scoreAt > 0.9) || (!scored && floorHits >= 1 && t - lastContact > 0.4))) break;
   }
+  path.push({ t, x, y, z });
 
-  const made = result === 'swish' || result === 'rim';
+  const made = scored;
+  const swish = made && rimHits === 0 && boardHits === 0;
+  const bank = made && boardHits > 0;
+  let kind;
+  if (made) kind = swish ? 'swish' : bank ? 'bank' : 'rim-in';
+  else if (wasArmed && rimHits > 0) kind = 'in-and-out';
+  else if (rimHits > 0) kind = 'rim-out';
+  else if (boardHits > 0) kind = 'backboard';
+  else kind = 'airball';
+  // The moment the result reads on screen: the drop through the net, or the
+  // last touch of iron/glass before it falls away, or the rim plane.
+  const resolveAt = made ? scoreAt
+    : Math.max(lastContact, crossing?.at ?? 0) || Math.min(t, 1.4);
   return {
     made,
-    kind: result || (boardHit ? 'backboard' : 'miss'),
-    swish: result === 'swish',
-    rim: result === 'rim',
-    board: boardHit,
-    impact: boardAt,
-    crossing: landing,
-    crossingTime,
-    flight,
+    kind,
+    swish,
+    bank,
+    rim: rimHits > 0,
+    rimHits,
+    board: boardHits > 0,
+    boardHits,
+    impact,
+    crossing,
+    events,
+    path,
+    scoreAt,
+    resolveAt,
     duration: t,
+    flight: resolveAt,
+    crossingTime: crossing?.at ?? resolveAt,
     points: made ? 3 : 0,
   };
 }
 
+/** Sample a simulated path at time t (linear between 60 Hz samples). */
+export function pathAt(path, t) {
+  if (!path?.length) return null;
+  if (t <= path[0].t) return { ...path[0] };
+  const last = path[path.length - 1];
+  if (t >= last.t) return { x: last.x, y: last.y, z: last.z, t: last.t };
+  let lo = 0;
+  let hi = path.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (path[mid].t <= t) lo = mid; else hi = mid;
+  }
+  const a = path[lo];
+  const b = path[hi];
+  const f = (t - a.t) / Math.max(1e-9, b.t - a.t);
+  return { x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f), z: lerp(a.z, b.z, f), t };
+}
+
 export function boardChipPoint(shot) {
   return shot && shot.board && shot.impact ? shot.impact : null;
+}
+
+/* ── announcer ────────────────────────────────────────────────────────── */
+
+/**
+ * The booth call for one settled ball, most important first. Pure, so the
+ * screen, the phone and the tests all hear the same line.
+ */
+export function calloutsFor(entry = {}, { heat = 0, fireStarted = false, fireEnded = false } = {}) {
+  const lines = [];
+  if (entry.practice) {
+    lines.push(entry.made ? (entry.swish ? 'SWISH' : 'GOOD') : 'WARM-UP');
+    return lines;
+  }
+  if (entry.made) {
+    if (entry.buzzerBeater) lines.push('BUZZER BEATER!');
+    if (entry.splash) lines.push('SPLASH! +3');
+    else if (entry.ballId === 'money' || entry.ballId === 'stripe') lines.push(`MONEY! +${entry.points}`);
+    if (entry.kind === 'swish') lines.push('SWISH!');
+    else if (entry.kind === 'bank') lines.push('OFF THE GLASS');
+    else lines.push('IN!');
+    if (entry.sweep) lines.push('CLEAN RACK!');
+    if (fireStarted) lines.push('ON FIRE!');
+    else if (heat === 2) lines.push('HEATING UP');
+  } else {
+    if (entry.kind === 'in-and-out') lines.push('IN AND OUT!');
+    else if (entry.kind === 'airball') lines.push('AIRBALL');
+    else if (entry.kind === 'backboard') lines.push('OFF THE GLASS');
+    else lines.push('OFF THE IRON');
+    if (fireEnded) lines.push('FIRE\'S OUT');
+  }
+  return lines;
 }
 
 /**
@@ -281,6 +564,7 @@ export class HoopsSession {
     practiceShots = HOOPS.practiceShots,
     onEvent = () => {},
     practice = true,
+    countdown = HOOPS.countdown,
   } = {}) {
     const list = (Array.isArray(players) ? players : []).slice(0, 2);
     this.players = (list.length ? list : [{ slot: 0, name: 'You' }]).map((p, i) => ({
@@ -295,11 +579,18 @@ export class HoopsSession {
       moneyMakes: 0,
       streak: 0,
       bestStreak: 0,
+      perfects: 0,
+      heat: 0,
+      onFire: false,
+      fireCount: 0,
+      buzzerBeaters: 0,
       stations: STATIONS.map((s) => ({
         id: s.id, label: s.label, short: s.short, kind: s.kind,
         attempts: 0, makes: 0, points: 0, reached: false,
       })),
     }));
+    this.countdown = Math.max(0, Number(countdown) || 0);
+    this.countdownLeft = 0;
     this.duration = Math.max(12, Number(duration) || HOOPS.duration);
     this.practiceShots = Math.max(0, Number(practiceShots) || 0);
     this.wantPractice = practice !== false;
@@ -402,12 +693,29 @@ export class HoopsSession {
       practice: this.practiceLeft,
       moneyRack: this.moneyRack,
     });
+    if (!practice) this.enterCountdown();
   }
 
   /**
-   * The third practice release starts the 60-second clock immediately. The
-   * practice ball may still be in the air; waiting for it to land only made
-   * the player stand still before the round had even begun.
+   * 3 · 2 · 1 · GO. The ball can already be in hand and the phone can rise
+   * during the count, but nothing releases and the clock does not run until
+   * GO. A session built with `countdown: 0` goes straight to the clock.
+   */
+  enterCountdown() {
+    if (this.countdown > 0) {
+      this.state = 'countdown';
+      this.countdownLeft = this.countdown;
+      this.onEvent({ type: 'countdown', count: Math.ceil(this.countdownLeft), active: this.active });
+      return;
+    }
+    this.state = 'running';
+    this.onEvent({ type: 'go', active: this.active, timeLeft: this.timeLeft });
+  }
+
+  /**
+   * The third practice release starts the countdown to the 60-second clock
+   * immediately. The practice ball may still be in the air; waiting for it to
+   * land only made the player stand still before the round had even begun.
    */
   beginContest() {
     if (this.state !== 'practice') return this;
@@ -424,7 +732,7 @@ export class HoopsSession {
     this.pacing = this.newPacing();
     this.pacing.roundStart = this.clock;
     if (this.active?.stations?.[0]) this.active.stations[0].reached = true;
-    this.onEvent({ type: 'go', active: this.active, timeLeft: this.timeLeft });
+    this.enterCountdown();
     return this;
   }
 
@@ -450,7 +758,7 @@ export class HoopsSession {
 
   get canGrab() {
     if (this.ended || this.heldBall || this.phase === 'held' || this.phase === 'lifting') return false;
-    if (this.state !== 'running' && this.state !== 'practice') return false;
+    if (this.state !== 'running' && this.state !== 'practice' && this.state !== 'countdown') return false;
     if (this.state === 'running' && (this.timeLeft <= 0 || this.shotsThisRound >= this.maxShots)) return false;
     if (this.state === 'practice' && this.practiceLeft <= 0) return false;
     return this.takenAtStation[this.station] < this.stationTotal;
@@ -593,11 +901,21 @@ export class HoopsSession {
     return event;
   }
 
+  /** Whether the active shooter is On Fire (widened release window). */
+  get onFire() {
+    return Boolean(this.active?.onFire);
+  }
+
   /**
-   * Snap the wrist. A release is only legal while a ball is held and while the
-   * clock is still running; an in-flight ball may settle after zero.
+   * Flick the wrist. A release is only legal while a ball is held and while
+   * the clock is still running; an in-flight ball may settle after zero.
+   *
+   * `arc`, `power` and `aim` are the release errors from the motion reader
+   * (0 is ideal). `timing` is the older one-axis alias for power.
    */
-  release(slot = this.active?.slot, { timing = 0, power = 0.66, aimX = 0, aimY = 0 } = {}) {
+  release(slot = this.active?.slot, {
+    arc = 0, power = null, aim = null, timing = 0, aimX = 0,
+  } = {}) {
     // READY → HELD → LIFTING → RELEASED. A ball gathered but never raised
     // cannot be flicked away; the lift is the fresh gesture that arms it.
     if (!this.heldBall || this.phase !== 'lifting') return null;
@@ -610,12 +928,15 @@ export class HoopsSession {
     const stationIndex = this.station;
     const ball = this.heldBall;
     const practice = this.state === 'practice';
+    const fire = !practice && this.onFire;
     const shot = solveShot({
       station,
-      aimX,
-      aimY,
+      arc,
       power,
+      aim,
+      aimX,
       timing,
+      fire,
       rng: this.rng,
     });
     const id = this.nextShotId++;
@@ -630,6 +951,9 @@ export class HoopsSession {
       splash: Boolean(shot.splash),
       ballId: ball.id,
       timingLabel,
+      kind: shot.kind,
+      grade: shot.grade,
+      perfect: shot.perfect,
       at: this.timeLeft,
     };
     this.pending.push(pending);
@@ -649,6 +973,7 @@ export class HoopsSession {
       // the scoreboard never spoils the flight.
       const player = this.active;
       const stat = player.stations[stationIndex];
+      if (shot.perfect) player.perfects += 1;
       player.attempts += 1;
       stat.attempts += 1;
       this.totalAttempts += 1;
@@ -682,6 +1007,11 @@ export class HoopsSession {
       timing: shot.timing,
       timingLabel,
       clean: shot.clean,
+      grade: shot.grade,
+      gradeLabel: shot.gradeLabel,
+      perfect: shot.perfect,
+      hint: shot.hint,
+      fire,
       practice,
       station,
       stationIndex,
@@ -733,8 +1063,10 @@ export class HoopsSession {
       entry = this.pending.splice(i, 1)[0];
     }
     if (!entry) return null;
+    const owner = this.players.find((p) => p.slot === entry.slot) || this.active;
+    const wasOnFire = Boolean(owner?.onFire);
     if (!entry.practice && entry.made) {
-      const player = this.players.find((p) => p.slot === entry.slot) || this.active;
+      const player = owner;
       const stat = player.stations[entry.stationIndex];
       player.makes += 1;
       player.score += entry.points;
@@ -750,10 +1082,37 @@ export class HoopsSession {
       }
       if (entry.splash) player.splashMakes += 1;
       if (entry.ballId === 'money' || entry.ballId === 'stripe') player.moneyMakes += 1;
+      // A ball released before the horn that drops after it.
+      if (this.buzzer && entry.at > 0) {
+        entry.buzzerBeater = true;
+        player.buzzerBeaters += 1;
+      }
+      // Every ball of a five-ball rack in: a clean rack.
+      const total = stationAttempts(STATIONS[entry.stationIndex]);
+      if (total > 1 && stat.makes === total) entry.sweep = true;
+      // Heat: swishes build it, a rim-in holds it, a miss puts it out.
+      if (entry.swish) player.heat += 1;
+      if (!player.onFire && player.heat >= HOOPS.fireAt) {
+        player.onFire = true;
+        player.fireCount += 1;
+        entry.fireStarted = true;
+      }
     } else if (!entry.practice) {
-      const player = this.players.find((p) => p.slot === entry.slot) || this.active;
+      const player = owner;
       player.streak = 0;
+      player.heat = 0;
+      if (player.onFire) {
+        player.onFire = false;
+        entry.fireEnded = true;
+      }
     }
+    entry.heat = owner?.heat ?? 0;
+    entry.callouts = calloutsFor(entry, {
+      heat: entry.heat,
+      fireStarted: Boolean(entry.fireStarted),
+      fireEnded: Boolean(entry.fireEnded) && wasOnFire,
+    });
+    this.onEvent({ type: 'settle', entry, slot: entry.slot, heat: entry.heat, onFire: Boolean(owner?.onFire) });
     if (entry.practice && this.state === 'practice' && this.practiceLeft <= 0) this.beginContest();
     if (this.state === 'running' && this.pending.length === 0 && (this.timeLeft <= 0 || this.shotsThisRound >= this.maxShots)) {
       this.finishRound();
@@ -763,6 +1122,18 @@ export class HoopsSession {
 
   update(dt) {
     if (this.ended || this.state === 'practice') return;
+    if (this.state === 'countdown') {
+      const before = Math.ceil(this.countdownLeft);
+      this.countdownLeft = Math.max(0, this.countdownLeft - dt);
+      const now = Math.ceil(this.countdownLeft);
+      if (this.countdownLeft <= 0) {
+        this.state = 'running';
+        this.onEvent({ type: 'go', active: this.active, timeLeft: this.timeLeft });
+      } else if (now !== before) {
+        this.onEvent({ type: 'countdown', count: now, active: this.active });
+      }
+      return;
+    }
     if (this.state !== 'running') return;
     this.clock += dt;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
@@ -815,13 +1186,17 @@ export class HoopsSession {
     this.timeLeft = this.duration;
     this.clock = 0;
     this.buzzer = false;
+    this.countdownLeft = 0;
     this.pacing = this.newPacing();
     this.totalAttempts = 0;
     this.totalMakes = 0;
     this.totalSwishes = 0;
     this.bestStreak = 0;
     for (const p of this.players) {
-      Object.assign(p, { score: 0, makes: 0, attempts: 0, swishes: 0, splashMakes: 0, moneyMakes: 0, streak: 0, bestStreak: 0 });
+      Object.assign(p, {
+        score: 0, makes: 0, attempts: 0, swishes: 0, splashMakes: 0, moneyMakes: 0, streak: 0, bestStreak: 0,
+        perfects: 0, heat: 0, onFire: false, fireCount: 0, buzzerBeaters: 0,
+      });
       p.stations = STATIONS.map((s) => ({
         id: s.id, label: s.label, short: s.short, kind: s.kind,
         attempts: 0, makes: 0, points: 0, reached: false,
@@ -876,6 +1251,7 @@ export class HoopsSession {
       makes: this.totalMakes,
       attempts: this.totalAttempts,
       swishes: this.totalSwishes,
+      perfects: this.players.reduce((n, p) => n + p.perfects, 0),
       bestStreak: this.bestStreak,
       duration: roundTenths,
       timeLeft: Math.round(this.timeLeft * 10) / 10,
@@ -912,6 +1288,7 @@ export class HoopsSession {
 
   hud() {
     const practice = this.state === 'practice';
+    const countdown = this.state === 'countdown';
     const ball = this.heldBall;
     return {
       game: 'hoops',
@@ -920,9 +1297,10 @@ export class HoopsSession {
         : String(this.active?.score ?? 0),
       small: practice
         ? `PRACTICE · ${Math.max(0, this.practiceLeft)} SHOTS LEFT`
-        : `${Math.ceil(this.timeLeft)}s · ${this.stationData.label}`,
-      detail: practice
-        ? 'DIP TO GRAB'
+        : countdown ? `GET SET · ${Math.ceil(this.countdownLeft)}`
+          : `${Math.ceil(this.timeLeft)}s · ${this.stationData.label}`,
+      detail: practice || countdown
+        ? 'RAISE & FLICK'
         : `${this.shotsLeft}/${this.maxShots} balls · ${this.active?.makes ?? 0}/${this.active?.attempts ?? 0} makes${ball ? ` · ${ball.label} HELD` : ''}`,
       progress: practice ? 1 : this.timeLeft / this.duration,
       turn: this.active?.slot ?? 0,
@@ -945,6 +1323,9 @@ export class HoopsSession {
       ballLabel: ball?.label || null,
       pending: this.pending.length,
       buzzer: this.buzzer,
+      countdown: countdown ? Math.ceil(this.countdownLeft) : 0,
+      onFire: this.onFire,
+      heat: this.active?.heat ?? 0,
     };
   }
 }

@@ -1435,6 +1435,9 @@ body.kaleido-open { overflow: hidden; }
 .hoops-ball-pill[data-type="splash"] { background: #bff4f6; border-color: #155d68; color: #11333a; }
 .hoops-grip-pill[data-locked="0"] { background: rgba(141, 183, 199, 0.28); }
 .hoops-grip-pill[data-locked="1"] { background: rgba(255, 201, 77, 0.36); }
+.hoops-pill[data-phase="lifting"] { background: #7ee08a; }
+.hoops-grip-pill[data-fire="1"] { background: var(--orange, #ff6a3d); color: #fffdf7; border-color: #7c2d12; }
+.hoops-hud[data-fire="1"] .hoops-score-card b { color: var(--orange-deep, #d94b25); }
 
 .hoops-money { margin-top: 12px; }
 .hoops-money .eyebrow { margin: 0 0 5px; color: var(--orange-deep); }
