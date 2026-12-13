@@ -145,3 +145,19 @@ test('tennis directional gate rejects back-and-forth fidgeting', () => {
   for (let i = 0; i < 12; i++) detector.update({ yaw: 330 }, 0.01, 200 + i * 10);
   assert.ok(detector.update({}, 0.01, 320)?.sweep > 29);
 });
+
+test('air hockey aim: full range from a natural grip, zeroed to how the phone is held', async () => {
+  const { MotionReader } = await import('../shared/motion.js');
+  const r = new MotionReader();
+  let t = 0;
+  const feed = (beta, gamma, n = 60) => { for (let i = 0; i < n; i++) { t += 16; r.update({ beta, gamma }, t); } };
+  feed(45, 0);
+  assert.ok(Math.abs(r.aimY) < 0.05, 'a phone held at 45° is the middle of the table');
+  feed(45, 30);
+  assert.ok(r.aimX > 0.7, `a firm tilt reaches the side rail (${r.aimX.toFixed(2)})`);
+  feed(75, 0);
+  assert.ok(r.aimY > 0.8, `tipping the nose up pushes the mallet (${r.aimY.toFixed(2)})`);
+  r.recentre();
+  feed(75, 0);
+  assert.ok(Math.abs(r.aimY) < 0.05, 'recentre re-zeroes the grip');
+});

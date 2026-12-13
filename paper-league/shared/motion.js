@@ -260,6 +260,9 @@ export class MotionReader {
     this.smoother = new OneEuroFilter({ minCutoff: 2.4, beta: 0.05 });
     this.aimX = 0;
     this.aimY = 0;
+    this.aimFX = 0;
+    this.aimFY = 0;
+    this.pitchZero = null;
     this.aimRaw = { x: 0, y: 0 };
     this.precision = 1;
   }
@@ -278,11 +281,21 @@ export class MotionReader {
 
     // Aim is filtered separately: the tilt rail is already smoothed, but a
     // precise reticle wants its own, gentler filter and its own deadzone.
-    const raw = aimFromSample(sample);
-    this.aimRaw = raw;
+    // Pitch is zeroed on the first packet (and on recentre), so however the
+    // player naturally holds the phone is the middle of the table.
+    const beta = Number(sample?.beta);
+    if (this.pitchZero === null && Number.isFinite(beta)) this.pitchZero = beta;
+    const x = clamp(tiltFromSample(sample) - (Number.isFinite(cal) ? cal : 0), -1, 1);
+    const y = Number.isFinite(beta) ? clamp((beta - this.pitchZero) / 30, -1, 1) : 0;
+    this.aimRaw = { x, y };
+    // Filter the linear reading, then shape it once. Shaping the filtered
+    // state itself compounded the curve every frame and crushed the range.
+    this.aimFX += (x - this.aimFX) * clamp(dt * 16, 0, 1);
+    this.aimFY += (y - this.aimFY) * clamp(dt * 14, 0, 1);
     const aim = 1 + (this.precision - 1) * 0.55;
-    this.aimX = shapeAim(this.aimX + (raw.x - this.aimX) * clamp(dt * 16, 0, 1)) * aim;
-    this.aimY = shapeAim(this.aimY + (raw.y - this.aimY) * clamp(dt * 14, 0, 1)) * aim;
+    this.aimX = clamp(shapeAim(this.aimFX) * aim, -1, 1);
+    this.aimY = clamp(shapeAim(this.aimFY) * aim, -1, 1);
+    const raw = this.aimRaw;
 
     const r = sample?.r;
     const swing = r
@@ -310,6 +323,9 @@ export class MotionReader {
     this.tilt = 0;
     this.aimX = 0;
     this.aimY = 0;
+    this.aimFX = 0;
+    this.aimFY = 0;
+    this.pitchZero = null;
     this.smoother.reset();
   }
 }

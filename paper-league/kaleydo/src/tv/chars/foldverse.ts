@@ -115,12 +115,42 @@ interface FriendState {
   lastHand: THREE.Vector3;
   /** the first frame has no previous hand to compare against */
   seeded: boolean;
+  /** the friend's shoulder joints, matched to the game's [racket hand, off hand] */
+  arms: [THREE.Object3D, THREE.Object3D] | null;
+  /** rest length of a friend arm (joint to paw), in the joint's own units */
+  armLen: number;
 }
 
 const states = new WeakMap<Rig, FriendState>();
 const loading = new Map<string, Promise<GLTF>>();
 const loader = new GLTFLoader();
 const handNow = new THREE.Vector3();
+const shoulderW = new THREE.Vector3();
+const handW = new THREE.Vector3();
+const parentP = new THREE.Vector3();
+const parentQ = new THREE.Quaternion();
+const parentS = new THREE.Vector3();
+const DOWN = new THREE.Vector3(0, -1, 0);
+/** friends stand a bit taller than Kaleydo's athlete so they read from the zoomed-out camera */
+const FRIEND_GROW = 1.14;
+const outlineMat = new THREE.MeshBasicMaterial({ color: 0x1d1e2c, side: THREE.BackSide });
+
+/** An inked edge (inverted hull) so the paper animal reads against any court. */
+function inkOutline(group: THREE.Object3D) {
+  const meshes: THREE.Mesh[] = [];
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && !m.userData.outline) meshes.push(m);
+  });
+  for (const m of meshes) {
+    const hull = new THREE.Mesh(m.geometry, outlineMat);
+    hull.userData.outline = true;
+    hull.scale.setScalar(1.06);
+    hull.castShadow = false;
+    hull.frustumCulled = false;
+    m.add(hull);
+  }
+}
 
 function friendAsset(friend: FoldverseFriend): Promise<GLTF> {
   let pending = loading.get(friend.slug);
@@ -150,6 +180,8 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
     active: 'idle',
     lastHand: new THREE.Vector3(),
     seeded: false,
+    arms: null,
+    armLen: 0.25,
   };
   states.set(rig, state);
   void friendAsset(friend)
@@ -158,7 +190,7 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
       if (states.get(rig) !== state) return;
       const group = gltf.scene.clone(true);
       group.name = `${friend.name}Friend`;
-      group.scale.setScalar(rig.look.friendScale ?? 0.92);
+      group.scale.setScalar((rig.look.friendScale ?? 0.92) * FRIEND_GROW);
       group.position.set(0, 0, 0);
       // the Blender face looks down +Z; Kaleydo's rig faces the play down -Z
       group.rotation.y = Math.PI;
@@ -167,8 +199,29 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
         o.castShadow = true;
         o.receiveShadow = false;
         const mesh = o as THREE.Mesh;
-        if (mesh.isMesh) mesh.frustumCulled = false;
+        if (mesh.isMesh) {
+          mesh.frustumCulled = false;
+          // a touch of self-light so the shaded side never sinks into the court
+          let mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat?.isMeshStandardMaterial) {
+            mesh.material = mat = mat.clone();
+            mat.emissive.copy(mat.color).multiplyScalar(0.18);
+          }
+        }
       });
+      inkOutline(group);
+      // Which friend arm holds which game hand: the one on the same side of the body.
+      const armL = group.getObjectByName('ArmL');
+      const armR = group.getObjectByName('ArmR');
+      if (armL && armR) {
+        rig.root.add(group);
+        group.updateMatrixWorld(true);
+        const lx = rig.root.worldToLocal(armL.getWorldPosition(new THREE.Vector3())).x;
+        const racketSide = Math.sign(rig.hands[0].position.x || 1);
+        const racketArm = Math.sign(lx) === racketSide ? armL : armR;
+        state.arms = [racketArm, racketArm === armL ? armR : armL];
+        group.removeFromParent();
+      }
       state.group = group;
       state.mixer = new THREE.AnimationMixer(group);
       for (const clip of gltf.animations) {
@@ -187,6 +240,10 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
       for (const part of [rig.body, rig.head, ...rig.arms.flat(), ...rig.legs, ...rig.thighs, ...rig.feet]) {
         part.visible = false;
       }
+      // The friend's paws are the hands now: hide Kaleydo's hand balls so there is one hand, on the racket.
+      if (state.arms) for (const h of rig.hands) for (const c of h.children) c.visible = false;
+      // a slightly bigger racket reads from the zoomed-out tennis camera (looks only: the hit is physics)
+      if (sport === 'tennis') rig.racket.scale.setScalar(1.12);
     })
     .catch((err) => {
       // No friend (offline or a missing asset): the Kaleydo athlete stays.
@@ -224,6 +281,7 @@ export function updateFoldverse(rig: Rig, dt: number, pose: Pose) {
   state.lastHand.copy(handNow);
   state.seeded = true;
   state.mixer.update(Math.min(0.08, Math.max(0, dt)));
+  reachForHands(rig, state);
   if (pose.eyes === 'happy') {
     play(state, 'celebrate');
   } else if (speed > 2.6 && state.active !== 'swing') {
@@ -231,6 +289,32 @@ export function updateFoldverse(rig: Rig, dt: number, pose: Pose) {
   } else if (state.active !== 'swing' && state.active !== 'celebrate') {
     if (speed > 0.45) play(state, 'move');
     else play(state, 'idle');
+  }
+}
+
+/**
+ * After the clip has posed the body, swing each friend arm so its paw lands on
+ * the game's hand: the racket, ball and bat stay exactly where Kaleydo's
+ * motion puts them, and the arm holding them follows. The arm stretches a
+ * little, cartoon-style, when the hand is out past its reach.
+ */
+function reachForHands(rig: Rig, state: FriendState) {
+  if (!state.arms || !state.group) return;
+  state.group.updateMatrixWorld(true);
+  for (let i = 0; i < 2; i++) {
+    const joint = state.arms[i];
+    const parent = joint.parent;
+    if (!parent) continue;
+    joint.getWorldPosition(shoulderW);
+    rig.hands[i].getWorldPosition(handW);
+    handW.sub(shoulderW);
+    const dist = handW.length();
+    if (dist < 1e-4) continue;
+    parent.matrixWorld.decompose(parentP, parentQ, parentS);
+    handW.applyQuaternion(parentQ.invert()).normalize();
+    joint.quaternion.setFromUnitVectors(DOWN, handW);
+    const reach = state.armLen * parentS.y;
+    joint.scale.set(1, THREE.MathUtils.clamp(dist / reach, 0.55, 1.9), 1);
   }
 }
 
@@ -269,6 +353,9 @@ export function disposeFoldverse(rig: Rig) {
   if (!state) return;
   state.mixer?.stopAllAction();
   state.group?.removeFromParent();
+  // give the procedural hands and racket back until the next friend is on
+  for (const h of rig.hands) for (const c of h.children) c.visible = true;
+  rig.racket.scale.setScalar(1);
   state.mixer = null;
   state.group = null;
   states.delete(rig);

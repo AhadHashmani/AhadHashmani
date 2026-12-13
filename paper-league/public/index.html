@@ -54,11 +54,10 @@
 
         <div class="paper-feature">
           <div class="hero-art">
-            <canvas data-art="world" data-art-still aria-label="A paper plane over folded mountains"></canvas>
+            <canvas data-art="tennis" data-art-still aria-label="Two paper athletes on a tennis court"></canvas>
           </div>
           <div class="paper-film" role="group" aria-label="Preview a sport">
-            <button type="button" aria-pressed="true" data-paper-art="world" data-art-label="A paper plane over folded mountains">Paper Flight</button>
-            <button type="button" aria-pressed="false" data-paper-art="tennis" data-art-label="Two paper athletes on a tennis court">Tennis</button>
+            <button type="button" aria-pressed="true" data-paper-art="tennis" data-art-label="Two paper athletes on a tennis court">Tennis</button>
             <button type="button" aria-pressed="false" data-paper-art="golf" data-art-label="A rolling golf green cut into layers of cardstock">Golf</button>
             <button type="button" aria-pressed="false" data-paper-art="hoops" data-art-label="A paper athlete shooting at a basketball hoop">Paper Hoops</button>
             <button type="button" aria-pressed="false" data-paper-art="bowling" data-art-label="A folded bowling ball rolling toward the pins">Bowling</button>
@@ -86,9 +85,9 @@
         <button class="btn big" data-kaleydo-open="bowling">Bowl a frame</button>
         <button id="play-golf" class="btn big">Play Paper League Golf</button>
         <button id="play-hoops" class="btn big">Tip off Paper Hoops</button>
-        <button id="play-flight" class="btn big">Fly a paper plane</button>
-        <button id="play-race" class="btn big">Paper grand prix</button>
-        <button id="play-isles" class="btn big">Fly Paper Isles</button>
+        <button id="play-flight" class="btn big soon" disabled title="Coming soon">Fly a paper plane · coming soon</button>
+        <button id="play-race" class="btn big soon" disabled title="Coming soon">Paper grand prix · coming soon</button>
+        <button id="play-isles" class="btn big soon" disabled title="Coming soon">Fly Paper Isles · coming soon</button>
         <button id="play-hockey" class="btn big">Rattle the air hockey table</button>
         <button id="open-locker" class="btn quiet">Create your player</button>
       </div>
@@ -154,45 +153,6 @@
           <button class="card-play" data-kaleydo-open="baseball">Step up to bat →</button>
         </article>
         <article class="card live">
-          <span class="tag">live</span>
-          <span class="players">1 player</span>
-          <canvas class="card-art" data-art="flight" aria-label="A paper plane lining up on a burning gate"></canvas>
-          <div class="card-body">
-            <p class="genre">Sky racer</p>
-            <h3>Flight</h3>
-            <p>Bank through burning gates, fold into a boat or kart as the course changes, barge rivals and trap them with staples and paperclips.</p>
-          </div>
-          <button class="card-play" data-play="flight">Take off →</button>
-        </article>
-        <article class="card live">
-          <span class="tag">new</span>
-          <span class="players">1–4 players</span>
-          <canvas class="card-art" data-art="race" aria-label="A paper grand prix circuit by the sea"></canvas>
-          <div class="card-body">
-            <p class="genre">Split-screen racing</p>
-            <h3>Paper grand prix</h3>
-            <p>Four seats, one lap, two vehicles: launch as a paper glider over the course, then splash down and sail the boat home. Glowing prism item boxes, wrecking balls, flamethrowers and shredders included.</p>
-            <div class="track-pick" id="track-pick">
-              <button class="track sel" data-track="harbour">Harbour</button>
-              <button class="track" data-track="rainbow">Rainbow</button>
-              <button class="track" data-track="volcano">Volcano</button>
-              <button class="track" data-track="candy">Candy</button>
-            </div>
-          </div>
-          <button class="card-play" data-play="race">Take a seat →</button>
-        </article>
-        <article class="card live">
-          <span class="tag">new</span>
-          <span class="players">1 player</span>
-          <canvas class="card-art" data-art="isles" aria-label="A folded paper plane flying through hoops over a pop-up book"></canvas>
-          <div class="card-body">
-            <p class="genre">Pop-up flight</p>
-            <h3>Paper Isles</h3>
-            <p>Throw a folded dart over a giant desk, thread eighteen hoops around a pop-up book, then grease a landing on a strip of paper. Tilt the phone to bank, raise it to climb, and swing through the release to send it flying.</p>
-          </div>
-          <button class="card-play" data-play="isles">Throw a plane →</button>
-        </article>
-        <article class="card live">
           <span class="tag">new</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art" data-art="hoops" aria-label="A paper basketball arcing toward a hoop in a paper gym"></canvas>
@@ -224,6 +184,45 @@
             <p>The exact phone-party-games air hockey: tilt to slide your mallet, measure pace from how fast it is moving at contact, and play to seven. A still puck gets a face-off.</p>
           </div>
           <button class="card-play" data-play="hockey">Rattle the table →</button>
+        </article>
+        <article class="card soon">
+          <span class="tag">coming soon</span>
+          <span class="players">1 player</span>
+          <canvas class="card-art" data-art="flight" aria-label="A paper plane lining up on a burning gate"></canvas>
+          <div class="card-body">
+            <p class="genre">Sky racer</p>
+            <h3>Flight</h3>
+            <p>Bank through burning gates, fold into a boat or kart as the course changes, barge rivals and trap them with staples and paperclips.</p>
+          </div>
+          <button class="card-play" data-play="flight" disabled>Coming soon</button>
+        </article>
+        <article class="card soon">
+          <span class="tag">coming soon</span>
+          <span class="players">1–4 players</span>
+          <canvas class="card-art" data-art="race" aria-label="A paper grand prix circuit by the sea"></canvas>
+          <div class="card-body">
+            <p class="genre">Split-screen racing</p>
+            <h3>Paper grand prix</h3>
+            <p>Four seats, one lap, two vehicles: launch as a paper glider over the course, then splash down and sail the boat home. Glowing prism item boxes, wrecking balls, flamethrowers and shredders included.</p>
+            <div class="track-pick" id="track-pick">
+              <button class="track sel" data-track="harbour">Harbour</button>
+              <button class="track" data-track="rainbow">Rainbow</button>
+              <button class="track" data-track="volcano">Volcano</button>
+              <button class="track" data-track="candy">Candy</button>
+            </div>
+          </div>
+          <button class="card-play" data-play="race" disabled>Coming soon</button>
+        </article>
+        <article class="card soon">
+          <span class="tag">coming soon</span>
+          <span class="players">1 player</span>
+          <canvas class="card-art" data-art="isles" aria-label="A folded paper plane flying through hoops over a pop-up book"></canvas>
+          <div class="card-body">
+            <p class="genre">Pop-up flight</p>
+            <h3>Paper Isles</h3>
+            <p>Throw a folded dart over a giant desk, thread eighteen hoops around a pop-up book, then grease a landing on a strip of paper. Tilt the phone to bank, raise it to climb, and swing through the release to send it flying.</p>
+          </div>
+          <button class="card-play" data-play="isles" disabled>Coming soon</button>
         </article>
       </div>
     </section>
