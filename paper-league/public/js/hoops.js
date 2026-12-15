@@ -16,7 +16,7 @@
  * HOLD · SHOOT pad is the fallback.
  */
 import {
-  HoopsSession, STATIONS, RACKS, HOOPS, RELEASE, stationFor, boardChipPoint, ballAt, pathAt,
+  HoopsSession, physicsReady, STATIONS, RACKS, HOOPS, RELEASE, stationFor, boardChipPoint, ballAt, pathAt,
 } from '/shared/hoops.js';
 import {
   HoopsMotion, meterBands, meterMax, tapMeter, tapRelease,
@@ -292,7 +292,8 @@ export class HoopsGame {
     };
   }
 
-  start({ preserveGrip = false } = {}) {
+  async start({ preserveGrip = false } = {}) {
+    await physicsReady;
     if (this.dead || this.liveState()) return;
     this.sfx.unlock();
     this.sfx.chime([560, 840], { dur: 0.12, vol: 0.07 });

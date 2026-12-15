@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   HOOPS, RACKS, STATIONS, SPLASHES, BALL_TYPES, HoopsSession, RELEASE,
   ballsFor, boardChipPoint, simulate, solveShot, stationAttempts,
-  gradeRelease, shapeError, calloutsFor, pathAt, idealLaunch,
+  gradeRelease, shapeError, calloutsFor, pathAt, idealLaunch, launchSpeed,
 } from '../shared/hoops.js';
 
 const still = () => 0.5;
@@ -75,6 +75,48 @@ test('a perfect release swishes from every station; short and long miss the way 
     assert.equal(long.hint, 'LONG');
     assert.ok(long.speed > clean.speed && clean.speed > short.speed);
   }
+});
+
+test('perfect releases swish at the edges of the window, including on fire', () => {
+  for (const station of STATIONS) {
+    for (const fire of [false, true]) {
+      const edge = RELEASE.perfect * (fire ? RELEASE.fireBonus : 1);
+      for (const side of [-1, 1]) {
+        const shot = solveShot({
+          station, fire, arc: edge, power: edge, aim: side * edge / RELEASE.aimWeight,
+          rng: () => side < 0 ? 0 : 1,
+        });
+        assert.equal(shot.perfect, true);
+        assert.equal(shot.swish, true, station.id);
+      }
+    }
+  }
+});
+
+test('15% extra launch speed hits the back rim on a close floater', () => {
+  // Use actual speed, since a normalized power error of 0.15 is in the dead zone.
+  const start = { x: 0, y: HOOPS.releaseHeight, z: 0.9 };
+  const angle = 84 * Math.PI / 180;
+  const shootAt = (speed) => simulate({
+    start, velocity: { x: 0, y: speed * Math.sin(angle), z: -speed * Math.cos(angle) },
+  });
+  const ideal = launchSpeed(start, 84);
+  assert.equal(shootAt(ideal).swish, true);
+  const [hit] = shootAt(ideal * 1.15).events;
+  assert.equal(hit.type, 'rim');
+  assert.ok(Math.abs(hit.z + HOOPS.rimRadius) < HOOPS.ballRadius);
+});
+
+test('a wing bank scores once and replays identically after another shot', () => {
+  const bank = () => solveShot({ station: STATIONS[1], power: 1.6, aim: -1 });
+  const shot = bank();
+  assert.equal(shot.kind, 'bank');
+  assert.equal(shot.made, true);
+  assert.deepEqual(shot.events.map(e => e.type), ['board', 'score', 'floor']);
+  assert.equal(shot.resolveAt, shot.events[1].t);
+  shot.path.forEach((p, i) => assert.equal(p.t, i / 60));
+  solveShot({ station: STATIONS[3], power: -1 });
+  assert.deepEqual(bank(), shot);
 });
 
 test('the perfect window is a dead zone: anything inside it flies exactly like ideal', () => {

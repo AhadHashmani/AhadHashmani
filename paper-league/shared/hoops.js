@@ -17,7 +17,7 @@
  * was) and aim (which way the phone pointed). Zero is the ideal release. The
  * errors are graded (PERFECT / GOOD / OK / OFF), softened by a forgiveness
  * dead zone, turned into a launch velocity and then flown through a small
- * rigid-body step: a torus rim that rattles, a backboard that banks, a score
+ * rigid-body step: a segmented rim that rattles, a backboard that banks, a score
  * gate that only counts a ball that drops all the way through the iron, and a
  * net that takes the pace off a make. Swishes, bank shots, rim-ins and
  * in-and-outs all fall out of the same physics instead of a dice roll.
@@ -26,13 +26,16 @@
  * the screen only draws the returned state.
  */
 
+const JOLT_RADIUS = 0.12;
+
 export const HOOPS = {
+  physics: 'jolt',
   duration: 60,
   gravity: 9.81,
   rim: 3.05,
   rimRadius: 0.34,
   rimOuter: 0.56,
-  ballRadius: 0.145,
+  get ballRadius() { return this.physics === 'jolt' ? JOLT_RADIUS : 0.145; },
   backboardZ: -0.52,
   floor: 0,
   maxShots: 27,
@@ -239,7 +242,7 @@ export function solveShot({
   aimX = 0,
   timing = 0,
   fire = false,
-  rng = Math.random,
+  rng = HOOPS.physics === 'classic' ? Math.random : () => 0.5,
   gravity = HOOPS.gravity,
 } = {}) {
   const powerErr = Number.isFinite(Number(power)) && power !== null ? Number(power) : (Number(timing) || 0);
@@ -261,16 +264,19 @@ export function solveShot({
   const resolved = launchSpeed(start, angle, gravity);
   const carry = Number.isFinite(resolved) ? resolved * 0.55 + ideal.speed * 0.45 : ideal.speed;
   const jitter = 1 + (rng() - 0.5) * 0.006;
-  const speed = carry * (1 + sPow * RELEASE.powerScale) * jitter;
+  // JS trig can differ by a few ulps between engines. Record the same
+  // single-precision launch values that Jolt receives in both runtimes.
+  const launchPrecision = HOOPS.physics === 'jolt' ? Math.fround : (n) => n;
+  const speed = launchPrecision(carry * (1 + sPow * RELEASE.powerScale) * jitter);
   const toHoop = Math.atan2(-start.x, -start.z);
   // Minus: a positive aim turns toward the shooter's right (screen right).
   const yaw = toHoop - ((sAim * RELEASE.aimDegrees + (rng() - 0.5) * 0.25) * Math.PI) / 180;
   const th = (angle * Math.PI) / 180;
   const horizontal = speed * Math.cos(th);
   const velocity = {
-    x: Math.sin(yaw) * horizontal,
-    y: speed * Math.sin(th),
-    z: Math.cos(yaw) * horizontal,
+    x: launchPrecision(Math.sin(yaw) * horizontal),
+    y: launchPrecision(speed * Math.sin(th)),
+    z: launchPrecision(Math.cos(yaw) * horizontal),
   };
   const shot = simulate({ start, velocity: { ...velocity }, gravity, rng });
   return {
@@ -303,6 +309,185 @@ export function solveShot({
 
 const BOARD = { halfWidth: 0.92, bottom: 2.73, top: 3.94 };
 
+// One single-threaded court per module. A release finishes synchronously before
+// the next one starts, even when their recorded paths overlap on screen.
+async function createJoltCourt() {
+  const { default: init } = typeof process !== 'undefined' && process.versions?.node
+    ? await import('jolt-physics/wasm')
+    : await import('/vendor/jolt/jolt-physics.js');
+  const J = await init();
+  const settings = new J.JoltSettings();
+  settings.mMaxWorkerThreads = 0;
+  settings.mMaxBodies = 32;
+  settings.mMaxBodyPairs = 64;
+  settings.mMaxContactConstraints = 64;
+  const pairs = new J.ObjectLayerPairFilterTable(2);
+  pairs.EnableCollision(0, 1); // scenery vs ball only
+  const layers = new J.BroadPhaseLayerInterfaceTable(2, 2);
+  for (const index of [0, 1]) {
+    const layer = new J.BroadPhaseLayer(index);
+    layers.MapObjectToBroadPhaseLayer(index, layer);
+    J.destroy(layer);
+  }
+  settings.mObjectLayerPairFilter = pairs;
+  settings.mBroadPhaseLayerInterface = layers;
+  settings.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(layers, 2, pairs, 2);
+  const world = new J.JoltInterface(settings);
+  J.destroy(settings);
+  const system = world.GetPhysicsSystem();
+  const bodies = system.GetBodyInterface();
+  const position = new J.RVec3();
+  const identity = J.Quat.prototype.sIdentity();
+  const zero = new J.Vec3(0, 0, 0);
+  const vector = new J.Vec3();
+  const surfaces = new Map();
+
+  function add(type, shape, x, y, z, rotation = identity) {
+    const moving = type === 'ball';
+    const config = new J.BodyCreationSettings();
+    if (type === 'net') config.SetShapeSettings(shape);
+    else config.SetShape(shape);
+    position.Set(x, y, z);
+    config.mPosition = position;
+    config.mRotation = rotation;
+    config.mIsSensor = type === 'net';
+    config.mObjectLayer = moving ? 1 : 0;
+    config.mMotionType = moving ? J.EMotionType_Dynamic : J.EMotionType_Static;
+    if (moving) {
+      config.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia;
+      config.mMassPropertiesOverride.mMass = 0.6;
+      config.mRestitution = 0.75;
+      config.mLinearDamping = 0;
+      config.mAllowSleeping = false;
+    }
+    const body = bodies.CreateBody(config);
+    J.destroy(config);
+    bodies.AddBody(body.GetID(), moving ? J.EActivation_Activate : J.EActivation_DontActivate);
+    if (!moving) surfaces.set(J.getPointer(body), type);
+    return body;
+  }
+
+  const { rim, rimRadius, rimTube, backboardZ, floor } = HOOPS;
+  const up = new J.Vec3(0, 1, 0);
+  const segment = new J.CapsuleShape(rimRadius * Math.sin(Math.PI / 16), rimTube);
+  const mid = rimRadius * Math.cos(Math.PI / 16);
+  const net = new J.ConvexHullShapeSettings();
+  for (let i = 0; i < 16; i++) {
+    const angle = i * Math.PI / 8;
+    const x = Math.cos(angle), z = Math.sin(angle);
+    vector.Set(-z, 0, x);
+    const tangent = J.Quat.prototype.sFromTo(up, vector);
+    add('rim', segment, mid * x, rim, mid * z, tangent);
+    J.destroy(tangent);
+    // Match the two ends of the rendered funnel.
+    for (const end of [0, 1]) {
+      const r = rimRadius * (0.97 - 0.42 * end);
+      vector.Set(x * r, -0.46 * end, z * r);
+      net.mPoints.push_back(vector);
+    }
+  }
+  J.destroy(up);
+  add('net', net, 0, rim, 0);
+  vector.Set(BOARD.halfWidth, (BOARD.top - BOARD.bottom) / 2, 0.03);
+  add('board', new J.BoxShape(vector, 0), 0, (BOARD.bottom + BOARD.top) / 2, backboardZ - 0.03);
+  vector.Set(100, 0.1, 100);
+  add('floor', new J.BoxShape(vector, 0), 0, floor - 0.1, 0);
+  const ball = add('ball', new J.SphereShape(JOLT_RADIUS), 0, rim, 0);
+
+  const listener = new J.ContactListenerJS();
+  const contacts = new Map();
+  listener.OnContactValidate = () => J.ValidateResult_AcceptAllContactsForThisBodyPair;
+  listener.OnContactRemoved = () => {};
+  // Only the sensor needs continuous overlap. A resting contact is one hit.
+  listener.OnContactPersisted = (a, b) => {
+    if ((surfaces.get(a) || surfaces.get(b)) === 'net') contacts.set('net', 0);
+  };
+  listener.OnContactAdded = (a, b, manifold) => {
+    const type = surfaces.get(a) || surfaces.get(b);
+    const normal = J.wrapPointer(manifold, J.ContactManifold).mWorldSpaceNormal;
+    const speed = Math.abs(ball.GetLinearVelocity().Dot(normal));
+    contacts.set(type, Math.max(contacts.get(type) || 0, speed));
+  };
+  system.SetContactListener(listener);
+
+  return function simulateJolt({ start, velocity, gravity = HOOPS.gravity, maxTime = 4 }) {
+    vector.Set(0, -gravity, 0);
+    system.SetGravity(vector);
+    position.Set(start.x, start.y, start.z);
+    vector.Set(velocity.x, velocity.y, velocity.z);
+    bodies.SetPositionRotationAndVelocity(ball.GetID(), position, identity, vector, zero);
+    bodies.InvalidateContactCache(ball.GetID());
+
+    const path = [{ t: 0, x: start.x, y: start.y, z: start.z }];
+    const events = [];
+    let t = 0, prevY = start.y;
+    let rimHits = 0, boardHits = 0, floorHits = 0;
+    let lastRimAt = -1, lastBoardAt = -1, lastContact = 0;
+    let armed = false, wasArmed = false;
+    let scoreAt = null, impact = null, crossing = null;
+    for (let step = 1; step <= maxTime * 240; step++) {
+      contacts.clear();
+      world.Step(1 / 240, 1);
+      t = step / 240;
+      const p = ball.GetPosition();
+      const x = p.GetX(), y = p.GetY(), z = p.GetZ();
+      const v = ball.GetLinearVelocity();
+      const vy = v.GetY();
+      if (contacts.has('board') && t - lastBoardAt > 0.05) {
+        boardHits++;
+        lastBoardAt = lastContact = t;
+        impact ??= { x, y, z: backboardZ };
+        events.push({ type: 'board', t, x, y, z: backboardZ, speed: contacts.get('board') });
+      }
+      if (contacts.has('rim') && t - lastRimAt > 0.06) {
+        rimHits++;
+        lastRimAt = lastContact = t;
+        events.push({ type: 'rim', t, x, y, z, speed: contacts.get('rim') });
+      }
+      if (contacts.has('floor')) {
+        floorHits++;
+        const speed = contacts.get('floor');
+        if (speed > 0.8) events.push({ type: 'floor', t, x, y: floor, z, speed });
+      }
+
+      // Sensor overlap alone includes side brushes and upward passes. Only
+      // count a downward entry that clears the underside of the iron.
+      const distance = Math.sqrt(x * x + z * z);
+      if (prevY >= rim && y < rim && vy < 0) {
+        crossing ??= { x, y: rim, z, distance, at: t };
+        if (contacts.has('net') && distance < rimRadius - rimTube) armed = wasArmed = true;
+      }
+      if (!contacts.has('net') || vy >= 0 || distance > rimRadius) armed = false;
+      if (armed && scoreAt === null && y <= rim - JOLT_RADIUS) {
+        scoreAt = t;
+        events.push({ type: 'score', t, x, y, z, clean: !rimHits && !boardHits });
+      }
+      if (scoreAt !== null && contacts.has('net') && y > rim - 0.46) {
+        vector.Set(v.GetX() * 0.86 - x * 0.5, vy < -1.4 ? vy * 0.93 : vy, v.GetZ() * 0.86 - z * 0.5);
+        ball.SetLinearVelocity(vector);
+      }
+      prevY = y;
+      if (step % 4 === 0) {
+        path.push({ t, x, y, z });
+        if (floorHits && (scoreAt === null || t - scoreAt > 0.9)) break;
+      }
+    }
+    return shotResult({ t, path, events, rimHits, boardHits, impact, crossing, lastContact, wasArmed, scoreAt });
+  };
+}
+
+// The lobby registers its load handler during module evaluation. Let it boot
+// while WASM loads and wait at the start of practice, never during a release.
+let joltCourt;
+export const physicsReady = HOOPS.physics === 'jolt'
+  ? createJoltCourt().then(court => { joltCourt = court; })
+  : Promise.resolve();
+if (typeof document === 'undefined' || document.readyState === 'complete') await physicsReady;
+
+export function simulate(input) {
+  return HOOPS.physics === 'jolt' ? joltCourt(input) : simulateClassic(input);
+}
+
 /**
  * Fly a ball until it is decided and has dropped away. Returns the sampled
  * path (60 Hz), the contact events in time order and the verdict.
@@ -313,7 +498,7 @@ const BOARD = { halfWidth: 0.92, bottom: 2.73, top: 3.94 };
  * and leaves through the bottom gate still moving down; a ball that rolls in
  * and pops back out is an in-and-out, not a make.
  */
-export function simulate({ start, velocity, gravity = HOOPS.gravity, rng = Math.random, maxTime = 4 }) {
+function simulateClassic({ start, velocity, gravity = HOOPS.gravity, rng = Math.random, maxTime = 4 }) {
   const dt = 1 / 240;
   const R = HOOPS.ballRadius;
   const ringR = HOOPS.rimRadius;
@@ -458,7 +643,11 @@ export function simulate({ start, velocity, gravity = HOOPS.gravity, rng = Math.
   }
   path.push({ t, x, y, z });
 
-  const made = scored;
+  return shotResult({ t, path, events, rimHits, boardHits, impact, crossing, lastContact, wasArmed, scoreAt });
+}
+
+function shotResult({ t, path, events, rimHits, boardHits, impact, crossing, lastContact, wasArmed, scoreAt }) {
+  const made = scoreAt !== null;
   const swish = made && rimHits === 0 && boardHits === 0;
   const bank = made && boardHits > 0;
   let kind;
@@ -559,7 +748,7 @@ export class HoopsSession {
   constructor({
     players = [{ slot: 0, name: 'You' }],
     duration = HOOPS.duration,
-    rng = Math.random,
+    rng,
     moneyRack = 2,
     practiceShots = HOOPS.practiceShots,
     onEvent = () => {},
