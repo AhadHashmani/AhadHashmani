@@ -497,8 +497,8 @@ class Athlete {
 
     if (st.held) {
       const e = st.lifting ? smooth(st.raise) : 0;
-      const pocket = V(0.06, 1.12 + breathe * 0.012, 0.3);
-      const set = V(0.17, 1.97, 0.12);
+      const pocket = V(0.32, 1.49 + breathe * 0.012, 0.3);
+      const set = V(0.29, 1.97, 0.12);
       ballTarget = pocket.clone().lerp(set, e);
       ballTarget.z += Math.sin(e * Math.PI) * 0.08;
       crouch = st.lifting ? lerp(0.44, 0.16, e) : 0.3 + breathe * 0.02;
@@ -846,7 +846,8 @@ export class HoopsWorld {
   }
 
   buildHoop() {
-    const s = this.scene;
+    const s = this.basket = new THREE.Group();
+    this.scene.add(s);
     const pad = paper(NAVY);
     const steel = paper(0x59627a);
     const z = BOARD.z;

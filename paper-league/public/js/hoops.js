@@ -245,7 +245,7 @@ export class HoopsGame {
   }
 
   cameraDistance() {
-    return this.wideFrame() ? 6.4 : 8;
+    return this.wideFrame() ? 1.6 : 1.6 * 1.15;
   }
 
   /**
@@ -277,17 +277,17 @@ export class HoopsGame {
     // Cross(toward-hoop, up): the athlete's right, in world XZ.
     const rx = -uz;
     const rz = ux;
-    const back = this.cameraDistance();
-    const wide = this.wideFrame();
-    const side = wide ? 1.1 : 0.55;
-    // Narrow screens widen the lens until the board and the shooter both fit.
+    const flight = this.flights?.at(-1);
+    const push = flight && !this.heldBall && flight.t < flight.shot.resolveAt ? 0.25 : 0;
+    const back = this.cameraDistance() - (len + this.cameraDistance()) * push;
+    const side = 0.45 * (1 - push);
     const aspect = this.w / Math.max(1, this.h);
-    const fov = wide ? 33 : clamp(22 / Math.max(0.42, aspect), 34, 56);
+    const fov = clamp(52 / aspect, 41, 64);
     return {
       x: station.x - ux * back + rx * side,
-      y: wide ? 2.5 : 2.4,
+      y: 1.86 + push * 1.6,
       z: station.z - uz * back + rz * side,
-      targetY: wide ? 2.2 : 1.4,
+      targetY: 2.14 + push * 2,
       fov,
     };
   }
@@ -918,13 +918,11 @@ export class HoopsGame {
     const active = session.active;
 
     world.updateRacks(session.rackView(), session.station);
-    // Keep the meter's edge of the frame clear of spare carts.
-    const meterEdge = this.wideFrame() ? this.w - 130 : 130;
-    world.racks.forEach((rack, index) => {
-      if (index === session.station || !rack.group.visible) return;
-      const p = this.project(rack.group.position);
-      if (p && (this.wideFrame() ? p.x > meterEdge : p.x < meterEdge)) rack.group.visible = false;
-    });
+    // Magnify the target about the rim without changing collision geometry.
+    const rim = world.project({ x: 0, y: HOOPS.rim, z: 0 });
+    const zoom = rim ? clamp(this.w * 0.22 / (2 * HOOPS.rimRadius * rim.s), 1, 4.6) : 1;
+    world.basket.scale.setScalar(zoom);
+    world.basket.position.y = HOOPS.rim * (1 - zoom);
     world.updateBoard(this.board);
     world.updateClock(session.state === 'practice'
       ? Math.max(0, session.practiceLeft ?? 0)
@@ -1032,7 +1030,9 @@ export class HoopsGame {
       slot.blob.position.set(pos.x, 0.012, pos.z);
       slot.blob.scale.setScalar(0.42 + pos.y * 0.07);
       inAir.push({ x: pos.x, y: pos.y, z: pos.z });
-      const p = this.project(pos);
+      slot.mesh.scale.setScalar(this.basketScale(pos));
+      this.basketPosition(pos, slot.mesh.scale.x);
+      const p = world.project(pos);
       if (!p) return;
       flight.drawn = { x: p.x, y: p.y, r: HOOPS.ballRadius * p.s };
       // A faint ribbon only for the special ones: a perfect release, a swish
@@ -1470,8 +1470,25 @@ export class HoopsGame {
 
   /* ── camera / projection ────────────────────────────────────────────── */
 
+  // Blend the incoming ball and contact effects into the same close-up.
+  basketScale(p) {
+    const distance = Math.hypot(p.x, p.y - HOOPS.rim, p.z ?? 0);
+    const zoom = this.world.basket.scale.x;
+    // Interpolate distance, so a descending shot never reverses direction.
+    if (distance <= 0.6) return zoom;
+    return lerp(0.6 * zoom, HOOPS.rim, clamp((distance - 0.6) / (HOOPS.rim - 0.6), 0, 1)) / Math.min(distance, HOOPS.rim);
+  }
+
+  basketPosition(p, k) {
+    return p.set(p.x * k, HOOPS.rim + (p.y - HOOPS.rim) * k, p.z * k);
+  }
+
   project(point) {
-    return this.world ? this.world.project(point) : null;
+    if (!this.world) return null;
+    const k = this.basketScale(point);
+    const p = this.world.project(k === 1 ? point : this.basketPosition(new Vec3(point.x, point.y, point.z ?? 0), k));
+    if (p) p.s *= k;
+    return p;
   }
 
   rebuildProjection() {
@@ -1663,15 +1680,20 @@ export class HoopsGame {
     const live = Boolean(this.heldBall) && this.liveState();
     if (!live && shotAge > 0.9) return;
     const { w, h } = this;
-    // A fixed card on the edge: right on a wide frame, left in portrait,
-    // where the rack stands on the right of the shooter. Either way it is
-    // clear of the athlete, the rack and the flight to the iron.
+    const hand = this.handPoint?.ball || this.handPoint?.fingertips;
+    if (!hand) return;
     const mh = clamp(h * 0.3, 110, 260);
     const mw = clamp(w * 0.016, 14, 24);
     const aimW = Math.max(70, mw * 4.5);
     const edge = Math.max(aimW / 2 + 14, mw + 30);
-    const x = this.wideFrame() ? w - edge : edge;
-    const bottom = h - clamp(h * 0.12, 40, 110);
+    const rim = this.project({ x: 0, y: HOOPS.rim, z: 0 });
+    const offset = this.handPoint.radius + edge;
+    let x = clamp(hand.x + offset, edge, w - edge);
+    const bottom = clamp(hand.y + mh / 2, mh + 60, h - 34);
+    if (rim && bottom - mh - 55 < rim.y + rim.s * 0.65) {
+      const gap = rim.s * HOOPS.rimRadius + edge;
+      if (Math.abs(x - rim.x) < gap) x = clamp(rim.x + gap, edge, w - edge);
+    }
     const top = bottom - mh;
     const fire = this.session.active?.onFire ? RELEASE.fireBonus : 1;
     const bands = meterBands({ perfect: RELEASE.perfect, good: RELEASE.good, fire });
