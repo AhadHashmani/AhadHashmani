@@ -16,10 +16,10 @@
  * HOLD · SHOOT pad is the fallback.
  */
 import {
-  HoopsSession, physicsReady, STATIONS, RACKS, HOOPS, RELEASE, stationFor, boardChipPoint, ballAt, pathAt,
+  ASSISTS, snapAim, solveShot, HoopsSession, physicsReady, STATIONS, RACKS, HOOPS, RELEASE, stationFor, boardChipPoint, ballAt, pathAt,
 } from '/shared/hoops.js';
 import {
-  HoopsMotion, meterBands, meterMax, tapMeter, tapRelease,
+  HOOPS_MOTION, HoopsMotion, releaseErrors, meterBands, meterMax, tapMeter, tapRelease,
 } from '/shared/hoops-motion.js';
 import { drawAvatar, idlePose } from './avatar.js';
 import { HoopsWorld, Vec3 } from './hoops-world.js';
@@ -542,6 +542,25 @@ export class HoopsGame {
     const opts = { signal: this.abort.signal };
     const canvas = this.canvas;
 
+    const label = document.createElement('label');
+    label.textContent = 'ASSIST  ';
+    label.style.cssText = 'display:block;margin-top:8px;font-size:13px;font-weight:800';
+    const select = document.createElement('select');
+    select.style.cssText = 'font:inherit;color:inherit;border:2px solid currentColor;border-radius:8px;padding:5px 12px;background:#fffaf0';
+    for (const level of Object.keys(ASSISTS)) select.add(new Option(level, level));
+    const key = 'paper-hoops-assist';
+    try { select.value = localStorage.getItem(key) || 'Easy'; } catch { /* private mode */ }
+    if (!select.value) select.value = 'Easy';
+    this.assist = ASSISTS[select.value];
+    select.onchange = () => {
+      this.assist = ASSISTS[select.value];
+      try { localStorage.setItem(key, select.value); } catch { /* private mode */ }
+    };
+    label.append(select);
+    this.el.start?.querySelector('[data-assist]')?.remove();
+    label.dataset.assist = '';
+    this.el.startBtn?.before(label);
+
     this.el.startBtn?.addEventListener('click', () => this.start(), opts);
 
     // The phone is the controller; a held click on the court is the fallback
@@ -714,6 +733,7 @@ export class HoopsGame {
     if (this.session.phase === 'held') this.session.lift(slot);
     const practice = this.session.state === 'practice';
     const event = this.session.release(slot, {
+      assist: this.assist,
       arc: release.arc,
       power: release.power,
       aim: release.aim,
@@ -729,7 +749,7 @@ export class HoopsGame {
     this.feedAt = this.time + FEED_SECONDS;
     this.meterShot = {
       value: Number.isFinite(release.rise) ? clamp(release.rise / meterMax(), 0, 1) : (this.meterLive?.value ?? 0),
-      aim: clamp(release.aim || 0, -1.2, 1.2),
+      aim: event.shot.release.aim,
       power: clamp(release.power || 0, -1.2, 1.2),
       grade: event.grade,
       label: event.gradeLabel,
@@ -739,7 +759,11 @@ export class HoopsGame {
     if (this.el.message) this.el.message.hidden = true;
     this.beginFlight(event);
     this.showGrade(event);
+    const { arc, aim } = event.shot.release;
+    const green = RELEASE.perfect * this.assist.window * (event.fire ? RELEASE.fireBonus : 1);
+    const timing = Math.abs(arc) <= green ? 'good' : arc < 0 ? 'early' : 'late';
     this.socket?.emit?.('feedback', {
+      release: timing + (aim < 0 ? ' · left' : aim > 0 ? ' · right' : ' · center'),
       type: event.perfect ? 'slice' : 'hit',
       game: 'hoops',
       grade: event.grade,
@@ -1538,6 +1562,7 @@ export class HoopsGame {
     this.drawBench(ctx);
     this.drawEffects(ctx);
     this.fold.draw(ctx);
+    this.drawGhost(ctx);
     this.drawMeter(ctx);
     this.drawCall(ctx);
     this.drawCountdown(ctx);
@@ -1675,6 +1700,40 @@ export class HoopsGame {
    * where the flick started, coloured by its grade. Below it, a small aim
    * strip shows which way the phone is pointing.
    */
+  drawGhost(ctx) {
+    const s = this.session;
+    if (!this.assist.ghost || !this.heldBall || !this.handPoint?.ball ||
+        !(s.state === 'practice' || (s.state === 'running' && s.station === 0))) return;
+    const motion = this.motions.get(s.active.slot);
+    const flick = motion?.flick;
+    const release = this.tap
+      ? tapRelease(performance.now() - this.tap.at, this.tap.source === 'key' ? this.keyAim : this.tap.aim)
+      : releaseErrors({
+        rise: flick?.set ?? motion?.rise ?? 0,
+        rate: flick?.peak ?? motion?.idealRate ?? HOOPS_MOTION.idealRate,
+        aimDeg: flick?.aimDeg ?? (this.meterLive?.aim || 0) * (motion?.aimSpan || 0),
+      }, motion);
+    // Preview with neutral jitter, without advancing the match RNG.
+    const key = [s.station, s.onFire, release.arc, release.power, release.aim].join('/');
+    if (this.ghost?.key !== key) {
+      const shot = solveShot({ ...release, station: s.stationData, assist: this.assist, fire: s.onFire, rng: () => 0.5 });
+      this.ghost = { key, shot };
+    }
+    const { shot } = this.ghost;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,235,0.8)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([4, 9]);
+    ctx.beginPath();
+    ctx.moveTo(this.handPoint.ball.x, this.handPoint.ball.y);
+    for (let t = 0; t < shot.resolveAt; t += 0.035) {
+      const p = this.project(pathAt(shot.path, t));
+      if (p) ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   drawMeter(ctx) {
     if (!this.liveState() && !this.meterShot) return;
     const shotAge = this.meterShot ? this.time - this.meterShot.at : 99;
@@ -1697,7 +1756,8 @@ export class HoopsGame {
     }
     const top = bottom - mh;
     const fire = this.session.active?.onFire ? RELEASE.fireBonus : 1;
-    const bands = meterBands({ perfect: RELEASE.perfect, good: RELEASE.good, fire });
+    const perfect = RELEASE.perfect * this.assist.window;
+    const bands = meterBands({ perfect, good: RELEASE.good, fire });
     const at = (v) => bottom - clamp(v, 0, 1) * mh;
 
     let value = 0;
@@ -1781,6 +1841,7 @@ export class HoopsGame {
     else if (this.keysDown.size) aim = this.keyAim;
     else if (this.meterLive && performance.now() - this.meterLive.at < 400) aim = this.meterLive.aim;
     if (!live && this.meterShot) aim = this.meterShot.aim;
+    if (live) aim = snapAim(this.tap ? aim * 0.9 : aim, this.assist);
     const aw = Math.max(70, mw * 4.5);
     const ay = top - 30;
     ctx.fillStyle = PAPER;
@@ -1791,10 +1852,10 @@ export class HoopsGame {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = 'rgba(126, 224, 138, 0.9)';
-    const pw = (aw / 2) * (RELEASE.perfect * fire / 1.2);
+    const pw = (aw / 2) * (perfect * fire / 1.2);
     ctx.fillRect(x - pw, ay - 5, pw * 2, 10);
     const ax = x + clamp(aim / 1.2, -1, 1) * (aw / 2 - 5);
-    ctx.fillStyle = Math.abs(aim) <= RELEASE.perfect * fire ? GREEN : ORANGE;
+    ctx.fillStyle = Math.abs(aim) <= perfect * fire ? GREEN : ORANGE;
     ctx.beginPath();
     ctx.arc(ax, ay, 6, 0, Math.PI * 2);
     ctx.fill();

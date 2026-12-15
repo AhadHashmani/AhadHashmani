@@ -28,6 +28,18 @@
 
 const JOLT_RADIUS = 0.12;
 
+import { HOOPS_MOTION } from './hoops-motion.js';
+
+export const ASSISTS = {
+  Easy: { window: 1.6, snapDegrees: 6, ghost: true },
+  Normal: { window: 1, snapDegrees: 0, ghost: false },
+  Pro: { window: 0.75, snapDegrees: 0, ghost: false },
+};
+
+export function snapAim(aim, assist = ASSISTS.Normal) {
+  return Math.abs(aim) <= assist.snapDegrees / HOOPS_MOTION.aimSpan ? 0 : aim;
+}
+
 export const HOOPS = {
   physics: 'jolt',
   duration: 60,
@@ -178,10 +190,11 @@ export function shapeError(error, dead = RELEASE.dead) {
   return sign(e) * ((a - dead) / (1 - dead));
 }
 
-export function gradeRelease({ arc = 0, power = 0, aim = 0 } = {}, { fire = false } = {}) {
+export function gradeRelease({ arc = 0, power = 0, aim = 0 } = {}, { fire = false, assist = ASSISTS.Normal } = {}) {
+  aim = snapAim(aim, assist);
   const k = fire ? RELEASE.fireBonus : 1;
   const worst = Math.max(Math.abs(arc), Math.abs(power), Math.abs(aim) * RELEASE.aimWeight);
-  const grade = worst <= RELEASE.perfect * k ? 'perfect'
+  const grade = worst <= RELEASE.perfect * assist.window * k ? 'perfect'
     : worst <= RELEASE.good * k ? 'good'
       : worst <= RELEASE.ok * k ? 'ok' : 'off';
   // The miss direction the player should correct first.
@@ -239,6 +252,7 @@ export function solveShot({
   arc = 0,
   power = null,
   aim = null,
+  assist = ASSISTS.Normal,
   aimX = 0,
   timing = 0,
   fire = false,
@@ -248,9 +262,9 @@ export function solveShot({
   const powerErr = Number.isFinite(Number(power)) && power !== null ? Number(power) : (Number(timing) || 0);
   const aimErr = Number.isFinite(Number(aim)) && aim !== null ? Number(aim) : (Number(aimX) || 0);
   const arcErr = Number(arc) || 0;
-  const release = { arc: clamp(arcErr, -1.6, 1.6), power: clamp(powerErr, -1.6, 1.6), aim: clamp(aimErr, -1.6, 1.6) };
-  const verdict = gradeRelease(release, { fire });
-  const dead = fire ? RELEASE.dead * RELEASE.fireBonus : RELEASE.dead;
+  const release = { arc: clamp(arcErr, -1.6, 1.6), power: clamp(powerErr, -1.6, 1.6), aim: snapAim(clamp(aimErr, -1.6, 1.6), assist) };
+  const verdict = gradeRelease(release, { fire, assist });
+  const dead = RELEASE.dead * assist.window * (fire ? RELEASE.fireBonus : 1);
   const sArc = shapeError(release.arc, dead);
   const sPow = shapeError(release.power, dead);
   const sAim = shapeError(release.aim, dead);
@@ -1103,7 +1117,7 @@ export class HoopsSession {
    * (0 is ideal). `timing` is the older one-axis alias for power.
    */
   release(slot = this.active?.slot, {
-    arc = 0, power = null, aim = null, timing = 0, aimX = 0,
+    arc = 0, power = null, aim = null, timing = 0, aimX = 0, assist = ASSISTS.Normal,
   } = {}) {
     // READY → HELD → LIFTING → RELEASED. A ball gathered but never raised
     // cannot be flicked away; the lift is the fresh gesture that arms it.
@@ -1124,6 +1138,7 @@ export class HoopsSession {
       power,
       aim,
       aimX,
+      assist,
       timing,
       fire,
       rng: this.rng,

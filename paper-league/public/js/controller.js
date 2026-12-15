@@ -237,6 +237,9 @@ socket.on('feedback', (msg) => {
   const target = Number.isInteger(msg.target) ? msg.target : msg.slot;
   if (msg.type === 'death' && !Number.isInteger(target)) return;
   if (Number.isInteger(target) && target !== slot) return;
+  if (mode === 'hoops' && msg.game === 'hoops' && msg.release) {
+    $('stroke').textContent = 'Your release · ' + msg.release;
+  }
   if (msg.type === 'death') {
     const byline = msg.multi >= 3
       ? `SHEET DISTURBER · ×${msg.multi}`

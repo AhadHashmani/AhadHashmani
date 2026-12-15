@@ -1,12 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOOPS, RACKS, STATIONS, SPLASHES, BALL_TYPES, HoopsSession, RELEASE,
+  ASSISTS, HOOPS, RACKS, STATIONS, SPLASHES, BALL_TYPES, HoopsSession, RELEASE,
   ballsFor, boardChipPoint, simulate, solveShot, stationAttempts,
   gradeRelease, shapeError, calloutsFor, pathAt, idealLaunch, launchSpeed,
 } from '../shared/hoops.js';
 
+import { HOOPS_MOTION, meterBands } from '../shared/hoops-motion.js';
+
 const still = () => 0.5;
+
+test('Easy widens the Normal perfect window 1.6× and Pro narrows it to 0.75×', () => {
+  const width = (assist) => {
+    const perfect = RELEASE.perfect * assist.window;
+    assert.ok(gradeRelease({ arc: perfect }, { assist }).perfect);
+    assert.ok(!gradeRelease({ arc: perfect + 0.001 }, { assist }).perfect);
+    const [low, high] = meterBands({ perfect }).perfect;
+    return high - low;
+  };
+  const normal = width(ASSISTS.Normal);
+  assert.ok(Math.abs(width(ASSISTS.Easy) / normal - 1.6) < 1e-9);
+  assert.ok(Math.abs(width(ASSISTS.Pro) / normal - 0.75) < 1e-9);
+});
+
+test('Easy snaps through ±6 degrees only, Normal and Pro preserve aim', () => {
+  for (const degrees of [-6.1, -6, -3, 0, 3, 6, 6.1]) {
+    const aim = degrees / HOOPS_MOTION.aimSpan;
+    for (const assist of Object.values(ASSISTS)) {
+      const shot = solveShot({ aim, assist, rng: still });
+      assert.equal(shot.release.aim, assist === ASSISTS.Easy && Math.abs(degrees) <= 6 ? 0 : aim);
+    }
+  }
+});
 
 /** Most rules tests skip the 3-2-1; the countdown has its own test. */
 const newSession = (opts = {}) => new HoopsSession({ countdown: 0, ...opts });
