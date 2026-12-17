@@ -25,7 +25,7 @@ import {
 } from '/shared/desk-golf.js';
 import * as Course from '/shared/golf-course.js';
 import {
-  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight, insideSolid,
+  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight, insideSolid, waitingGolferPose,
 } from '/shared/golf-physics.js';
 import * as M from '/shared/golf-match.js';
 import * as S from '/shared/golf-swing.js';
@@ -773,7 +773,7 @@ export class DeskGolfGame {
     this._clearGrid();
     this.golfers.forEach((g, i) => {
       g.setClub(this.clubs[i]);
-      g.placeAt(this._waitSpot(i, true));
+      g.placeAt(this._waitSpot(i));
       g.setMood('idle');
       g.setSwing(0);
     });
@@ -861,32 +861,8 @@ export class DeskGolfGame {
     return suggestClub({ distance, rise, onGreen, lowCeiling: r.ceilingHit, lip });
   }
 
-  /** Where a golfer who is not up stands: near their ball, clear of the shot camera. */
-  _waitSpot(i, onTee = false) {
-    const b = this.balls[i];
-    if (!b) return { x: 0, y: 0, z: 0, yaw: 0 };
-    if (b.holed) return this._finishSpot(i);
-    const aim = this.aims?.[i] ?? 0;
-    let rx = Math.cos(aim), rz = Math.sin(aim);
-    let fx = Math.sin(aim), fz = -Math.cos(aim);
-    const up = this.match && this.match.phase !== 'intro' ? this.match.activePlayer : -1;
-    const ab = up >= 0 ? this.balls[up] : null;
-    let ox = b.p[0], oz = b.p[2], side = onTee ? (i % 2 ? 1 : -1) : -1, back = 0.9, spread = 1.0;
-    if (ab && up !== i && Math.hypot(ab.p[0] - b.p[0], ab.p[2] - b.p[2]) < 4) {
-      const ua = this.aims?.[up] ?? aim;
-      rx = Math.cos(ua); rz = Math.sin(ua); fx = Math.sin(ua); fz = -Math.cos(ua);
-      // Watchers fan out to the right of the golfer who is up, a little ahead.
-      const k = i - (i > up ? 1 : 0);
-      ox = ab.p[0]; oz = ab.p[2]; side = 1; back = -1.6 - (k % 3) * 0.9; spread = 2.8 + Math.floor(k / 3) * 1.1;
-    }
-    const x = ox - fx * back + rx * spread * side;
-    const z = oz - fz * back + rz * spread * side;
-    const y = groundHeight(this.world, x, z, b.p[1] + 1);
-    const ok = Number.isFinite(y) && Math.abs(y - (b.p[1] - PHYS.ballRadius)) < 0.6 && !insideSolid(this.world, [x, y + 0.3, z]);
-    const p = ok ? { x, y, z } : { x: b.p[0] - fx * 0.7, y: b.p[1] - PHYS.ballRadius, z: b.p[2] - fz * 0.7 };
-    const lookAt = ab && up !== i ? ab.p : [b.p[0] + fx, 0, b.p[2] + fz];
-    p.yaw = Math.atan2(lookAt[0] - p.x, lookAt[2] - p.z);
-    return p;
+  _waitSpot(i) {
+    return waitingGolferPose(this.world, this.balls[i], this.hole.goalPoint);
   }
 
   _finishSpot(i) {
@@ -1022,13 +998,17 @@ export class DeskGolfGame {
     g.setMood('idle');
     g.setSwing(0);
     const addr = g.addressPose({ x: b.p[0], y: b.p[1] - (b.radius - PHYS.ballRadius), z: b.p[2] }, this.aims[player]);
-    if (first || this.settings.reducedMotion) g.placeAt(addr); else g.hopTo(addr, 0.5, 0.3);
+    if (first || this.settings.reducedMotion) g.placeAt(addr);
+    else if (Math.hypot(g.root.position.x - addr.x, g.root.position.z - addr.z) > 1) g.walkTo(addr);
+    else g.hopTo(addr, 0.5, 0.3);
     this.golfers.forEach((other, i) => {
       if (i === player) return;
-      const done = this.balls[i].holed || m.scores[i][m.holeIndex].done;
+      const done = m.dnf[i] || this.balls[i].holed || m.scores[i][m.holeIndex].done;
       const spot = done ? this._finishSpot(i) : this._waitSpot(i);
       const d = Math.hypot(other.root.position.x - spot.x, other.root.position.z - spot.z);
-      if (d > 0.05) { if (this.settings.reducedMotion || d > 30) other.placeAt(spot); else other.hopTo(spot, 0.6, 0.3); }
+      if (first || d < 0.05 || this.settings.reducedMotion) other.placeAt(spot);
+      else if (done) other.hopTo(spot, 0.6, 0.3);
+      else other.walkTo(spot);
       other.setMood(done ? 'wait' : 'idle');
       other.setSwing(0);
       const p = this.party[i];
@@ -1324,6 +1304,8 @@ export class DeskGolfGame {
   /* ── the swing ─────────────────────────────────────────────────────────── */
 
   _swingStarted() {
+    // A fast next swing takes precedence over the visual walk.
+    for (const g of this.golfers) if (g.hop?.walking) g.placeAt(g.hop.to);
     this.cam.mode = 'swing';
     this._syncHud(true);
     this._broadcast();
@@ -1984,7 +1966,10 @@ export class DeskGolfGame {
     if (m && m.phase === 'aim' && !this.strokeAnim) this._updateAim(dt);
     if (this.strokeAnim) this._updateStroke(dt);
     if (this.sim?.moving) this._updateBall(dt);
-    for (const g of this.golfers) g.update(dt, this.time);
+    this.golfers.forEach((g, i) => {
+      const watch = this.sim?.moving && this.sim.player !== i ? this.sim.p : null;
+      g.update(dt, this.time, watch);
+    });
     // Name flags are drawn over everything; fade them out when the camera brushes past a golfer.
     const camPos = this.camera.position;
     for (const g of this.golfers) {

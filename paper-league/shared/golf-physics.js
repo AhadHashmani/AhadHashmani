@@ -716,6 +716,22 @@ export function groundHeight(world, x, z, fromY = 40) {
   return best;
 }
 
+/** At paper-golfer scale. The pose depends on the lie, never the camera or aim. */
+export function waitingGolferPose(world, ball, goal) {
+  const [bx, by, bz] = ball.p;
+  const floor = by - (ball.radius ?? PHYS.ballRadius);
+  const angle = Math.atan2(goal.x - bx, bz - goal.z);
+  // Try the opposite side on narrow ledges or against furniture.
+  for (const side of [-0.6, 0.6]) {
+    const x = bx + side * Math.cos(angle), z = bz + side * Math.sin(angle);
+    const y = groundHeight(world, x, z, floor + 1);
+    if (Math.abs(y - floor) < 0.6 && !insideSolid(world, [x, y + 0.3, z], 0.25)) {
+      return { x, y, z, yaw: Math.atan2(goal.x - x, goal.z - z) };
+    }
+  }
+  return { x: bx - 0.6 * Math.sin(angle), y: floor, z: bz + 0.6 * Math.cos(angle), yaw: Math.PI - angle };
+}
+
 /** Is the point inside any collider (a placement sanity check)? */
 export function insideSolid(world, p, margin = 0) {
   for (const c of world.colliders) {

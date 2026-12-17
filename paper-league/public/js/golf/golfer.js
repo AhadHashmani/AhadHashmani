@@ -351,6 +351,7 @@ export class PaperGolfer {
     this.root.rotation.y = p.yaw;
     this.yaw = p.yaw;
     this.hop = null;
+    this.legs[0].rotation.x = this.legs[1].rotation.x = 0;
   }
 
   /** A short paper hop to a new spot (presentation only, never timed for scoring). */
@@ -363,6 +364,15 @@ export class PaperGolfer {
     this.hop = { from, to: p, dyaw: dy, t: 0, duration: Math.max(0.25, Math.min(1.4, duration + dist * 0.04)), height: Math.min(1.2, height + dist * 0.03) };
   }
 
+  walkTo(p) {
+    const { x, z } = this.root.position;
+    const distance = Math.hypot(p.x - x, p.z - z);
+    this.hopTo(p);
+    this.hop.walking = true;
+    this.hop.duration = Math.min(3, 0.4 + distance / 5);
+    this.hop.heading = Math.atan2(p.x - x, p.z - z);
+  }
+
   get hopping() { return Boolean(this.hop); }
 
   setMood(m) {
@@ -373,22 +383,35 @@ export class PaperGolfer {
 
   lookAt(x, y) { this.lookTarget.set(x, y); }
 
-  update(dt, time) {
+  update(dt, time, watch = null) {
     this.moodT += dt;
     // Hop between spots.
     if (this.hop) {
       const h = this.hop;
       h.t += dt;
       const u = Math.min(1, h.t / h.duration);
-      const e = ease(u);
+      const e = h.walking ? u : ease(u);
+      const stride = Math.sin(h.t * 13);
+      const lift = h.walking ? Math.abs(stride) * 0.035 : Math.sin(u * Math.PI) * h.height;
       this.root.position.set(
         h.from.x + (h.to.x - h.from.x) * e,
-        h.from.y + (h.to.y - h.from.y) * e + Math.sin(u * Math.PI) * h.height,
+        h.from.y + (h.to.y - h.from.y) * e + lift,
         h.from.z + (h.to.z - h.from.z) * e,
       );
-      this.root.rotation.y = h.from.yaw + h.dyaw * e;
-      this.squash = 1 + Math.sin(u * Math.PI * 2) * 0.12;
-      if (u >= 1) { this.hop = null; this.root.rotation.y = h.to.yaw; this.yaw = h.to.yaw; }
+      if (h.walking) {
+        this.root.rotation.y = h.heading;
+        this.legs[0].rotation.x = stride * 0.55;
+        this.legs[1].rotation.x = -stride * 0.55;
+      } else {
+        this.root.rotation.y = h.from.yaw + h.dyaw * e;
+        this.squash = 1 + Math.sin(u * Math.PI * 2) * 0.12;
+      }
+      if (u >= 1) this.placeAt(h.to);
+    } else {
+      const { x, z } = this.root.position;
+      const target = watch ? Math.atan2(watch[0] - x, watch[2] - z) : this.yaw;
+      const delta = target - this.root.rotation.y;
+      this.root.rotation.y += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 9);
     }
 
     // Blink.
