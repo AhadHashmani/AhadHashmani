@@ -32,7 +32,7 @@ import { PaperGrade } from './fold/forge.js';
 import { PaperBoard } from './fold/board.js';
 
 /** How long a released ball's drawing blends from the hand onto its flight. */
-const HANDOFF_SECONDS = 0.16;
+const HANDOFF_SECONDS = 0.72;
 /** The rack hands over the next ball this long after a release. */
 const FEED_SECONDS = 0.34;
 /** A station change: the jog, then the feed. */
@@ -238,13 +238,8 @@ export class HoopsGame {
     };
   }
 
-  /** Wide frames get a tight over-the-shoulder cut; portrait pulls back. */
   wideFrame() {
     return this.w / Math.max(1, this.h) > 1.05;
-  }
-
-  cameraDistance() {
-    return this.wideFrame() ? 1.6 : 1.6 * 1.15;
   }
 
   /**
@@ -259,37 +254,22 @@ export class HoopsGame {
     return this.session.timeLeft - elapsed;
   }
 
-  /**
-   * The camera is built from the station's own line to the hoop, not a fixed
-   * centre-court rig. `right` is the shooting-hand side of that line: the rig
-   * hangs over that shoulder and the active rack is staged on the same side,
-   * so every corner shot gets a readable over-the-shoulder frame. The lens
-   * aims below the iron so the hoop sits large in the upper third with the
-   * shooter's shoulders and the ball below it.
-   */
+  /** Frame the shooter's feet, three-point line and rim in the same perspective. */
   cameraPose(station) {
-    const dx = -station.x;
-    const dz = -station.z;
-    const len = Math.hypot(dx, dz) || 1;
-    const ux = dx / len;
-    const uz = dz / len;
-    // Cross(toward-hoop, up): the athlete's right, in world XZ.
-    const rx = -uz;
-    const rz = ux;
+    const len = Math.hypot(station.x, station.z) || 1;
+    const x = station.x / len, z = station.z / len;
+    const wide = this.wideFrame();
     const flight = this.flights?.at(-1);
-    const push = flight && !this.heldBall && flight.t < flight.shot.resolveAt - 0.4 ? 0.25 : 0;
-    // Give both raised arms room once the camera returns from the rim.
-    const cheering = this.celebration && this.time - this.celebration.at < 0.6;
-    const back = cheering ? this.cameraDistance() + 0.55 : this.cameraDistance() - (len + this.cameraDistance()) * push;
-    const side = cheering ? 0.08 : 0.45 * (1 - push);
-    const aspect = this.w / Math.max(1, this.h);
-    const fov = clamp(52 / aspect, 41, 64);
+    // Tilt up through the apex, then settle back onto the mark for the next ball.
+    const follow = flight ? Math.sin(Math.PI * clamp(flight.t / flight.shot.resolveAt, 0, 1)) : 0;
+    const back = (wide ? 4.55 : 4.7) - 0.35 * follow;
+    const side = wide ? 2.05 : 1.05;
     return {
-      x: station.x - ux * back + rx * side,
-      y: 1.86 + push * 1.6,
-      z: station.z - uz * back + rz * side,
-      targetY: 2.14 + push * 2,
-      fov,
+      x: station.x + x * back + z * side,
+      y: 2.45 + 0.35 * follow,
+      z: station.z + z * back - x * side,
+      targetY: 1.28 + 1.35 * follow,
+      fov: wide ? 48 : 57,
     };
   }
 
@@ -796,8 +776,7 @@ export class HoopsGame {
     const perfect = event.perfect;
     const tone = perfect ? '#7ee08a' : event.grade === 'good' ? GOLD : event.grade === 'ok' ? '#8db7c7' : ORANGE;
     const text = perfect ? 'PERFECT RELEASE' : `${event.gradeLabel}${event.hint ? ` · ${event.hint}` : ''}`;
-    // Between the athlete's head and the iron, not over the jersey.
-    this.floaters.add(this.w * 0.5, this.h * 0.5, text, {
+    this.floaters.add(this.w * 0.5, this.h * 0.57, text, {
       color: tone,
       size: this.w < 620 ? 20 : perfect ? 32 : 26,
       outline: 'rgba(42,43,61,0.9)',
@@ -953,11 +932,6 @@ export class HoopsGame {
     const active = session.active;
 
     world.updateRacks(session.rackView(), session.station);
-    // Magnify the target about the rim without changing collision geometry.
-    const rim = world.project({ x: 0, y: HOOPS.rim, z: 0 });
-    const zoom = rim ? clamp(this.w * 0.22 / (2 * HOOPS.rimRadius * rim.s), 1, 4.6) : 1;
-    world.basket.scale.setScalar(zoom);
-    world.basket.position.y = HOOPS.rim * (1 - zoom);
     world.updateBoard(this.board);
     world.updateClock(session.state === 'practice'
       ? Math.max(0, session.practiceLeft ?? 0)
@@ -1052,19 +1026,12 @@ export class HoopsGame {
       world.heldMesh.visible = false;
     }
 
-    // Balls in the air: the simulated path, eased out of the hand for the
-    // first few frames, spinning backwards with a soft floor shadow.
+    // Balls in the air spin backwards with a soft floor shadow.
     const inAir = [];
     this.flights.forEach((flight, i) => {
       const slot = world.flightMesh(i);
       const pos = slot.mesh.position;
-      const path = flight.ball;
-      pos.set(path.x, path.y, path.z);
-      const off = flight.handoffWorld;
-      if (off && flight.t < HANDOFF_SECONDS) {
-        const k = 1 - Math.pow(1 - clamp(flight.t / HANDOFF_SECONDS, 0, 1), 3);
-        pos.set(lerp(off.x, path.x, k), lerp(off.y, path.y, k), lerp(off.z, path.z, k));
-      }
+      pos.copy(flight.ball);
       slot.mesh.visible = true;
       slot.mesh.material = world.ballMats[flight.event.ballType] || world.ballMats.orange;
       const vx = pos.x - slot.last.x;
@@ -1080,8 +1047,6 @@ export class HoopsGame {
       slot.blob.position.set(pos.x, 0.012, pos.z);
       slot.blob.scale.setScalar(0.42 + pos.y * 0.07);
       inAir.push({ x: pos.x, y: pos.y, z: pos.z });
-      slot.mesh.scale.setScalar(this.basketScale(pos));
-      this.basketPosition(pos, slot.mesh.scale.x);
       const p = world.project(pos);
       if (!p) return;
       flight.drawn = { x: p.x, y: p.y, r: HOOPS.ballRadius * p.s };
@@ -1091,7 +1056,7 @@ export class HoopsGame {
         flight.trail.push({ x: p.x, y: p.y, s: p.s });
         if (flight.trail.length > 22) flight.trail.shift();
       }
-      if (flight.fire && !flight.settled && !this.paused) this.fx?.play('fire', pos, { scale: slot.mesh.scale.x });
+      if (flight.fire && !flight.settled && !this.paused) this.fx?.play('fire', pos);
     });
     for (let i = this.flights.length; i < world.flightMeshes.length; i += 1) {
       world.flightMeshes[i].mesh.visible = false;
@@ -1105,10 +1070,7 @@ export class HoopsGame {
 
   beginFlight(event) {
     const shot = event.shot;
-    // The visual hand-off: the last frame's held ball (or the fingertips) is
-    // where the flight is drawn from at t = 0. The world path, the scoring and
-    // the timing are the solver's; only the first ~0.16 s of drawing blends
-    // from the hand onto it.
+    // Keep the release anchored to the hand from the last rendered frame.
     const hand = this.handPoint && this.time - this.handPoint.time < 0.1 ? this.handPoint : null;
     const flight = {
       event,
@@ -1138,9 +1100,18 @@ export class HoopsGame {
 
   /* ── simulation ──────────────────────────────────────────────────────── */
 
-  ballAt(shot, t) {
-    // The flight is the simulated path, contacts and all.
-    return pathAt(shot.path, t) || { ...shot.start };
+  // Match the guide and ball to the hand, easing out only its offset from
+  // the launch point. The ball follows the exact solver path before contact.
+  ballAt(shot, t, hand) {
+    const p = pathAt(shot.path, t);
+    if (hand && t < HANDOFF_SECONDS) {
+      const u = t / HANDOFF_SECONDS;
+      const k = 1 - u * u * (3 - 2 * u);
+      p.x += (hand.x - shot.start.x) * k;
+      p.y += (hand.y - shot.start.y) * k;
+      p.z += (hand.z - shot.start.z) * k;
+    }
+    return p;
   }
 
   /**
@@ -1291,7 +1262,7 @@ export class HoopsGame {
       const flight = this.flights[i];
       flight.t += dt;
       const shot = flight.shot;
-      flight.ball = this.ballAt(shot, flight.t);
+      flight.ball = this.ballAt(shot, flight.t, flight.handoffWorld);
       // Contacts play back at the moment they happened in the simulation.
       while (flight.nextEvent < shot.events.length && shot.events[flight.nextEvent].t <= flight.t) {
         this.onContact(flight, shot.events[flight.nextEvent]);
@@ -1310,19 +1281,13 @@ export class HoopsGame {
     }
   }
 
-  contactFx(name, point) {
-    if (!this.fx) return;
-    const scale = this.basketScale(point);
-    this.fx.play(name, this.basketPosition(new Vec3().copy(point), scale), { scale });
-  }
-
   onContact(flight, contact) {
     const shot = flight.shot;
     if (contact.type === 'rim') {
       this.rimSound(contact.speed);
       this.rimShake = Math.min(1.2, this.rimShake + 0.5 + contact.speed * 0.08);
       this.netRipple = Math.max(this.netRipple, 0.4);
-      this.contactFx('rim', contact);
+      this.fx?.play('rim', contact);
       // A ball rolling round the iron gets the crowd on its feet.
       if (!flight.ooh) {
         flight.ooh = true;
@@ -1335,7 +1300,7 @@ export class HoopsGame {
       this.cam.bump(0.06);
     } else if (contact.type === 'score') {
       this.netSound(contact.clean);
-      if (shot.swish) this.contactFx('swish', contact);
+      if (shot.swish) this.fx?.play('swish', contact);
       this.netRipple = contact.clean ? 1.5 : 1.05;
       this.rimPulse = 1;
     } else if (contact.type === 'floor') {
@@ -1521,25 +1486,8 @@ export class HoopsGame {
 
   /* ── camera / projection ────────────────────────────────────────────── */
 
-  // Blend the incoming ball and contact effects into the same close-up.
-  basketScale(p) {
-    const distance = Math.hypot(p.x, p.y - HOOPS.rim, p.z ?? 0);
-    const zoom = this.world.basket.scale.x;
-    // Interpolate distance, so a descending shot never reverses direction.
-    if (distance <= 0.6) return zoom;
-    return lerp(0.6 * zoom, HOOPS.rim, clamp((distance - 0.6) / (HOOPS.rim - 0.6), 0, 1)) / Math.min(distance, HOOPS.rim);
-  }
-
-  basketPosition(p, k) {
-    return p.set(p.x * k, HOOPS.rim + (p.y - HOOPS.rim) * k, p.z * k);
-  }
-
   project(point) {
-    if (!this.world) return null;
-    const k = this.basketScale(point);
-    const p = this.world.project(k === 1 ? point : this.basketPosition(new Vec3(point.x, point.y, point.z ?? 0), k));
-    if (p) p.s *= k;
-    return p;
+    return this.world?.project(point) ?? null;
   }
 
   rebuildProjection() {
@@ -1606,7 +1554,7 @@ export class HoopsGame {
       project: (x, y) => this.project({ x, y, z: HOOPS.backboardZ }),
     });
     if (!removed.length) return [];
-    this.contactFx('board', ball);
+    this.fx?.play('board', ball);
     if (point) {
       this.fold.burst('creaseBoom', point.x, point.y, { amount: 0.45, scale: 0.65 });
       this.fold.burst('dust', point.x, point.y, { amount: 0.7, scale: 0.8 });
@@ -1724,11 +1672,12 @@ export class HoopsGame {
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,235,0.8)';
     ctx.lineWidth = 3;
-    ctx.setLineDash([4, 9]);
+    ctx.lineCap = 'round';
+    ctx.setLineDash([1, 11]);
     ctx.beginPath();
     ctx.moveTo(this.handPoint.ball.x, this.handPoint.ball.y);
     for (let t = 0; t < shot.resolveAt; t += 0.035) {
-      const p = this.project(pathAt(shot.path, t));
+      const p = this.project(this.ballAt(shot, t, this.handPoint.world));
       if (p) ctx.lineTo(p.x, p.y);
     }
     ctx.stroke();
@@ -1748,9 +1697,13 @@ export class HoopsGame {
     const aimW = Math.max(70, mw * 4.5);
     const edge = Math.max(aimW / 2 + 14, mw + 30);
     const rim = this.project({ x: 0, y: HOOPS.rim, z: 0 });
-    const offset = this.handPoint.radius + edge;
-    let x = clamp(hand.x + offset, edge, w - edge);
-    const bottom = clamp(hand.y + mh / 2, mh + 60, h - 34);
+    // Keep the sightline from the hand to the hoop clear.
+    const anchor = this.shooterAnchor;
+    const meterX = this.wideFrame() && anchor
+      ? anchor.x - anchor.s * 0.48 - edge
+      : w - edge;
+    let x = clamp(meterX, edge, w - edge);
+    const bottom = clamp(hand.y + mh / 2, mh + 60, this.wideFrame() ? h - 34 : h * 0.53);
     if (rim && bottom - mh - 55 < rim.y + rim.s * 0.65) {
       const gap = rim.s * HOOPS.rimRadius + edge;
       if (Math.abs(x - rim.x) < gap) x = clamp(rim.x + gap, edge, w - edge);
@@ -1833,8 +1786,18 @@ export class HoopsGame {
     }
     ctx.textAlign = 'center';
     ctx.font = `900 ${Math.round(clamp(h * 0.016, 10, 15))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-    ctx.fillStyle = INK;
-    ctx.fillText('RELEASE', x, bottom + 11);
+    const label = (text, y) => {
+      const width = ctx.measureText(text).width + 14;
+      ctx.fillStyle = PAPER;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.roundRect(x - width / 2, y - 10, width, 20, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = INK;
+      ctx.fillText(text, x, y + 3.5);
+    };
+    label('RELEASE', bottom + 12);
 
     // Aim strip.
     let aim = 0;
@@ -1843,7 +1806,7 @@ export class HoopsGame {
     else if (this.meterLive && performance.now() - this.meterLive.at < 400) aim = this.meterLive.aim;
     if (!live && this.meterShot) aim = this.meterShot.aim;
     if (live) aim = snapAim(this.tap ? aim * 0.9 : aim, this.assist);
-    const aw = Math.max(70, mw * 4.5);
+    const aw = aimW;
     const ay = top - 30;
     ctx.fillStyle = PAPER;
     ctx.strokeStyle = INK;
@@ -1861,9 +1824,8 @@ export class HoopsGame {
     ctx.arc(ax, ay, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = INK;
     ctx.font = `800 ${Math.round(clamp(h * 0.013, 9, 12))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-    ctx.fillText('AIM', x, ay - 10);
+    label('AIM', ay - 16);
     ctx.restore();
   }
 

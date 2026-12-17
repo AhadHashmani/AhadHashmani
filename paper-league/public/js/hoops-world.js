@@ -27,8 +27,8 @@ const KRAFT = 0xd2ab73;
 /** The board the shared physics flies against (shared/hoops.js BOARD). */
 const BOARD = { half: 0.92, bottom: 2.73, top: 3.94, z: HOOPS.backboardZ };
 const BASELINE_Z = -1.4;
-const ARC_R = 6.4;
-const CORNER_X = 4.0;
+const ARC_R = 6.28;
+const CORNER_X = 3.86;
 const KEY_HALF = 2.45;
 const FT_Z = BASELINE_Z + 5.8;
 const SIDELINE_X = 7.5;
@@ -180,15 +180,6 @@ function courtTexture(anisotropy) {
     // The key, painted.
     ctx.fillStyle = 'rgba(214, 88, 52, 0.82)';
     ctx.fillRect(px(-KEY_HALF), pz(BASELINE_Z), KEY_HALF * 2 * S, (FT_Z - BASELINE_Z) * S);
-    // A painted arc band just inside the three: the contest's stage.
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(px(0), pz(0), ARC_R * S, 0, Math.PI);
-    ctx.arc(px(0), pz(0), (ARC_R - 0.45) * S, Math.PI, 0, true);
-    ctx.fillStyle = 'rgba(43,49,80,0.12)';
-    ctx.fill();
-    ctx.restore();
-
     ctx.strokeStyle = '#fffaf0';
     ctx.lineWidth = 0.06 * S;
     ctx.lineCap = 'butt';
@@ -222,13 +213,27 @@ function courtTexture(anisotropy) {
     ctx.beginPath();
     ctx.arc(px(0), pz(0), 1.25 * S, 0, Math.PI);
     ctx.stroke();
-    // The three-point line: corner straights into the arc.
-    const zc = Math.sqrt(ARC_R * ARC_R - CORNER_X * CORNER_X);
-    line([[-CORNER_X, BASELINE_Z], [-CORNER_X, zc]]);
-    line([[CORNER_X, BASELINE_Z], [CORNER_X, zc]]);
+    // Trace the corner straights and arc together, with a navy tape edge
+    // that stays visible against the maple even from the far corner.
+    // Short tangent arcs join the straights without a kink at the wings.
+    const bend = 1.35;
+    const cx = CORNER_X - bend;
+    const angle = Math.acos(cx / (ARC_R - bend));
+    const cz = (ARC_R - bend) * Math.sin(angle);
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(px(0), pz(0), ARC_R * S, Math.atan2(zc, CORNER_X), Math.atan2(zc, -CORNER_X));
+    ctx.moveTo(px(CORNER_X), pz(BASELINE_Z));
+    ctx.arc(px(cx), pz(cz), bend * S, 0, angle);
+    ctx.arc(px(0), pz(0), ARC_R * S, angle, Math.PI - angle);
+    ctx.arc(px(-cx), pz(cz), bend * S, Math.PI - angle, Math.PI);
+    ctx.lineTo(px(-CORNER_X), pz(BASELINE_Z));
+    ctx.strokeStyle = '#303755';
+    ctx.lineWidth = 0.15 * S;
     ctx.stroke();
+    ctx.strokeStyle = '#fffaf0';
+    ctx.lineWidth = 0.075 * S;
+    ctx.stroke();
+    ctx.restore();
     // Shooting marks: a cream tape cross at each station.
     ctx.lineWidth = 0.05 * S;
     for (const st of STATIONS) {
@@ -862,7 +867,7 @@ export class HoopsWorld {
         }),
       }),
     );
-    banner.position.set(0, 8.2, -12.25);
+    banner.position.set(0, 8.2, -11.86);
     s.add(banner);
     const flagColors = [0xff6a3d, 0xffc94d, 0xfffdf5, 0x3d5a9b, 0x6f8f5f];
     for (let i = 0; i < 26; i += 1) {
@@ -871,7 +876,7 @@ export class HoopsWorld {
         paper(flagColors[i % flagColors.length], { side: THREE.DoubleSide }),
       );
       flag.rotation.z = Math.PI;
-      flag.position.set(-15 + i * 1.2, 6.4, -12.2);
+      flag.position.set(-15 + i * 1.2, 6.4, -11.78);
       s.add(flag);
     }
     // Side banners: home and fold.
@@ -911,7 +916,7 @@ export class HoopsWorld {
   }
 
   buildHoop() {
-    const s = this.basket = new THREE.Group();
+    const s = new THREE.Group();
     this.scene.add(s);
     const pad = paper(NAVY);
     const steel = paper(0x59627a);
@@ -1017,7 +1022,7 @@ export class HoopsWorld {
     bottomPad.position.set(0, BOARD.bottom - 0.1, z - 0.02);
     s.add(bottomPad);
 
-    // Keep the lit clock inside the close camera crop.
+    // Mount the clock above the glass, outside the shooting square.
     this.clockCanvas = document.createElement('canvas');
     this.clockCanvas.width = 128;
     this.clockCanvas.height = 64;
@@ -1025,8 +1030,8 @@ export class HoopsWorld {
     this.clockTex.colorSpace = THREE.SRGBColorSpace;
     const clockFace = new THREE.MeshBasicMaterial({ map: this.clockTex });
     const clock = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.16), [pad, pad, pad, pad, clockFace, pad]);
-    clock.scale.setScalar(0.72);
-    clock.position.set(-0.64, 3.36, z + 0.05);
+    clock.scale.setScalar(1.35);
+    clock.position.set(0, BOARD.top + 0.23, z);
     s.add(clock);
     this.clockValue = null;
 
@@ -1084,7 +1089,7 @@ export class HoopsWorld {
       const fz = -station.z / len;
       const rx = -fz;
       const rz = fx;
-      g.position.set(station.x + rx * 0.85 + fx * 0.6, 0, station.z + rz * 0.85 + fz * 0.6);
+      g.position.set(station.x + rx * 1.2, 0, station.z + rz * 1.2);
       g.rotation.y = Math.atan2(fx, fz);
       // Figure-local +x is the shooter's left; slots run along −x.
       const kraft = paper(KRAFT);
