@@ -279,13 +279,14 @@ export function randomToken(bytes = 16) {
  * golf:ack       display→server→one phone { seat, seq, ok, reason?, shotId? }
  * golf:event     display→server→phones { id, type, text, who?, seat? }
  *   type: 'callout' (trigger, text) | 'caption' (who, text, seat) | 'scene' (scene, speakers, lines)
+ *         | 'bonk' (player, seat = hit golfer, text)
  *         | 'perk-spawn' (perk, text, seat = first chance) | 'perk-claim' (perk, who, seat, text).
  *   Reward unlocks are not events: they arrive in golf:profile.unlocked.
  * golf:snapshot  display→server { room, snapshot }  (server caches the latest for a display refresh)
  * golf:restore   server→display { snapshot }        (sent to a display that re-hosts the same room)
  * golf:result    display→server { matchId, length, completed, players: [ResultPlayer] }
  *   ResultPlayer = { seat, key, name, total, relative, place, tied, dnf, holes: [{ id, par, strokes, penalties, pickedUp }],
- *                    events: { holeInOnes, elevatorFinish, perks: [perkId] } }
+ *                    events: { holeInOnes, elevatorFinish, perks: [perkId], bonked } }
  * golf:profile   server→phone  { profile: publicProfile (incl. promotions view + upNext + recent history), unlocked: [promotion ids] }
  *   (see shared/golf-promotions.js and lib/golf-profiles.js)
  */

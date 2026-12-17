@@ -42,6 +42,7 @@ export function emptyStats() {
     realStrokes: 0,
     mugContacts: 0,
     managerContacts: 0,
+    bonkedRounds: 0,
     oneStrokeWins: 0,
     eightPlayerRounds: 0,
   };
@@ -58,7 +59,7 @@ export function normalizeStats(raw) {
   out.roundsCompleted = { ...rc };
   for (const len of LENGTHS) out.roundsCompleted[len] = count(rc[len]);
   out.roundsCompleted.total = Math.max(count(rc.total), LENGTHS.reduce((n, len) => n + out.roundsCompleted[len], 0));
-  for (const k of ['wins', 'ties', 'losses', 'holeInOnes', 'elevatorFinishes', 'strokes', 'underParRounds', 'atParRounds', 'realStrokes', 'mugContacts', 'managerContacts', 'oneStrokeWins', 'eightPlayerRounds']) {
+  for (const k of ['wins', 'ties', 'losses', 'holeInOnes', 'elevatorFinishes', 'strokes', 'underParRounds', 'atParRounds', 'realStrokes', 'mugContacts', 'managerContacts', 'bonkedRounds', 'oneStrokeWins', 'eightPlayerRounds']) {
     out[k] = count(s[k]);
   }
   const best = s.bestByLength && typeof s.bestByLength === 'object' ? s.bestByLength : {};
@@ -181,6 +182,7 @@ export const PROMOTIONS = [
     progress: (s) => ({ value: parOrBetterLong(s) ? 1 : 0, target: 1 }),
   },
   ...[
+    ['bonk', 'Bonk!', "Get hit by another golfer’s ball during a completed round.", (s) => ({ value: s.bonkedRounds, target: 1 })],
     ['grounds-for-termination', 'Grounds for Termination', 'Bump the broken mug during a completed round.', (s) => ({ value: s.mugContacts, target: 1 })],
     ['meeting-with-management', 'Meeting With Management', 'Have a shot accidentally meet the Office Manager during a completed round.', (s) => ({ value: s.managerContacts, target: 1 })],
     ['corporate-climber', 'Corporate Climber', 'Finish the nine-hole course.', (s) => ({ value: s.roundsCompleted[9], target: 1 })],

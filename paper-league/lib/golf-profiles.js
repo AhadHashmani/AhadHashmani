@@ -312,6 +312,7 @@ function cleanPlayer(raw, length) {
     elevatorFinish: elevator,
     mugContact: events.mugContact === true,
     managerContact: events.managerContact === true,
+    bonked: events.bonked === true,
     perks,
   };
 }
@@ -400,6 +401,7 @@ export async function recordResult(result) {
       profile.stats.realStrokes += p.holes.reduce((sum, hole) => sum + hole.strokes, 0);
       if (p.mugContact) profile.stats.mugContacts++;
       if (p.managerContact) profile.stats.managerContacts++;
+      if (p.bonked) profile.stats.bonkedRounds++;
       if (won && result.winningMargin === 1) profile.stats.oneStrokeWins++;
       if (liveGolfers === 8 && result.finishedCount === 8) profile.stats.eightPlayerRounds++;
     }

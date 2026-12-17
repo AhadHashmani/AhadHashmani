@@ -4,7 +4,7 @@
  * ~0.8 units (8 cm) tall. Local +z faces the ball; the target is on the
  * golfer's left (+x). The arms and club swing about the local z axis through
  * the shoulders: θ < 0 is the backswing, 0 is address/impact, θ > 0 the
- * follow-through. Characters never collide with anything.
+ * follow-through. Waiting poses drive shared capsule collisions.
  */
 import * as THREE from '/vendor/three.module.js';
 
@@ -383,6 +383,38 @@ export class PaperGolfer {
 
   lookAt(x, y) { this.lookTarget.set(x, y); }
 
+  bonk(reduced) {
+    if (!this.star) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      ctx.translate(64, 64);
+      for (let i = 0; i < 10; i++) {
+        const a = i * Math.PI / 5, r = i % 2 ? 26 : 58;
+        ctx.lineTo(Math.sin(a) * r, -Math.cos(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#ffda43';
+      ctx.fill();
+      ctx.lineWidth = 7;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#392654';
+      ctx.stroke();
+      const map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+      this.textures.push(map);
+      const mat = new THREE.SpriteMaterial({ map, depthWrite: false, depthTest: false });
+      this.mats.push(mat);
+      this.star = new THREE.Sprite(mat);
+      // Pop beside the name flag, clear of the centred toast.
+      this.star.center.set(-0.65, 0.5);
+      this.star.renderOrder = 21;
+      this.root.add(this.star);
+    }
+    this.bonkTime = 0.85;
+    this.stagger = !reduced;
+  }
+
   update(dt, time, watch = null) {
     this.moodT += dt;
     // Hop between spots.
@@ -444,6 +476,19 @@ export class PaperGolfer {
         break;
       default:
         this.body.position.y = 0;
+    }
+    if (this.bonkTime > 0) {
+      this.bonkTime = Math.max(0, this.bonkTime - dt);
+      const u = 1 - this.bonkTime / 0.85;
+      const wobble = this.stagger ? Math.sin(u * Math.PI * 4) * (1 - u) : 0;
+      this.body.rotation.z = wobble * 0.48;
+      this.body.position.x = -wobble * 0.1;
+      this.star.visible = this.bonkTime > 0;
+      this.star.position.y = 1.04 + (this.stagger ? 0.15 * Math.sin(u * Math.PI) : 0);
+      this.star.material.rotation = wobble * 0.5;
+      this.star.scale.setScalar(this.stagger ? 0.56 * Math.min(1, 12 * u, 5 * (1 - u)) : 0.5);
+      browTilt = -0.35;
+      mouthSmile = -1;
     }
     this.squash += (1 - this.squash) * Math.min(1, dt * 6);
     this.body.scale.set(1 / Math.sqrt(sq * breath), sq * breath, 1 / Math.sqrt(sq * breath));

@@ -283,7 +283,7 @@ test('each promotion unlocks exactly once with its reward owned', async () => {
     const length = i < 2 ? 3 : 9;
     const card = holes(length, { strokes: 3, ace: i === 4 ? 0 : -1 });
     const out = await golf.recordResult(result(`r${i}`, [
-      player('Climber', { length, holes: card, place: 1, events: { holeInOnes: i === 4 ? 1 : 0, elevatorFinish: i < 3, perks: i < 3 ? [perks[i]] : [] } }),
+      player('Climber', { length, holes: card, place: 1, events: { bonked: i === 3, holeInOnes: i === 4 ? 1 : 0, elevatorFinish: i < 3, perks: i < 3 ? [perks[i]] : [] } }),
       player('Rival', { length, holes: holes(length, { strokes: 5 }), place: 2, seat: 1 }),
     ], { length }));
     unlockedAll.push(...out.climber.unlocked);
@@ -303,6 +303,9 @@ test('each promotion unlocks exactly once with its reward owned', async () => {
   // Every preset and cosmetic is reachable through some promotion.
   assert.deepEqual([...p.owned.presets].sort(), PRESETS.filter((x) => !x.price).map((x) => x.id).sort());
   assert.deepEqual([...p.owned.cosmetics].sort(), COSMETICS.map((x) => x.id).sort());
+  assert.equal(p.stats.bonkedRounds, 1);
+  assert.ok(p.achievements.bonk);
+  assert.equal((await golf.getProfile('Rival')).achievements.bonk, undefined);
   assert.equal(p.stats.roundsCompleted.total, 10);
   assert.equal(p.stats.elevatorFinishes, 3);
   assert.equal(p.stats.holeInOnes, 1);

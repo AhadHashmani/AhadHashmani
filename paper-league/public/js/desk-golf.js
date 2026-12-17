@@ -25,7 +25,7 @@ import {
 } from '/shared/desk-golf.js';
 import * as Course from '/shared/golf-course.js';
 import {
-  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight, insideSolid, waitingGolferPose,
+  PHYS, SURFACES, createWorld, createBall, strike, advance, simulate, launchVelocity, groundHeight, insideSolid, waitingGolferPose, setWaitingGolfers,
 } from '/shared/golf-physics.js';
 import * as M from '/shared/golf-match.js';
 import * as S from '/shared/golf-swing.js';
@@ -579,7 +579,7 @@ export class DeskGolfGame {
     this.sceneLoadedHole = null;
     this.hitStats = [];
     this.workerMemory = Object.create(null);
-    this.events = party.map(() => ({ holeInOnes: 0, elevatorFinish: false, perks: [], mugContact: false, managerContact: false }));
+    this.events = party.map(() => ({ holeInOnes: 0, elevatorFinish: false, perks: [], mugContact: false, managerContact: false, bonked: false }));
     S.release(this.swing);
     this.keys.clear();
     this._clearTasks();
@@ -1001,10 +1001,12 @@ export class DeskGolfGame {
     if (first || this.settings.reducedMotion) g.placeAt(addr);
     else if (Math.hypot(g.root.position.x - addr.x, g.root.position.z - addr.z) > 1) g.walkTo(addr);
     else g.hopTo(addr, 0.5, 0.3);
+    const waiting = [];
     this.golfers.forEach((other, i) => {
       if (i === player) return;
       const done = m.dnf[i] || this.balls[i].holed || m.scores[i][m.holeIndex].done;
       const spot = done ? this._finishSpot(i) : this._waitSpot(i);
+      if (!done) waiting.push({ player: i, ...spot, scale: other.root.scale.x });
       const d = Math.hypot(other.root.position.x - spot.x, other.root.position.z - spot.z);
       if (first || d < 0.05 || this.settings.reducedMotion) other.placeAt(spot);
       else if (done) other.hopTo(spot, 0.6, 0.3);
@@ -1014,6 +1016,7 @@ export class DeskGolfGame {
       const p = this.party[i];
       other.setLabel(other.palette.label, m.dnf[i] ? 'DEPARTED' : done ? (this.hole.cutscene === 'elevator' ? 'WAITING' : 'FINISHED ✓') : p.name, done || m.dnf[i] ? 'done' : 'normal');
     });
+    setWaitingGolfers(this.world, waiting);
     g.setLabel(g.palette.label, `${this.party[player].name} · UP`, 'normal');
     this.cam.mode = 'address';
     this.preview.key = '';
@@ -1444,6 +1447,12 @@ export class DeskGolfGame {
         }
         this.audio.impact(SURFACES[ev.surface]?.sound || 'soft', ev.strength);
         if (ev.n && Math.abs(ev.n[1]) < 0.4 && ev.strength > 2) this.audio.wallTap();
+      } else if (ev.type === 'bonk') {
+        const { name, seat } = this.party[ev.player];
+        this.events[ev.player].bonked = true;
+        this.golfers[ev.player].bonk(this.settings.reducedMotion);
+        this._toast('Bonk!', `${name} · No penalty`);
+        this.room.event({ ...ev, id: `${sim.shotId}:bonk:${ev.player}`, seat, text: `Bonk! ${name} · No penalty` });
       } else if (ev.type === 'trigger') {
         this._onPerkTrigger(ev, sim);
       } else if (ev.type === 'fanLift') {

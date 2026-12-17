@@ -242,6 +242,7 @@ export function createWorld({ colliders = [], hazards = [], drafts = [], goal = 
   }
   return {
     colliders: colliders.map((c, i) => prepareCollider(c, i)),
+    golfers: [],
     hazards,
     drafts,
     goal,
@@ -250,6 +251,18 @@ export function createWorld({ colliders = [], hazards = [], drafts = [], goal = 
     cups: allCups.map((c) => ({ depth: 0.3, ...c })),
     triggers: triggers.map((t) => ({ ...t })),
   };
+}
+
+/** Freeze waiting poses for the preview and shot. Keep these off the terrain
+ * list so they never change ground probes, camera placement or worker indices. */
+export function setWaitingGolfers(world, poses) {
+  world.golfers = poses.map(({ player, x, y, z, scale = 1 }) => {
+    const r = 0.25 * scale;
+    return prepareCollider({
+      type: 'capsule', player, surface: 'paper', r,
+      a: [x, y + r, z], b: [x, y + 1.1 * scale - r, z],
+    }, -2 - player);
+  });
 }
 
 export function createBall(pos, { radius = PHYS.ballRadius, bounce = 1 } = {}) {
@@ -351,11 +364,24 @@ function inCupMouth(world, x, y, z) {
   return false;
 }
 
-function respond(ball, nx, ny, nz, surface, index) {
+function respond(ball, nx, ny, nz, surface, index, player) {
   const v = ball.v;
   const vn = v[0] * nx + v[1] * ny + v[2] * nz;
   const s = SURFACES[surface] || SURFACES.carpet;
   if (vn < 0) {
+    if (player !== undefined) {
+      // Reflect the normal with restitution 0.35, then absorb 40% of the rebound.
+      const impulse = (1 + 0.35) * vn;
+      v[0] = (v[0] - impulse * nx) * 0.6;
+      v[1] = (v[1] - impulse * ny) * 0.6;
+      v[2] = (v[2] - impulse * nz) * 0.6;
+      const key = `bonk:${player}`;
+      if (!ball.triggered.has(key)) {
+        ball.triggered.add(key);
+        ball.events.push({ type: 'bonk', player });
+      }
+      return;
+    }
     if (-vn > PHYS.bounceSpeed) {
       // A real bounce: reflect with restitution, lose some tangential speed.
       // A lofted wedge "bites" on its first landings: soft landing, little rollout.
@@ -439,7 +465,7 @@ function resolveContacts(world, ball, cands) {
       const pen = r - d;
       p[0] += nx * pen; p[1] += ny * pen; p[2] += nz * pen;
       any = true;
-      respond(ball, nx, ny, nz, c.surface, c.index);
+      respond(ball, nx, ny, nz, c.surface, c.index, c.player);
       if (ny > 0.55) {
         grounded = true;
         ball.groundNormal = [nx, ny, nz];
@@ -550,7 +576,7 @@ function candidatesFor(world, ball, dt) {
   const ex = Math.abs(v[0]) * dt + pad, ey = Math.abs(v[1]) * dt + PHYS.gravity * dt * dt + pad, ez = Math.abs(v[2]) * dt + pad;
   const x0 = p[0] - ex, x1 = p[0] + ex, y0 = p[1] - ey, y1 = p[1] + ey, z0 = p[2] - ez, z1 = p[2] + ez;
   const out = [];
-  for (const c of world.colliders) {
+  for (const list of [world.colliders, world.golfers]) for (const c of list) {
     const a = c.aabb;
     if (a[3] < x0 || a[0] > x1 || a[4] < y0 || a[1] > y1 || a[5] < z0 || a[2] > z1) continue;
     out.push(c);

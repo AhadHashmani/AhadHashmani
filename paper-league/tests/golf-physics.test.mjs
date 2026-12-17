@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PHYS, createWorld, createBall, strike, stepBall, advance, simulate, launchVelocity, groundHeight, checkGoal, insideSolid,
+  PHYS, createWorld, setWaitingGolfers, createBall, strike, stepBall, advance, simulate, launchVelocity, groundHeight, checkGoal, insideSolid,
 } from '../shared/golf-physics.js';
 import { GOLF_CLUBS, clubById } from '../shared/desk-golf.js';
 import * as S from '../shared/golf-swing.js';
@@ -12,6 +12,39 @@ const R = PHYS.ballRadius;
 const flat = (surface = 'carpet', extra = []) => createWorld({ colliders: [{ type: 'box', c: [0, -0.5, -100], h: [60, 0.5, 200], surface }, ...extra] });
 
 /* ── physics ─────────────────────────────────────────────────────────────── */
+
+test('a straight shot bounces off a waiting golfer and emits one bonk', () => {
+  const w = flat();
+  setWaitingGolfers(w, [{ player: 0, x: 0, y: 0, z: -2 }]);
+  const ball = createBall([0, 0.65, 0]);
+  strike(ball, [0, 0, -24]);
+  while (ball.moving && !ball.events.length) stepBall(w, ball);
+  assert.ok(ball.p[2] > -2 && ball.v[2] > 0);
+  assert.ok(Math.abs(ball.v[2] - 24 * 0.35 * 0.6) < 0.05);
+  while (ball.moving) stepBall(w, ball);
+  assert.deepEqual(ball.events.filter(e => e.type === 'bonk'), [{ type: 'bonk', player: 0 }]);
+});
+
+test('a missed golfer leaves the entire shot unchanged, including after moving lies', () => {
+  const w = flat();
+  const shoot = () => simulate(w, [0, R, 0], [0, 0, -12], { record: true });
+  const baseline = shoot();
+  setWaitingGolfers(w, [{ player: 1, x: 0, y: 0, z: -2 }]);
+  assert.ok(shoot().ball.events.some(e => e.type === 'bonk'));
+  setWaitingGolfers(w, [{ player: 1, x: 0.5, y: 0, z: -2 }]);
+  assert.deepEqual(shoot(), baseline);
+});
+
+test('the same glancing bonk produces the same path twice', () => {
+  const w = flat();
+  setWaitingGolfers(w, [{ player: 2, x: 0.15, y: 0, z: -3 }]);
+  const shoot = () => simulate(w, [0, R, 0], [0, 3, -18], { record: true, every: 1 });
+  const a = shoot(), b = shoot();
+  assert.ok(a.ball.events.some(e => e.type === 'bonk' && e.player === 2));
+  assert.ok(a.outcome.at[0] < 0);
+  assert.deepEqual(a.path, b.path);
+  assert.deepEqual(a.outcome, b.outcome);
+});
 
 test('a full driver cannot tunnel through a thin chair leg or a paper-thin wall', () => {
   const leg = { type: 'cyl', c: [0, 1, -6], r: 0.12, hy: 1, surface: 'metal' };

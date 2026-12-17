@@ -1404,6 +1404,7 @@ function onAck(a = {}) {
 }
 
 function onEvent(ev = {}) {
+  if (ev.type === 'bonk' && S.seat !== null && ev.seat === S.seat) buzz([45, 35, 70]);
   const text = String(ev.text || '');
   if (!text) return;
   caption(text);
@@ -1418,7 +1419,7 @@ function onProfile(p = {}) {
     if (!promo) continue;
     if (!S.newUnlocks.includes(id)) S.newUnlocks.push(id);
     const names = (S.profile?.promotions || []).find((r) => r.id === id)?.rewardNames || promo.reward.ids;
-    toast({ title: `Promoted: ${promo.name}`, text: `Unlocked ${names.join(', ')}. See Dress Code to equip.`, reward: true });
+    toast({ title: `Promoted: ${promo.name}`, text: id === 'bonk' ? promo.criteria : `Unlocked ${names.join(', ')}. See Dress Code to equip.`, reward: true });
   }
   emotesSig = null;
   if (S.sheet && ['promotions', 'dress', 'trail'].includes(S.sheet)) fillSheet();
