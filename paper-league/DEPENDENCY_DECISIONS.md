@@ -30,3 +30,7 @@
 | [Anthropic skills](https://github.com/anthropics/skills), [Three.js game skills](https://github.com/majidmanzarpour/threejs-game-skills), [Playwright CLI](https://github.com/microsoft/playwright-cli) | Workflow references. The project already has the Playwright library and real-browser automation needed here. |
 
 No new runtime package or third-party asset was added. The exact pins and license notices for the existing vendor shelf are in `vendor/VENDOR.lock.json`, `vendor/THIRD_PARTY_NOTICES.md` and `NOTICE.md`. GitHub metadata is a discovery aid. Source license and provenance review is still required before an unevaluated asset or package is copied.
+
+## Paper Hoops effects (H4)
+
+The [EffekseerForWebGL runtime](https://github.com/effekseer/EffekseerForWebGL/tree/master/docs) drew its sample ring after Three.js r180 on the same WebGL2 context in Chromium on Apple M5. Pixel readback confirmed visible output and WebGL reported no errors. The desktop editor was unavailable to author the six original paper effects. Use the PRD fallback with lazy-loaded Three.js instanced paper quads and existing FoldFx bursts. Keep PaperBoard for chip damage. No sample assets or runtime shipped.

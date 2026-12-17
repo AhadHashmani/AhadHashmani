@@ -294,6 +294,10 @@ export class HoopsGame {
 
   async start({ preserveGrip = false } = {}) {
     await physicsReady;
+    if (this.world && !this.fx) {
+      const { HoopsFx } = await import('./hoops-fx.js');
+      if (this.world && !this.fx) this.fx = new HoopsFx(this.world, this.fold);
+    }
     if (this.dead || this.liveState()) return;
     this.sfx.unlock();
     this.sfx.chime([560, 840], { dur: 0.12, vol: 0.07 });
@@ -372,6 +376,7 @@ export class HoopsGame {
     if (this.handleMotion) this.socket?.off('motion', this.handleMotion);
     if (this.handleCommand) this.socket?.off('command', this.handleCommand);
     if (window.__hoopsGame === this) delete window.__hoopsGame;
+    this.fx?.mesh.dispose();
     this.world?.dispose();
     this.world = null;
     this.glCanvas?.remove();
@@ -417,7 +422,10 @@ export class HoopsGame {
         this.screenFlash = Math.max(this.screenFlash, 0.22);
         this.crowdRoar(1);
       }
-      if (entry.buzzerBeater) this.crowdRoar(1);
+      if (entry.buzzerBeater) {
+        this.crowdRoar(1);
+        this.fx?.play('buzzer', { x: 0, y: HOOPS.rim, z: 0 });
+      }
       return;
     }
     if (event.type === 'buzzer') {
@@ -1011,6 +1019,10 @@ export class HoopsGame {
         world.heldMesh.position.copy(ballWorld);
         world.heldMesh.material = world.ballMats[held.id] || world.ballMats.orange;
         world.heldMesh.rotation.y += dt * 0.6;
+        if (held.id === 'money' && this.time >= (this.glintAt || 0)) {
+          this.fx?.play('money', ballWorld);
+          this.glintAt = this.time + 0.65;
+        }
       }
       const bp = this.project(ballWorld);
       const tp = this.project(athlete.tips);
@@ -1066,16 +1078,13 @@ export class HoopsGame {
         flight.trail.push({ x: p.x, y: p.y, s: p.s });
         if (flight.trail.length > 22) flight.trail.shift();
       }
-      if (flight.fire && !flight.settled && Math.random() < 0.6) {
-        this.debris.burst(p.x, p.y, {
-          count: 1, speed: 26, colors: [ORANGE, GOLD, '#ff8a3c'], size: [1.5, 3.8], life: [0.18, 0.4], gravity: -60,
-        });
-      }
+      if (flight.fire && !flight.settled && !this.paused) this.fx?.play('fire', pos, { scale: slot.mesh.scale.x });
     });
     for (let i = this.flights.length; i < world.flightMeshes.length; i += 1) {
       world.flightMeshes[i].mesh.visible = false;
       world.flightMeshes[i].blob.visible = false;
     }
+    this.fx?.update(this.paused ? 0 : dt);
     world.updateNet(this.netRipple, this.rimPulse, inAir);
   }
 
@@ -1288,16 +1297,19 @@ export class HoopsGame {
     }
   }
 
+  contactFx(name, point) {
+    if (!this.fx) return;
+    const scale = this.basketScale(point);
+    this.fx.play(name, this.basketPosition(new Vec3().copy(point), scale), { scale });
+  }
+
   onContact(flight, contact) {
     const shot = flight.shot;
     if (contact.type === 'rim') {
       this.rimSound(contact.speed);
       this.rimShake = Math.min(1.2, this.rimShake + 0.5 + contact.speed * 0.08);
       this.netRipple = Math.max(this.netRipple, 0.4);
-      const p = this.project(contact);
-      if (p) {
-        this.debris.burst(p.x, p.y, { count: 5, speed: 90, colors: [ORANGE, CREAM], size: [1, 3], life: [0.2, 0.45] });
-      }
+      this.contactFx('rim', contact);
       // A ball rolling round the iron gets the crowd on its feet.
       if (!flight.ooh) {
         flight.ooh = true;
@@ -1310,6 +1322,7 @@ export class HoopsGame {
       this.cam.bump(0.06);
     } else if (contact.type === 'score') {
       this.netSound(contact.clean);
+      if (shot.swish) this.contactFx('swish', contact);
       this.netRipple = contact.clean ? 1.5 : 1.05;
       this.rimPulse = 1;
     } else if (contact.type === 'floor') {
@@ -1581,6 +1594,7 @@ export class HoopsGame {
       project: (x, y) => this.project({ x, y, z: HOOPS.backboardZ }),
     });
     if (!removed.length) return [];
+    this.contactFx('board', ball);
     if (point) {
       this.fold.burst('creaseBoom', point.x, point.y, { amount: 0.45, scale: 0.65 });
       this.fold.burst('dust', point.x, point.y, { amount: 0.7, scale: 0.8 });

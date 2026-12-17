@@ -693,7 +693,7 @@ export class HoopsWorld {
     sun.position.set(-4, 16, 9);
     sun.target.position.set(0, 0, 3);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     const s = sun.shadow.camera;
     s.left = -11; s.right = 11; s.top = 12; s.bottom = -9; s.near = 2; s.far = 40;
     sun.shadow.bias = -0.0008;
