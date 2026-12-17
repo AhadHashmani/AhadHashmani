@@ -10,6 +10,7 @@
  * The look is folded cardstock: flat-shaded low-poly parts, warm paper
  * colours, inked back-face outlines on the figures and soft lamp shadows.
  */
+import { GLTFLoader } from '/vendor/GLTFLoader.js';
 import * as THREE from '/vendor/three.module.js';
 import { HOOPS, STATIONS } from '/shared/hoops.js';
 import { lookCard } from '/shared/athlete-looks.js';
@@ -317,14 +318,69 @@ function jerseyTexture(card, pal) {
   });
 }
 
+const friends = {
+  crane: 'stilts-the-crane', fox: 'pip-the-fox', bear: 'bruno-the-bear',
+  rabbit: 'hops-the-rabbit', frog: 'leap-the-frog', penguin: 'waddles-the-penguin',
+};
+const down = new THREE.Vector3(0, -1, 0);
+
 class Athlete {
   constructor(avatar) {
     this.group = new THREE.Group();
     this.build(avatar);
+    this.loadFriend().catch(err => console.warn('Using paper athlete', err));
     this.pose = null;
     this.hand = new THREE.Vector3();
     this.tips = new THREE.Vector3();
     this.ballLocal = new THREE.Vector3(0.1, 1.1, 0.26);
+  }
+
+  async loadFriend() {
+    const slug = friends[this.card.id] || friends.crane;
+    const { scene, animations } = await new GLTFLoader().loadAsync('/assets/blender/foldverse/' + slug + '.glb');
+    if (!this.group.parent) return;
+    scene.scale.setScalar(1.55);
+    scene.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.material.emissive?.copy(o.material.color).multiplyScalar(0.18);
+    });
+    const arms = ['ArmL', 'ArmR'].map(name => scene.getObjectByName(name));
+    if (this.side > 0) arms.reverse();
+    // Keep the crane's long flight feathers tucked behind its paws.
+    for (const arm of arms) {
+      const sleeve = arm.getObjectByName(arm.name + 'Sleeve');
+      if (sleeve) {
+        sleeve.position.y = -0.125;
+        sleeve.scale.y = 1.16;
+      }
+      for (const feather of arm.children.filter(o => o.name.startsWith('Wing'))) {
+        feather.position.y *= 0.52;
+        feather.scale.setScalar(0.58);
+      }
+    }
+    this.arms = arms;
+    this.paws = arms.map(arm => arm.getObjectByName(arm.name + 'Paw'));
+    this.mixer = new THREE.AnimationMixer(scene);
+    this.mixer.clipAction(animations.find(clip => clip.name === 'idle')).play();
+    for (const child of this.group.children) child.visible = false;
+    this.group.add(scene);
+    this.friend = scene;
+  }
+
+  // Foldverse reachForHands: aim each arm down its local -Y axis toward the
+  // same world-space hand target used by the procedural athlete.
+  reachForHands() {
+    const delta = new THREE.Vector3();
+    this.arms.forEach((joint, i) => {
+      this.hands[i].getWorldPosition(delta);
+      joint.parent.worldToLocal(delta).sub(joint.position);
+      const length = delta.length();
+      if (length < 0.0001) return;
+      joint.quaternion.setFromUnitVectors(down, delta.normalize());
+      joint.scale.y = clamp(length / 0.25, 0.55, 2.7);
+      this.paws[i].scale.y = 1 / joint.scale.y;
+    });
   }
 
   build(avatar) {
@@ -497,8 +553,8 @@ class Athlete {
 
     if (st.held) {
       const e = st.lifting ? smooth(st.raise) : 0;
-      const pocket = V(0.32, 1.49 + breathe * 0.012, 0.3);
-      const set = V(0.29, 1.97, 0.12);
+      const pocket = V(0.34, 1.52 + breathe * 0.012, 0.38);
+      const set = V(0.31, 1.97, 0.28);
       ballTarget = pocket.clone().lerp(set, e);
       ballTarget.z += Math.sin(e * Math.PI) * 0.08;
       crouch = st.lifting ? lerp(0.44, 0.16, e) : 0.3 + breathe * 0.02;
@@ -510,7 +566,7 @@ class Athlete {
       const { age, dur } = st.celebrate;
       const w = smooth(age / 0.15) * (1 - smooth((age - dur + 0.3) / 0.3));
       const pump = Math.sin(age * 14) * 0.07;
-      jump += Math.abs(Math.sin(age * 9)) * 0.12 * w;
+      jump += 0.19 * w;
       head = lerp(head, -0.3, w);
       if (!st.held) {
         handR.lerp(V(0.44, 2.2 + pump, 0.08), w);
@@ -575,12 +631,17 @@ class Athlete {
     P.handR.lerp(handR, r(handRate));
     P.handL.lerp(handL, r(handRate * (st.held ? 1 : 0.8)));
 
+    this.mixer?.update(dt);
     this.pose_(P, st);
   }
 
   pose_(P, st) {
     const g = this.group;
     g.position.y = P.jump;
+    if (this.friend) {
+      this.friend.rotation.x = P.lean;
+      this.friend.position.y = P.bob - P.crouch * 0.16;
+    }
     const hips = new THREE.Vector3(0, 0.97 - P.crouch * 0.24 + P.bob, -P.crouch * 0.06);
     const lean = P.lean;
     const rot = (x, y, z) => new THREE.Vector3(
@@ -633,6 +694,10 @@ class Athlete {
       }
     });
     g.updateMatrixWorld(true);
+    if (this.friend && !st.waiting) this.reachForHands();
+    else if (this.friend) {
+      for (const part of [...this.arms, ...this.paws]) part.scale.y = 1;
+    }
     this.hand.applyMatrix4(g.matrixWorld);
     this.tips.applyMatrix4(g.matrixWorld);
   }
@@ -952,7 +1017,7 @@ export class HoopsWorld {
     bottomPad.position.set(0, BOARD.bottom - 0.1, z - 0.02);
     s.add(bottomPad);
 
-    // Shot clock on top of the board.
+    // Keep the lit clock inside the close camera crop.
     this.clockCanvas = document.createElement('canvas');
     this.clockCanvas.width = 128;
     this.clockCanvas.height = 64;
@@ -960,7 +1025,8 @@ export class HoopsWorld {
     this.clockTex.colorSpace = THREE.SRGBColorSpace;
     const clockFace = new THREE.MeshBasicMaterial({ map: this.clockTex });
     const clock = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.16), [pad, pad, pad, pad, clockFace, pad]);
-    clock.position.set(0, BOARD.top + 0.21, z - 0.04);
+    clock.scale.setScalar(0.72);
+    clock.position.set(-0.64, 3.36, z + 0.05);
     s.add(clock);
     this.clockValue = null;
 
@@ -975,6 +1041,13 @@ export class HoopsWorld {
     rim.position.y = HOOPS.rim;
     rim.castShadow = true;
     this.rimGroup.add(rim);
+    // Soft local halo without a full-screen bloom pass.
+    this.halo = new THREE.Mesh(new THREE.TorusGeometry(HOOPS.rimRadius, 0.058, 8, 40),
+      new THREE.MeshBasicMaterial({ color: ORANGE, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.halo.rotation.copy(rim.rotation);
+    this.halo.position.copy(rim.position);
+    this.rimGroup.add(this.halo);
     const bracket = box(0.16, 0.05, Math.abs(z) - HOOPS.rimRadius + 0.02, this.rimMat);
     bracket.position.set(0, HOOPS.rim - 0.01, (z - HOOPS.rimRadius) / 2);
     this.rimGroup.add(bracket);
@@ -994,18 +1067,13 @@ export class HoopsWorld {
     }
     for (let i = 0; i < this.netN; i += 1) pairs.push(idx(this.netRows - 1, i), idx(this.netRows - 1, i + 1));
     this.netPoints = new Float32Array(this.netN * this.netRows * 3);
-    const positions = new Float32Array(pairs.length * 3);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.netPairs = pairs;
-    this.net = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xfffdf5 }));
+    this.cord = new THREE.Object3D();
+    this.net = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.005, 0.005, 1, 5, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfffdf5 }), pairs.length / 2);
+    this.net.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.net.frustumCulled = false;
     this.rimGroup.add(this.net);
-    // A second, slightly inset weave gives the cord some body at TV distance.
-    this.net2 = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xd9d2c2 }));
-    this.net2.scale.set(0.985, 1, 0.985);
-    this.net2.frustumCulled = false;
-    this.rimGroup.add(this.net2);
   }
 
   buildRacks() {
@@ -1261,17 +1329,28 @@ export class HoopsWorld {
     this.boardMask.needsUpdate = true;
   }
 
-  updateClock(value) {
-    if (value === this.clockValue) return;
+  updateClock(value, score) {
+    if (value === this.clockValue && score === this.displayScore) return;
+    this.displayScore = score;
     this.clockValue = value;
     const ctx = this.clockCanvas.getContext('2d');
     ctx.fillStyle = '#1e2234';
     ctx.fillRect(0, 0, 128, 64);
-    ctx.fillStyle = '#ff8a4d';
-    ctx.font = '900 50px "Baloo 2", ui-rounded, system-ui, sans-serif';
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = '#ff6429';
+    ctx.fillStyle = '#ffcf75';
+    ctx.font = '900 31px "Baloo 2", ui-rounded, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(value), 64, 36);
+    ctx.fillText(String(value), 33, 42);
+    ctx.shadowColor = '#20cb98';
+    ctx.fillStyle = '#97ffe0';
+    ctx.fillText(String(score), 95, 42);
+    ctx.font = '800 12px system-ui';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fffdf5';
+    ctx.fillText('LEFT', 33, 13);
+    ctx.fillText('PTS', 95, 13);
     this.clockTex.needsUpdate = true;
   }
 
@@ -1309,13 +1388,18 @@ export class HoopsWorld {
         pts[o] = x; pts[o + 1] = y; pts[o + 2] = z;
       }
     }
-    const pos = this.net.geometry.attributes.position.array;
-    this.netPairs.forEach((p, j) => {
-      pos[j * 3] = pts[p * 3];
-      pos[j * 3 + 1] = pts[p * 3 + 1];
-      pos[j * 3 + 2] = pts[p * 3 + 2];
-    });
-    this.net.geometry.attributes.position.needsUpdate = true;
+    const dir = this.tmp, cord = this.cord;
+    for (let j = 0; j < this.netPairs.length; j += 2) {
+      cord.position.fromArray(pts, this.netPairs[j] * 3);
+      dir.fromArray(pts, this.netPairs[j + 1] * 3).sub(cord.position);
+      cord.position.addScaledVector(dir, 0.5);
+      cord.scale.y = dir.length();
+      cord.quaternion.setFromUnitVectors(UP, dir.normalize());
+      cord.updateMatrix();
+      this.net.setMatrixAt(j / 2, cord.matrix);
+    }
+    this.net.instanceMatrix.needsUpdate = true;
+    this.halo.material.opacity = rimPulse * 0.35;
     this.rimMat.emissiveIntensity = clamp(rimPulse, 0, 1) * 0.55;
   }
 
@@ -1350,6 +1434,7 @@ export class HoopsWorld {
 
   dispose() {
     this.scene.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
       if (o.geometry) o.geometry.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) {

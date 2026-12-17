@@ -21,7 +21,6 @@ import {
 import {
   HOOPS_MOTION, HoopsMotion, releaseErrors, meterBands, meterMax, tapMeter, tapRelease,
 } from '/shared/hoops-motion.js';
-import { drawAvatar, idlePose } from './avatar.js';
 import { HoopsWorld, Vec3 } from './hoops-world.js';
 import { glow, paperGrain } from './paper.js';
 import {
@@ -278,9 +277,11 @@ export class HoopsGame {
     const rx = -uz;
     const rz = ux;
     const flight = this.flights?.at(-1);
-    const push = flight && !this.heldBall && flight.t < flight.shot.resolveAt ? 0.25 : 0;
-    const back = this.cameraDistance() - (len + this.cameraDistance()) * push;
-    const side = 0.45 * (1 - push);
+    const push = flight && !this.heldBall && flight.t < flight.shot.resolveAt - 0.4 ? 0.25 : 0;
+    // Give both raised arms room once the camera returns from the rim.
+    const cheering = this.celebration && this.time - this.celebration.at < 0.6;
+    const back = cheering ? this.cameraDistance() + 0.55 : this.cameraDistance() - (len + this.cameraDistance()) * push;
+    const side = cheering ? 0.08 : 0.45 * (1 - push);
     const aspect = this.w / Math.max(1, this.h);
     const fov = clamp(52 / aspect, 41, 64);
     return {
@@ -376,7 +377,6 @@ export class HoopsGame {
     if (this.handleMotion) this.socket?.off('motion', this.handleMotion);
     if (this.handleCommand) this.socket?.off('command', this.handleCommand);
     if (window.__hoopsGame === this) delete window.__hoopsGame;
-    this.fx?.mesh.dispose();
     this.world?.dispose();
     this.world = null;
     this.glCanvas?.remove();
@@ -754,7 +754,9 @@ export class HoopsGame {
     this.heldBall = null;
     this.liftAt = 0;
     this.shotAt = this.time;
-    this.feedAt = this.time + FEED_SECONDS;
+    // A make resolves after the flight. Keep both hands free through the
+    // 0.12 s settle beat and another half second for the jump.
+    this.feedAt = this.time + (event.shot.made ? event.shot.resolveAt + 0.12 + 0.5 : FEED_SECONDS);
     this.meterShot = {
       value: Number.isFinite(release.rise) ? clamp(release.rise / meterMax(), 0, 1) : (this.meterLive?.value ?? 0),
       aim: event.shot.release.aim,
@@ -959,7 +961,7 @@ export class HoopsGame {
     world.updateBoard(this.board);
     world.updateClock(session.state === 'practice'
       ? Math.max(0, session.practiceLeft ?? 0)
-      : Math.max(0, Math.ceil(session.timeLeft || 0)));
+      : Math.max(0, Math.ceil(session.timeLeft || 0)), active?.score ?? 0);
     world.updateCrowd(this.hype);
     const shake = this.rimShake;
     world.rimGroup.position.set(
@@ -979,6 +981,17 @@ export class HoopsGame {
       const avatar = this.avatars.get(active.slot) || active.avatar || plainAvatar(active.name);
       athlete = world.athleteFor(active.slot, avatar);
       const station = this.visualStation();
+      const waiting = this.players.find(player => player.slot !== active.slot);
+      if (waiting) {
+        const other = world.athleteFor(waiting.slot, waiting.avatar);
+        const distance = Math.hypot(station.x, station.z) || 1;
+        const x = station.x / distance, z = station.z / distance;
+        const side = this.wideFrame() ? 2.1 : 1.05;
+        other.group.visible = true;
+        other.group.position.set(station.x - 3.4 * x - side * z, 0, station.z - 3.4 * z + side * x);
+        other.group.rotation.y = Math.atan2(station.x - other.group.position.x, station.z - other.group.position.z);
+        other.update({ time: this.time, followT: 99, waiting: true }, dt);
+      }
       athlete.group.position.x = station.x;
       athlete.group.position.z = station.z;
       athlete.group.rotation.y = Math.atan2(-station.x, -station.z);
@@ -1363,7 +1376,7 @@ export class HoopsGame {
       this.celebration = {
         slot: event.slot ?? this.session.active?.slot ?? 0,
         at: this.time,
-        duration: 1.1,
+        duration: 0.9,
       };
       this.sfx.chime(
         splash ? [520, 780, 1040, 1560] : swish ? [660, 880, 1320] : [440, 580],
@@ -1572,7 +1585,6 @@ export class HoopsGame {
 
     this.drawShooter(ctx);
     this.drawBallPath(ctx);
-    this.drawBench(ctx);
     this.drawEffects(ctx);
     this.fold.draw(ctx);
     this.drawGhost(ctx);
@@ -1668,31 +1680,6 @@ export class HoopsGame {
         ctx.fill();
       }
     }
-    ctx.restore();
-  }
-
-  drawBench(ctx) {
-    if (this.players.length < 2) return;
-    const active = this.session.active;
-    const waiting = this.players.find((p) => p.slot !== active?.slot);
-    if (!waiting) return;
-    const s = Math.min(this.w, this.h) * 0.16;
-    const x = this.w < 620 ? this.w * 0.12 : this.w * 0.1;
-    const y = this.h * 0.91;
-    const avatar = this.avatars.get(waiting.slot) || plainAvatar(waiting.name);
-    const pose = idlePose(this.time + waiting.slot * 3.1, { racket: false, armR: 0.1, armL: -0.15 });
-    ctx.save();
-    ctx.globalAlpha = 0.7;
-    ctx.translate(x, y);
-    ctx.scale(s, -s);
-    drawAvatar(ctx, avatar, pose, s, false);
-    ctx.restore();
-    ctx.save();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = PAPER;
-    ctx.textAlign = 'center';
-    ctx.font = `800 ${Math.max(8, Math.min(12, this.w * 0.012))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-    ctx.fillText(`${shortName(waiting.name)} WAITS`, x, y + Math.max(12, s * 0.22));
     ctx.restore();
   }
 
