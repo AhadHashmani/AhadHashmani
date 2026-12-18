@@ -47,3 +47,18 @@
   @keyframes seat-pop { from { opacity:0; transform:translateY(8px) scale(.9); } }
   @keyframes preview-turn { to { transform: perspective(600px) rotateY(8deg) scale(1.05); } }
 }
+
+:focus-visible { outline: 3px solid var(--print); outline-offset: 3px; box-shadow: 0 0 0 6px var(--stock); }
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root) { animation: close-sheet 180ms ease-in forwards; transform-origin: left; }
+  ::view-transition-new(root) { animation: close-sheet 220ms ease-out reverse both; transform-origin: right; }
+  @keyframes close-sheet { from { opacity:1; transform: perspective(1200px) rotateY(0); } to { opacity:0; transform: perspective(1200px) rotateY(-25deg); } }
+  #view-lobby .card.live { transition: rotate .2s; }
+  #view-lobby .card.live:hover { rotate: -1.5deg; }
+  button:not(:disabled):hover { translate: 0 -2px; }
+  button:not(:disabled):active { translate: 0 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior:auto !important; transition:none !important; animation:none !important; }
+}

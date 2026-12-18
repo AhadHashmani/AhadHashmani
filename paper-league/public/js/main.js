@@ -64,7 +64,17 @@ async function api(path, { method = 'GET', body, auth = false } = {}) {
 
 /* ── views ──────────────────────────────────────────────────────────────── */
 
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 function show(view) {
+  if (reduced.matches) return displayView(view);
+  if (document.startViewTransition) {
+    return document.startViewTransition(() => displayView(view)).updateCallbackDone;
+  }
+  displayView(view);
+  document.querySelector('main').animate([{ opacity: 0 }, { opacity: 1 }], 180);
+}
+
+function displayView(view) {
   for (const name of ['lobby', 'locker', 'court', 'sky', 'race', 'isles', 'hoops', 'golf', 'hockey', 'kaleydo']) {
     const el = $(`view-${name}`);
     if (el) el.hidden = name !== view;
@@ -653,7 +663,7 @@ async function playTennis() {
   // Kaleydo's own Rush build stays one click away as the arcade variant.
   resetPaperMotion();
   await ensureRoom();
-  show('court');
+  await show('court');
   $('result').hidden = true;
   announceMode('tennis');
   startGame();
@@ -669,10 +679,10 @@ async function playRace() {
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
   $('fold-label').textContent = nextLoadingMessage();
-  await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
+  if (!reduced.matches) await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
   $('fold').hidden = true;
 
-  show('race');
+  await show('race');
   $('result').hidden = true;
   announceMode('race');
   startRace();
@@ -683,10 +693,10 @@ async function playFlight() {
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
   $('fold-label').textContent = nextLoadingMessage();
-  await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
+  if (!reduced.matches) await playFoldTransition(canvas, { duration: 1300, target: 'plane' });
   $('fold').hidden = true;
 
-  show('sky');
+  await show('sky');
   $('result').hidden = true;
   announceMode('flight');
   startFlight();
@@ -698,10 +708,10 @@ async function playIsles() {
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
   $('fold-label').textContent = nextLoadingMessage();
-  await playFoldTransition(canvas, { duration: 1200, target: 'plane' });
+  if (!reduced.matches) await playFoldTransition(canvas, { duration: 1200, target: 'plane' });
   $('fold').hidden = true;
 
-  show('isles');
+  await show('isles');
   $('result').hidden = true;
   announceMode('isles');
   startIsles();
@@ -724,7 +734,7 @@ async function playGolf() {
   await ensureRoom();
   let meeting;
   try { meeting = await golfRoom(); } catch (error) { toast(`Could not open the Meeting Room: ${error.message}`); return; }
-  show('golf');
+  await show('golf');
   $('result').hidden = true;
   startGolf(meeting);
   if (state.golf) announceMode('golf', { golfRoom: meeting.code, golfHostToken: meeting.hostToken });
@@ -733,7 +743,7 @@ async function playGolf() {
 async function playHockey() {
   resetPaperMotion();
   await ensureRoom();
-  show('hockey');
+  await show('hockey');
   $('result').hidden = true;
   announceMode('hockey');
   startHockey();
@@ -745,10 +755,10 @@ async function playHoops() {
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
   $('fold-label').textContent = nextLoadingMessage();
-  await playFoldTransition(canvas, { duration: 1200, target: 'crane' });
+  if (!reduced.matches) await playFoldTransition(canvas, { duration: 1200, target: 'crane' });
   $('fold').hidden = true;
 
-  show('hoops');
+  await show('hoops');
   $('result').hidden = true;
   announceMode('hoops');
   if (!state.phones.length && $('presence')) {
