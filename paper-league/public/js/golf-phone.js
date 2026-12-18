@@ -20,6 +20,7 @@ import { createSensors } from './golf-phone-sensors.js';
 import { lookOf, swatchSVG, golferSVG, clubSVG, CLUB_INFO, ICONS } from './golf-phone-art.js';
 
 const $ = (id) => document.getElementById(id);
+document.body.classList.add('phone-shell');
 const params = new URLSearchParams(location.search);
 const party = params.get('party');
 const partySession = new URLSearchParams(location.hash.slice(1)).get('partySession');

@@ -115,6 +115,7 @@ socket.on('connect_error', () => setState('cannot reach the screen', false));
 
 socket.on('registered', (payload) => {
   slot = payload.slot;
+  document.body.style.setProperty('--seat', ['#2776b2','#bf5022','#24875d','#9355bb'][slot % 4]);
   pairedHandle = payload.handle;
   if (payload.room) $('room').textContent = payload.room;
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
@@ -537,6 +538,7 @@ function setMode(next) {
   mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
   const isles = mode === 'isles';
   const hoops = mode === 'hoops';
+  $('sport-title').textContent = SPORT_NAMES[mode] || 'Paper League';
   const golf = mode === 'golf';
   const hockey = mode === 'hockey';
   const lobby = mode === 'lobby';

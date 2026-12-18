@@ -437,10 +437,22 @@
   .death span { display: block; margin-top: 3px; font: 700 9px/1.2 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(253,246,231,0.62); }
 </style>
 <link rel="stylesheet" href="/css/cardstock.css" />
+<link rel="stylesheet" href="/css/phone-tokens.css" />
+<style>
+.phone-shell #play.live { overflow-y:auto; padding: 4px; }
+.phone-shell .pad { margin-top:auto; }
+.phone-shell .pun { color:var(--muted-print); }
+.phone-shell .rail-card { min-height:130px; }
+.phone-shell #gate { background:var(--stock-shade); color:var(--print); overflow:auto; }
+.phone-shell :is(.brand,.pill,.who,.line,.fine,.tag,#gate-copy,#gate-note,.ghost,.who-more) { color:var(--print); }
+.phone-shell .pill { border-left:6px solid var(--seat); }
+.phone-shell .swing small { color:#252639; }
+.phone-shell .ghost { background:var(--stock); }
+</style>
 </head>
-<body>
+<body class="phone-shell">
 <header>
-  <span class="brand"><span class="mark">✂</span> PAPER LEAGUE</span>
+  <span class="brand"><span class="mark">✂</span> <span id="sport-title">Paper League</span></span>
   <span class="pill" id="state"><i class="dot" id="dot"></i><span id="state-text">connecting…</span></span>
 </header>
 

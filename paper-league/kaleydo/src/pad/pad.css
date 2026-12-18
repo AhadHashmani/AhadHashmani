@@ -1,3 +1,4 @@
+@import "../../../public/css/phone-tokens.css";
 /* Kaleydo World remote.
  *
  * The page may be turned (portrait.ts): sizes come from the remote's own box
@@ -2948,3 +2949,9 @@ section {
 @keyframes abil-glow { to { box-shadow: 0 6px 0 rgba(0, 0, 0, 0.28), 0 0 22px var(--ac, #ffc94d); transform: translateY(-2px); } }
 /* three buttons in the row: the stroke labels a size down so they fit */
 .hit-row:has(.abil-btn:not([hidden])) .hit-btn b { font-size: 15px; letter-spacing: 0.02em; }
+.phone-shell .remote header .id::before {
+  content: var(--sport-title);
+  font: 800 var(--type-small) var(--ui);
+  color: var(--print);
+}
+.phone-shell .remote :is(.phint, .sbtn span, .how, .tips) { color: var(--muted-print); opacity: 1; }

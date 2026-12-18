@@ -1,3 +1,4 @@
+@import url("./phone-tokens.css");
 /* Paper League Golf — the phone controller. Portrait-first stationery. */
 @font-face { font-family: 'Baloo 2'; src: url('/fonts/baloo-2.woff2') format('woff2'); font-weight: 400 800; font-display: swap; }
 @font-face { font-family: 'Nunito'; src: url('/fonts/nunito.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }

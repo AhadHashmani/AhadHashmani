@@ -103,6 +103,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 
 keepPortrait();
 const app = document.getElementById('app')!;
+document.body.classList.add('phone-shell');
 const root = h('div', { class: 'pad', 'data-screen': 'join' });
 app.append(root);
 
@@ -862,6 +863,7 @@ function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?:
   else if (m === 'bow') sport = 'archery';
   else if (m === 'bat') sport = 'baseball';
   else if (m === 'play' || m === 'serve') sport = 'tennis';
+  root.style.setProperty('--sport-title', JSON.stringify(({ tennis: 'Tennis', bowl: 'Bowling', duel: 'Duel', archery: 'Archery', baseball: 'Baseball' })[sport]));
   if (prev === 'bowl' && m !== 'bowl') {
     // the game moved on with the ball still in the hand: drop it, don't throw
     gripCancel();

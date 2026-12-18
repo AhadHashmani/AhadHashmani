@@ -13,3 +13,34 @@
   --tap: 56px;
   --seat: #147658;
 }
+
+/* Shared controller shell. Keep seat colours separate from action colours. */
+body.phone-shell {
+  --paper: var(--stock-shade); --paper-2: var(--stock); --paper-3: var(--stock-shade);
+  --ink: var(--print); --ink-2: var(--muted-print); --soft: var(--muted-print);
+  --bg: var(--stock-shade); --pearl: var(--stock); --orange: var(--tangerine);
+  --ui: 'Nunito', ui-rounded, system-ui, sans-serif;
+  background: var(--stock-shade); color: var(--print);
+  overflow-x: clip;
+}
+.phone-shell :is(header, .topbar) {
+  background: var(--stock); color: var(--print); border-radius: var(--corner);
+  padding: var(--unit); box-shadow: var(--card-shadow); font-size: var(--type-small);
+}
+.phone-shell :is(.card, .sheet, .panel, .sheet-card) {
+  background-color: var(--stock); color: var(--print);
+  border-radius: var(--corner); box-shadow: var(--card-shadow);
+}
+.phone-shell button { min-height: 48px !important; min-width: 48px !important; }
+.phone-shell :is(.swing, .btn.primary, .join-btn, .toss, .hit-btn.fh, #party-ready, #enable) {
+  min-height: var(--tap) !important; background: var(--tangerine); color: #201c2c;
+  text-shadow: none; border: 2px solid #252639; border-radius: var(--corner); box-shadow: var(--card-shadow);
+}
+.phone-shell :focus-visible { outline: 3px solid var(--seat); outline-offset: 2px; }
+@media (prefers-color-scheme: dark) {
+  body.phone-shell {
+    color-scheme: dark;
+    --stock: #303245; --stock-shade: #191b29; --print: #fffaf0; --muted-print: #d9daea;
+    --line: #ffffff45; --seat: #7bdfb8; --fill: #ffffff16;
+  }
+}
