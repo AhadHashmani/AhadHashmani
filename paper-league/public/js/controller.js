@@ -1,3 +1,4 @@
+import { pulse as buzz, latency, soundToggle, soundOn } from './phone-feedback.js';
 /**
  * The phone remote.
  *
@@ -66,6 +67,19 @@ front.axes.onSure = (m) => { try { store.setItem(GYRO_MAP_KEY, m); } catch { /* 
 let fused = null; // latest { q, w } from the fusion, null until the sensors report
 const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH', power: 'CANNON', chip: 'CHIP' };
 
+let tones;
+const bar = document.querySelector('header');
+latency(bar);
+soundToggle(bar, () => { tones ??= new AudioContext(); });
+document.addEventListener('click', e => {
+  if (!soundOn() || !e.target.closest('button') || !window.AudioContext) return;
+  tones ??= new AudioContext();
+  const osc = tones.createOscillator(), gain = tones.createGain();
+  gain.gain.value = 0.045;
+  gain.gain.exponentialRampToValueAtTime(0.001, tones.currentTime + 0.08);
+  osc.connect(gain).connect(tones.destination);
+  osc.start(); osc.stop(tones.currentTime + 0.08);
+});
 const socket = window.io({ transports: ['websocket', 'polling'], reconnectionDelay: 350, reconnectionDelayMax: 1500 });
 
 function registerPhone() {
@@ -190,7 +204,7 @@ socket.on('command', (cmd) => {
     paintAction();
     if (heldItem) {
       pulse($('chip'), 220);
-      navigator.vibrate?.([8, 30, 12]);
+      buzz('confirm');
     }
   }
 });
@@ -253,12 +267,11 @@ socket.on('feedback', (msg) => {
       ? `SHEET DISTURBER · ×${msg.multi}`
       : msg.killer ? `${msg.killer} folded ${msg.victim}` : 'SENT TO RECYCLING';
     showBanner(msg.quip || "You've been folded.", byline);
-    navigator.vibrate?.([18, 30, 45, 30, 70]);
+    buzz('confirm');
     return;
   }
-  if (!navigator.vibrate) return;
-  if (msg.type === 'slice') navigator.vibrate([12, 18, 22]);
-  else if (msg.type === 'hit') navigator.vibrate(14);
+  if (msg.type === 'slice') buzz('big');
+  else if (msg.type === 'hit') buzz('hit');
 });
 
 /* ── sensors ────────────────────────────────────────────────────────────── */
@@ -324,7 +337,9 @@ function onMotion(e) {
 function flush() {
   if (!streaming || (partySession && (!partyState?.ready || !$('party-pad').hidden))) return;
   const now = performance.now();
-  if (now - lastEmit < 8) return;      // ~120 Hz ceiling
+  const swing = (mode === 'tennis' || mode === 'golf') && motion?.r &&
+    Math.max(Math.abs(motion.r.x), Math.abs(motion.r.y), Math.abs(motion.r.z)) > 90;
+  if (now - lastEmit < (swing ? 8 : 16)) return;
   lastEmit = now;
   // `hand` travels with every sample: the screen needs both halves of the
   // stroke, the hand and the direction the phone is moving.
@@ -401,7 +416,7 @@ function playWithButtons() {
   $('play').classList.add('live');
   if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
-  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(10);
+  if (navigator.userActivation?.hasBeenActive) buzz('tap');
   requestWakeLock();
   flush();
 }
@@ -439,7 +454,7 @@ async function enableSensors() {
   $('play').classList.add('live');
   if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
-  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([10, 40, 18]);
+  if (navigator.userActivation?.hasBeenActive) buzz('confirm');
   requestWakeLock();
 
   setTimeout(() => {
@@ -469,7 +484,7 @@ async function requestWakeLock() {
 function tap(el, fn) {
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    navigator.vibrate?.(10);
+    buzz('tap');
     fn();
   });
 }
@@ -503,7 +518,7 @@ for (const type of ['pointerup', 'pointercancel']) {
     if (mode !== 'hoops' || !hoopsHold) return;
     socket.emit('command', { type: 'hoops-tap', phase: 'up', aim: hoopsAim(e), slot });
     hoopsHold = null;
-    navigator.vibrate?.(12);
+    buzz('tap');
   });
 }
 
@@ -633,7 +648,7 @@ document.querySelectorAll('#shots button').forEach((b) => {
   b.addEventListener('click', () => {
     shot = b.dataset.shot || 'auto';
     store.setItem('paper-league-shot', shot);
-    navigator.vibrate?.(8);
+    buzz('tap');
     paintShot();
     socket.emit('command', { type: 'shot', shot: shot === 'auto' ? null : shot });
   });
@@ -672,7 +687,7 @@ if (launchBtn) {
     if (islesLaunch) return;
     islesLaunch = { since: performance.now() };
     launchBtn.classList.add('charging');
-    navigator.vibrate?.(8);
+    buzz('tap');
   });
 }
 
@@ -687,7 +702,7 @@ function releaseIslesLaunch() {
   // direction. That is Kaleydo's bowling release, handed to a paper plane.
   const power = Math.max(0.3, Math.min(1, 0.32 + Math.min(0.46, (held / 1.4) * 0.46) + Math.min(0.22, Math.abs(lastTilt) * 0.22)));
   socket.emit('command', { type: 'throw', power, angle: lastTilt, spin: 0 });
-  navigator.vibrate?.([10, 20, 12]);
+  buzz('confirm');
 }
 
 window.addEventListener('pointerup', releaseIslesLaunch);
@@ -982,7 +997,7 @@ $('auth-form').addEventListener('submit', async (e) => {
     renderLocker(payload.profile);
     profileCache = payload.profile;
     registerPhone();
-    navigator.vibrate?.(20);
+    buzz('tap');
   } catch (err) {
     $('auth-error').textContent = err.message;
   }
@@ -1014,7 +1029,7 @@ function calibrate() {
   $('marker').style.left = '50%';
   $('rail-note').style.opacity = '0.4';
   setTimeout(() => { $('rail-note').style.opacity = ''; }, 260);
-  navigator.vibrate?.([8, 26, 8]);
+  buzz('confirm');
 }
 
 /**

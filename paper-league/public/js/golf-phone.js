@@ -1,3 +1,4 @@
+import { pulse, latency, soundOn } from './phone-feedback.js';
 /**
  * Paper League Golf — the phone controller.
  *
@@ -52,7 +53,7 @@ const SETTINGS_KEY = 'pl-golf-settings';
 const INPUT_KEY = 'pl-golf-input';
 const NAME_KEY = 'pl-golf-name';
 
-const DEFAULT_SETTINGS = { music: 0, sfx: 60, mute: false, haptics: true, caption: 100, motionPref: 'auto', latch: false, fineAim: false };
+const DEFAULT_SETTINGS = { music: 0, sfx: 60, mute: true, haptics: true, caption: 100, motionPref: 'auto', latch: false, fineAim: false };
 const settings = { ...DEFAULT_SETTINGS, ...(store.get(SETTINGS_KEY) || {}) };
 const inputPrefs = { input: null, handed: 'right', gentle: false, ...(store.get(INPUT_KEY) || {}) };
 
@@ -127,7 +128,11 @@ const audio = {
     } catch { this.musicNodes = null; }
   },
 };
-function buzz(pattern) { if (settings.haptics) { try { navigator.vibrate?.(pattern); } catch { /* ignore */ } } }
+latency(document.querySelector('.topbar'));
+settings.mute = !soundOn();
+function buzz(pattern) {
+  if (settings.haptics) pulse(Array.isArray(pattern) ? (pattern[0] > 30 ? 'big' : 'hit') : 'confirm');
+}
 document.addEventListener('pointerdown', () => audio.ensure(), { capture: true, passive: true });
 document.addEventListener('keydown', () => audio.ensure(), { capture: true });
 
@@ -135,6 +140,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--cap-scale', String(settings.caption / 100));
   if (settings.motionPref === 'auto') delete document.documentElement.dataset.motion;
   else document.documentElement.dataset.motion = settings.motionPref;
+  try { localStorage.setItem('phone-audio', settings.mute ? 'no' : 'yes'); } catch {}
   store.set(SETTINGS_KEY, settings);
   audio.syncMusic();
 }

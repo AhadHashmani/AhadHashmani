@@ -15,7 +15,11 @@ import { MotionFront, bowlSample, rawMotion, swordSample, swingSample, type Moti
 import { Recorder, captureName } from './capture';
 import { PadAudio } from './audio';
 import { keepPortrait, toDevice } from './portrait';
-import { haptic } from './haptic';
+// @ts-ignore Shared browser module also used by the two plain JS controllers.
+import { pulse, soundToggle, soundOn } from '../../../public/js/phone-feedback.js';
+function haptic(strength: number) {
+  pulse(strength >= 0.9 ? 'big' : strength >= 0.5 ? 'hit' : strength >= 0.4 ? 'confirm' : 'tap');
+}
 import type { BowlStats, Handed, LookPrefs, PadButton, PadFx, PadMode, PadMsg, ServerToPad } from '../shared/protocol';
 import { HAIRS, HAIR_NAMES, EYES, SKIN_TONES, HAIR_TONES } from '../shared/protocol';
 import { hashStr } from '../shared/hash';
@@ -652,7 +656,15 @@ root.addEventListener('focusout', () => requestAnimationFrame(() => (root.scroll
 
 // ------------------------------------------------------------------ state
 
-const audio = new PadAudio();
+const playerAudio = new PadAudio();
+soundToggle(header, () => playerAudio.unlock());
+const audio = new Proxy(playerAudio, {
+  get(target, key) {
+    const value = Reflect.get(target, key);
+    if (typeof value !== 'function') return value;
+    return soundOn() ? value.bind(target) : () => {};
+  },
+});
 const detector = new SwingDetector();
 detector.sensitivity = prefs.sens;
 detector.handed = prefs.handed === 'L' ? -1 : 1;
@@ -1220,7 +1232,7 @@ link.onRejoin = () => {
   if (joined) link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });
 };
 setInterval(() => {
-  if (link.status === 'online') netMs.textContent = `${Math.round(link.lat * 2)} ms`;
+  if (link.status === 'online') netMs.textContent = `${link.lat > 60 ? "⚠ " : ""}${Math.round(link.lat * 2)} ms`;
 }, 1000);
 
 // ------------------------------------------------------------------ buttons
