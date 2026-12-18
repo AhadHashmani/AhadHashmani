@@ -439,6 +439,12 @@
 <link rel="stylesheet" href="/css/cardstock.css" />
 <link rel="stylesheet" href="/css/phone-tokens.css" />
 <style>
+#setup { width:min(92vw,420px); color:var(--print); background:var(--stock); border:2px solid; border-radius:var(--corner); padding:24px; }
+#setup::backdrop { background:#151524aa; }
+#setup :is(input, select, button, progress) { width:100%; margin:8px 0 16px; font:inherit; }
+#setup :is(input, select) { min-height:48px; border-radius:8px; padding:8px; }
+#setup button { color:#252639; background:var(--tangerine); }
+#setup small { color:var(--muted-print); }
 .phone-shell #play.live { overflow-y:auto; padding: 4px; }
 .phone-shell .pad { margin-top:auto; }
 .phone-shell .pun { color:var(--muted-print); }
@@ -456,6 +462,31 @@
   <span class="pill" id="state"><i class="dot" id="dot"></i><span id="state-text">connecting…</span></span>
 </header>
 
+<dialog id="setup">
+  <form id="identity">
+    <small>● ○ ○ &nbsp; 1 of 3</small>
+    <h2>Choose your player</h2>
+    <label>Name <input id="nickname" maxlength="16" autocomplete="nickname" required /></label>
+    <label>Avatar <select id="friend"></select></label>
+    <label>Playing hand <select id="dominant"><option value="right">Right</option><option value="left">Left</option></select></label>
+    <button class="btn" type="submit">Continue</button>
+  </form>
+  <section id="permission" hidden>
+    <small>○ ● ○ &nbsp; 2 of 3</small>
+    <h2>Use your phone as a controller</h2>
+    <p>Motion lets your swing, aim and tilt control the game. Hold the phone securely and leave room to move.</p>
+    <button class="btn" id="grant">Enable motion</button>
+    <button class="btn ghost" id="buttons-only">Use buttons</button>
+    <p id="setup-error" role="alert"></p>
+  </section>
+  <section id="grip" hidden>
+    <small>○ ○ ● &nbsp; 3 of 3</small>
+    <h2>Hold still for <span id="seconds">10</span>s</h2>
+    <p>Face the screen. Hold the phone upright in your playing hand with your thumb on the screen.</p>
+    <progress id="progress" max="10" value="0"></progress>
+    <button class="btn ghost" id="skip-motion">Use buttons</button>
+  </section>
+</dialog>
 <div id="gate">
   <span class="mark">✂</span>
   <h1 id="gate-title">Fold your phone<br /><em>into a racket.</em></h1>

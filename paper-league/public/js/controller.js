@@ -25,8 +25,14 @@ const SPORT_NAMES = {
   bowling: 'Bowling', baseball: 'Home Run Derby', archery: 'Archery', duel: 'Sword Duel',
 };
 
-let token = localStorage.getItem(TOKEN_KEY) || null;
-let hand = localStorage.getItem(HAND_KEY) === 'left' ? 'left' : 'right';
+const store = {
+  getItem(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  setItem(k,v) { try { localStorage.setItem(k,v); } catch {} },
+  removeItem(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const guest = { name: store.getItem('player-name'), species: store.getItem('player-look') || 'crane' };
+let token = store.getItem(TOKEN_KEY) || null;
+let hand = store.getItem(HAND_KEY) === 'left' ? 'left' : 'right';
 let mode = 'tennis';
 let slot = null;
 let streaming = false;
@@ -38,7 +44,7 @@ let sensorEvents = 0;
 let rawEvents = 0;
 let orientationSource = null;
 let lastTilt = 0;
-let calOffset = 0;
+let calOffset = Number(store.getItem('player-grip')) || 0;
 let profileCache = null;
 let partySession = null;
 let partyState = null;
@@ -47,23 +53,23 @@ try { partySession = sessionStorage.getItem(PARTY_KEY); } catch { /* private mod
 let formLabel = 'DART';
 let heldItem = null;
 let dragTilt = null;
-let shot = localStorage.getItem('paper-league-shot') || 'auto';
-let precision = Number(localStorage.getItem('paper-league-gyro')) || 1;
+let shot = store.getItem('paper-league-shot') || 'auto';
+let precision = Number(store.getItem('paper-league-gyro')) || 1;
 let islesLaunch = null;
 let islesPitch = 0;
 // Shared Kaleydo sensor fusion: gyro-integrated quaternion pulled toward the OS orientation,
 // with the gyro axis order learned from the phone itself instead of assumed.
 const front = new MotionFront();
 const GYRO_MAP_KEY = 'paper-league-gyro-map';
-try { const saved = localStorage.getItem(GYRO_MAP_KEY); if (saved) front.axes.load(saved); } catch { /* private mode */ }
-front.axes.onSure = (m) => { try { localStorage.setItem(GYRO_MAP_KEY, m); } catch { /* ignore */ } };
+try { const saved = store.getItem(GYRO_MAP_KEY); if (saved) front.axes.load(saved); } catch { /* private mode */ }
+front.axes.onSure = (m) => { try { store.setItem(GYRO_MAP_KEY, m); } catch { /* ignore */ } };
 let fused = null; // latest { q, w } from the fusion, null until the sensors report
 const SHOT_LABELS = { auto: 'AUTO', flat: 'FLAT', topspin: 'TOP', slice: 'SLICE', lob: 'LOB', drop: 'DROP', smash: 'SMASH', power: 'CANNON', chip: 'CHIP' };
 
-const socket = window.io({ transports: ['websocket', 'polling'] });
+const socket = window.io({ transports: ['websocket', 'polling'], reconnectionDelay: 350, reconnectionDelayMax: 1500 });
 
 function registerPhone() {
-  socket.emit('register', { role: 'phone', room, token, hand, partySession });
+  socket.emit('register', { role: 'phone', room, token, hand, partySession, name: guest.name, avatar: guest });
 }
 
 function renderParty() {
@@ -108,15 +114,16 @@ function setState(text, live) {
 
 socket.on('connect', () => {
   setState('linking…', false);
-  registerPhone();
+  if (!setup.open || $('identity').hidden) registerPhone();
 });
-socket.on('disconnect', () => setState('offline', false));
-socket.on('connect_error', () => setState('cannot reach the screen', false));
+socket.on('disconnect', () => setState('Reconnecting…', false));
+socket.on('connect_error', () => setState('Reconnecting…', false));
 
 socket.on('registered', (payload) => {
   slot = payload.slot;
   document.body.style.setProperty('--seat', ['#2776b2','#bf5022','#24875d','#9355bb'][slot % 4]);
-  pairedHandle = payload.handle;
+  pairedHandle = payload.handle || guest.name;
+  requestWakeLock();
   if (payload.room) $('room').textContent = payload.room;
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
   if (payload.partySession) {
@@ -394,7 +401,7 @@ function playWithButtons() {
   $('play').classList.add('live');
   if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
-  navigator.vibrate?.(10);
+  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(10);
   requestWakeLock();
   flush();
 }
@@ -432,7 +439,7 @@ async function enableSensors() {
   $('play').classList.add('live');
   if (partyState) renderParty();
   setState(slot === null ? 'waiting' : `player ${slot + 1}`, true);
-  navigator.vibrate?.([10, 40, 18]);
+  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([10, 40, 18]);
   requestWakeLock();
 
   setTimeout(() => {
@@ -446,9 +453,14 @@ async function enableSensors() {
   }, 2600);
 }
 
+let wake;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && socket.connected) requestWakeLock();
+});
 async function requestWakeLock() {
   try {
-    if ('wakeLock' in navigator) await navigator.wakeLock.request('screen');
+    if (!wake || wake.released) wake = await navigator.wakeLock?.request('screen');
+    await screen.orientation?.lock?.('portrait');
   } catch { /* not fatal */ }
 }
 
@@ -620,7 +632,7 @@ function paintShot() {
 document.querySelectorAll('#shots button').forEach((b) => {
   b.addEventListener('click', () => {
     shot = b.dataset.shot || 'auto';
-    localStorage.setItem('paper-league-shot', shot);
+    store.setItem('paper-league-shot', shot);
     navigator.vibrate?.(8);
     paintShot();
     socket.emit('command', { type: 'shot', shot: shot === 'auto' ? null : shot });
@@ -629,7 +641,7 @@ document.querySelectorAll('#shots button').forEach((b) => {
 
 $('precision')?.addEventListener('input', (e) => {
   precision = Number(e.target.value) / 100;
-  localStorage.setItem('paper-league-gyro', String(precision));
+  store.setItem('paper-league-gyro', String(precision));
   $('precision-v').textContent = `${precision.toFixed(2)}×`;
   socket.emit('command', { type: 'precision', value: precision });
 });
@@ -685,7 +697,7 @@ const boostBtn = $('isle-boost');
 if (boostBtn) tap(boostBtn, () => socket.emit('command', { type: 'boost' }));
 tap($('hand'), () => {
   hand = hand === 'right' ? 'left' : 'right';
-  localStorage.setItem(HAND_KEY, hand);
+  store.setItem(HAND_KEY, hand);
   paintHand();
   socket.emit('command', { type: 'hand' });
 });
@@ -722,7 +734,7 @@ async function loadProfile() {
     // the court should not quietly turn a signed-in player into a guest.
     if (res.status === 401) {
       token = null;
-      localStorage.removeItem(TOKEN_KEY);
+      store.removeItem(TOKEN_KEY);
       return null;
     }
     if (!res.ok) throw new Error(`profile ${res.status}`);
@@ -738,12 +750,12 @@ function renderLocker(profile) {
   const stats = $('who-stats');
   profileCache = profile || profileCache;
   if (!profile) {
-    $('who-handle').textContent = 'Guest';
+    $('who-handle').textContent = guest.name || 'Guest';
     $('who-line').textContent = 'Sign in to keep your player and locker';
     stats.innerHTML = '';
     $('auth-form').hidden = mode === 'isles';
     $('career-open').hidden = false;
-    paintMini({ species: 'crane', palette: 0 }, performance.now() / 1000);
+    paintMini({ species: guest.species, palette: 0 }, performance.now() / 1000);
     return;
   }
   const o = profile.overall || { played: 0, wins: 0, losses: 0 };
@@ -966,7 +978,7 @@ $('auth-form').addEventListener('submit', async (e) => {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(payload.error || 'Could not sign in.');
     token = payload.token;
-    localStorage.setItem(TOKEN_KEY, token);
+    store.setItem(TOKEN_KEY, token);
     renderLocker(payload.profile);
     profileCache = payload.profile;
     registerPhone();
@@ -996,6 +1008,7 @@ if (!window.isSecureContext) {
 function calibrate() {
   front.orient.calibrate(); // "I'm facing the screen": works however the phone is held
   calOffset = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
+  store.setItem('player-grip', String(calOffset));
   lastTilt = 0;
   dragTilt = 0;
   $('marker').style.left = '50%';
@@ -1054,3 +1067,63 @@ loadProfile().then((profile) => {
 document.addEventListener('touchmove', (e) => {
   if (!document.body.classList.contains('party-locker')) e.preventDefault();
 }, { passive: false });
+
+
+// Keep the relay seat while the player chooses a grip. Reconnects never reopen setup.
+const setup = $('setup');
+const joined = 'joined-room';
+let countdown;
+function finishSetup(input) {
+  clearInterval(countdown);
+  store.setItem(joined, room);
+  store.setItem('player-input', input);
+  setup.close();
+  if (input === 'buttons') playWithButtons();
+}
+function chooseButtons() {
+  finishSetup('buttons');
+}
+$('buttons-only').onclick = $('skip-motion').onclick = chooseButtons;
+$('identity').onsubmit = event => {
+  event.preventDefault();
+  guest.name = $('nickname').value.trim() || 'Player';
+  guest.species = $('friend').value;
+  hand = $('dominant').value;
+  if (socket.connected) registerPhone();
+  store.setItem('player-name', guest.name);
+  store.setItem('player-look', guest.species);
+  store.setItem(HAND_KEY, hand);
+  paintHand();
+  renderLocker(profileCache);
+  $('identity').hidden = true;
+  $('permission').hidden = false;
+};
+$('grant').onclick = async () => {
+  await enableSensors();
+  if (!streaming) {
+    $('setup-error').textContent = 'Allow motion access on a secure connection or choose buttons.';
+    return;
+  }
+  $('permission').hidden = true;
+  $('grip').hidden = false;
+  let left = 10;
+  countdown = setInterval(() => {
+    $('seconds').textContent = String(--left);
+    $('progress').value = 10 - left;
+    if (!left) {
+      clearInterval(countdown);
+      if (sensorEvents) { calibrate(); finishSetup('motion'); }
+      else $('seconds').parentElement.textContent = 'No motion detected. Try buttons.';
+    }
+  }, 1000);
+};
+if (room && store.getItem(joined) === room) {
+  if (store.getItem('player-input') === 'motion' && !window.DeviceOrientationEvent?.requestPermission) enableSensors();
+  else playWithButtons();
+} else if (room && !token) {
+  $('nickname').value = guest.name || '';
+  for (const look of ATHLETE_LOOKS) $('friend').add(new Option(look.label, look.id));
+  $('friend').value = guest.species;
+  $('dominant').value = hand;
+  setup.showModal();
+}
