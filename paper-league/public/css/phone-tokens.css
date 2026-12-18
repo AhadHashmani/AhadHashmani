@@ -1,0 +1,15 @@
+:root {
+  --stock: #fffaf0;
+  --stock-shade: #f3e9d4;
+  --print: #252639;
+  --muted-print: #585867;
+  --tangerine: #ff7949;
+  --type-small: 14px;
+  --type-body: 16px;
+  --type-title: 24px;
+  --unit: 8px;
+  --corner: 16px;
+  --card-shadow: 0 4px 0 #25263930;
+  --tap: 56px;
+  --seat: #147658;
+}
