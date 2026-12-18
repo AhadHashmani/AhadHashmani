@@ -34,22 +34,10 @@
     <section class="paper-cover" aria-labelledby="cover-title">
       <div class="lobby-grid paper-cover-grid">
         <div class="hero">
-          <h1 id="cover-title">Pick a sport.<br /><em>Play together.</em></h1>
-          <p class="lede">One screen for the arcade. One phone for each player. Scan the lobby code and bring your paper athlete into the game.</p>
+          <h1 id="cover-title">Paper League</h1>
+          <p class="lede">One screen. A phone for each player.</p>
 
-          <aside class="panel pairing" id="phone-pairing">
-            <div class="qr" id="qr"><span>Creating room…</span></div>
-            <div class="paper-pair-details">
-              <h2>Join on your phone</h2>
-              <div class="room-line">
-                <span>Room</span>
-                <strong id="room-code">—</strong>
-              </div>
-              <a id="pair-link" class="pair-link" href="#" target="_blank" rel="noreferrer">Open the controller ↗</a>
-            </div>
-            <p class="fine" id="pair-hint">Scan the code and follow the prompts on your phone.</p>
-            <div id="presence" class="presence" role="status">No phones connected.</div>
-          </aside>
+
         </div>
 
         <div class="paper-feature">
@@ -63,9 +51,22 @@
             <button type="button" aria-pressed="false" data-paper-art="bowling" data-art-label="A folded bowling ball rolling toward the pins">Bowling</button>
           </div>
         </div>
+          <aside class="panel pairing" id="phone-pairing">
+            <div class="qr" id="qr"><span>Creating room…</span></div>
+            <div class="paper-pair-details">
+              <h2>Join on your phone</h2>
+              <div class="room-line">
+                <span>Room</span>
+                <strong id="room-code">—</strong>
+              </div>
+              <a id="pair-link" class="pair-link" href="#" target="_blank" rel="noreferrer">Open the controller ↗</a>
+            </div>
+            <p class="fine" id="pair-hint">Scan the code and follow the prompts on your phone.</p>
+            <div id="presence" class="presence" role="status">No phones connected.</div>
+          </aside>
       </div>
 
-      <a class="paper-unfold-link" href="#arcade-unfolded">Unfold the arcade <span aria-hidden="true">↓</span></a>
+      <a class="paper-unfold-link" href="#arcade-unfolded">Pick a game <span aria-hidden="true">↓</span></a>
       <svg class="paper-effects" width="0" height="0" aria-hidden="true" focusable="false">
         <defs>
           <filter id="paper-ink-distortion" x="-10%" y="-10%" width="120%" height="120%">
@@ -79,7 +80,7 @@
     <section class="paper-unfolded" id="arcade-unfolded" tabindex="-1" aria-labelledby="arcade-title">
       <h2 id="arcade-title">Choose your game</h2>
       <p id="lobby-pun" class="pun" hidden></p>
-      <div class="hero-actions">
+      <div class="hero-actions" hidden>
         <button id="play-tennis" class="btn primary big" data-play="tennis">Play Paper Tennis</button>
         <button class="btn big" data-kaleydo-open="tennis">Play Arcade Tennis</button>
         <button class="btn big" data-kaleydo-open="bowling">Bowl a frame</button>
@@ -94,14 +95,14 @@
     </section>
 
     <section class="next">
-      <h2>Games in the fold</h2>
+      
       <div class="cards">
         <article class="card live sport-card" data-sport="tennis">
-          <span class="tag">featured</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art friend-art" data-friend="tennis" aria-label="Tennis character"></canvas>
           <div class="card-body">
-            <p class="genre">Racket sport · phone controller</p>
+            <p class="genre">Racket sport</p>
             <h3>Paper Tennis</h3>
             <p>Keep a rally going and land a fiery shot to fold, tear, or shred the court into a new arena.</p>
           </div>
@@ -109,51 +110,51 @@
           <button class="card-alt" data-kaleydo-open="tennis">Arcade Tennis</button>
         </article>
         <article class="card live sport-card" data-sport="bowling">
-          <span class="tag">live</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–4 players</span>
           <canvas class="card-art friend-art" data-friend="bowling" aria-label="Bowling character"></canvas>
           <div class="card-body">
-            <p class="genre">Lane sport · phone controller</p>
+            <p class="genre">Lane sport</p>
             <h3>Bowling</h3>
             <p>Waddles the Penguin takes the lane. Swing the phone and let go to roll; ten frames, spin from your wrist, strikes rain confetti.</p>
           </div>
           <button class="card-play" data-kaleydo-open="bowling">Bowl a frame →</button>
         </article>
         <article class="card live sport-card" data-sport="duel">
-          <span class="tag">live</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art friend-art" data-friend="duel" aria-label="Sword Duel character"></canvas>
           <div class="card-body">
-            <p class="genre">Blade sport · phone controller</p>
+            <p class="genre">Blade sport</p>
             <h3>Sword Duel</h3>
             <p>Hops the Rabbit in a headband. Slash, block and parry with the phone as your blade; heavy hits send a crease shockwave across the arena.</p>
           </div>
           <button class="card-play" data-kaleydo-open="duel">Draw your blade →</button>
         </article>
         <article class="card live sport-card" data-sport="archery">
-          <span class="tag">live</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art friend-art" data-friend="archery" aria-label="Archery character"></canvas>
           <div class="card-body">
-            <p class="genre">Target sport · phone controller</p>
+            <p class="genre">Target sport</p>
             <h3>Archery</h3>
             <p>Stilts the Crane with a full quiver. Pull back to draw the string, steady your aim and release for the bullseye.</p>
           </div>
           <button class="card-play" data-kaleydo-open="archery">Nock an arrow →</button>
         </article>
         <article class="card live sport-card" data-sport="baseball">
-          <span class="tag">live</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art friend-art" data-friend="baseball" aria-label="Home Run Derby character"></canvas>
           <div class="card-body">
-            <p class="genre">Bat sport · phone controller</p>
+            <p class="genre">Bat sport</p>
             <h3>Home Run Derby</h3>
             <p>Bruno the Bear in a ball cap. Time the pitch, swing the phone as the bat and send it over the paper fence.</p>
           </div>
           <button class="card-play" data-kaleydo-open="baseball">Step up to bat →</button>
         </article>
         <article class="card live">
-          <span class="tag">new</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <canvas class="card-art" data-art="hoops" aria-label="A paper basketball arcing toward a hoop in a paper gym"></canvas>
           <div class="card-body">
@@ -164,7 +165,7 @@
           <button class="card-play" data-play="hoops">Tip off →</button>
         </article>
         <article class="card live">
-          <span class="tag">new</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–8 players</span>
           <div class="card-art golf-art" aria-hidden="true"><i class="golf-art-desk"></i><i class="golf-art-clip"></i><i class="golf-art-ball"></i><b>3 · 9 · 18</b></div>
           <div class="card-body">
@@ -175,7 +176,7 @@
           <button class="card-play" data-play="golf">Tee off →</button>
         </article>
         <article class="card live">
-          <span class="tag">exact build</span>
+          <span class="tag">Phone controller</span>
           <span class="players">1–2 players</span>
           <div class="card-art hockey-art" aria-hidden="true"><i class="hockey-art-table"></i><i class="hockey-art-puck"></i><b>FIRST TO 7</b></div>
           <div class="card-body">
@@ -185,6 +186,9 @@
           </div>
           <button class="card-play" data-play="hockey">Rattle the table →</button>
         </article>
+        </div>
+      <h2>Coming soon</h2>
+      <div class="cards upcoming">
         <article class="card soon">
           <span class="tag">coming soon</span>
           <span class="players">1 player</span>

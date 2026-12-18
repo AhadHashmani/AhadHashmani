@@ -15,7 +15,7 @@ function alignPaper() {
   const progress = Math.min(1, Math.max(0, window.scrollY / distance));
   document.body.style.setProperty('--paper-reveal', progress.toFixed(3));
   document.body.style.setProperty('--paper-color', `${progress * 100}%`);
-  canvas.toggleAttribute('data-art-still', progress <= .16 || reducedMotion.matches);
+  canvas.toggleAttribute('data-art-still', reducedMotion.matches);
 }
 
 function queueAlign() {
@@ -96,3 +96,12 @@ refold.addEventListener('click', () => {
   slider.focus();
   spreadAvatar();
 });
+
+// Touch users can inspect a moving card without launching its game.
+for (const card of document.querySelectorAll('.card.live')) {
+  card.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || e.target.closest('button')) return;
+    for (const other of document.querySelectorAll('.card.preview')) if (other !== card) other.classList.remove('preview');
+    card.classList.toggle('preview');
+  });
+}

@@ -140,6 +140,22 @@ function sceneWorld(ctx, w, h, t) {
   }
 }
 
+// Project a spinning folded ball without loading a game's WebGL renderer.
+function paperBall(ctx, x, y, r, spin, colors) {
+  const vertex = (i, j) => {
+    const a = i * Math.PI / 5 + spin, b = j * Math.PI / 6;
+    const z = Math.sin(b) * Math.cos(a), k = r * 5 / (5 - z);
+    return [x + k * Math.sin(b) * Math.sin(a), y - k * Math.cos(b)];
+  };
+  for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
+    const points = [vertex(i,j), vertex(i+1,j), vertex(i+1,j+1), vertex(i,j+1)];
+    const [a,b,c,d] = points;
+    if ((c[0]-a[0])*(d[1]-b[1]) <= (c[1]-a[1])*(d[0]-b[0])) continue;
+    const shade = (a[0]+c[0]-2*x+a[1]+c[1]-2*y) / r;
+    facet(ctx, points, { fill: colors[shade < -1 ? 0 : shade < 1 ? 1 : 2], ink: 'rgba(42,43,61,.12)', width:.6 });
+  }
+}
+
 function sceneTennis(ctx, w, h, t) {
   skyWash(ctx, w, h, ['#ffe3bd', '#ffeede', '#fdf7e8']);
   sun(ctx, w * 0.16, h * 0.2, Math.min(w, h) * 0.09, t);
@@ -177,6 +193,8 @@ function sceneTennis(ctx, w, h, t) {
   }
   ctx.restore();
 
+  const phase = Math.cos(t * 2.6);
+  paperBall(ctx, w * (.5 + .22 * phase), h * (.27 + .27 * phase ** 2), h * (.04 + .01 * phase), t * 4, ['#fffec2','#d4e951','#809d21']);
   // Two athletes, one each side.
   const scale = h / 3.1;
   const pose = idlePose(t);
@@ -440,19 +458,7 @@ function sceneHoops(ctx, w, h, t) {
   const ballT = (t * 0.6) % 1;
   const bx = w * (0.31 + 0.19 * ballT);
   const by = h * (0.76 - 2.1 * ballT + 1.35 * ballT * ballT);
-  ctx.fillStyle = '#fffdf7';
-  ctx.beginPath();
-  ctx.arc(bx + 2, by + 2, Math.min(w, h) * 0.042, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f1652f';
-  ctx.beginPath();
-  ctx.arc(bx, by, Math.min(w, h) * 0.04, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(42,43,61,0.6)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(bx, by, Math.min(w, h) * 0.04, 0, Math.PI * 2);
-  ctx.stroke();
+  paperBall(ctx, bx, by, Math.min(w,h) * .045, t*4, ['#ffa251','#f1652f','#ac391c']);
 
   // The cutout athlete, feet on the free-throw line.
   const s = Math.min(w, h) * 0.15;
@@ -501,11 +507,7 @@ function sceneGolf(ctx, w, h, t) {
   });
   const ballY = y - h * .021;
   const r = h * .024;
-  facet(ctx, [[x - r, ballY], [x - r * .63, ballY - r * .84], [x, ballY - r],
-    [x + r * .8, ballY - r * .58], [x + r, ballY + r * .17],
-    [x + r * .43, ballY + r * .86], [x - r * .38, ballY + r * .8]], {
-    fill: '#fffdf3', lit: '#fffefb', dim: '#c1cabc', ink: '#748c69', width: 1.1,
-  });
+  paperBall(ctx, x, ballY, r, t*3, ['#ffffff','#fffdf3','#bccabb']);
 }
 
 function sceneBowling(ctx, w, h, t) {
@@ -533,13 +535,7 @@ function sceneBowling(ctx, w, h, t) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(roll * Math.PI * 4);
-  for (let i = 0; i < 8; i += 1) {
-    const a = i * Math.PI / 4;
-    const b = a + Math.PI / 4;
-    facet(ctx, [[0, 0], [Math.cos(a) * r, Math.sin(a) * r], [Math.cos(b) * r, Math.sin(b) * r]], {
-      fill: ['#6b4daf', '#9173ce', '#533990'][i % 3], ink: null,
-    });
-  }
+  paperBall(ctx, 0, 0, r, t*3, ['#9173ce','#6b4daf','#533990']);
   ctx.fillStyle = '#35254f';
   for (const [dx, dy] of [[-.2, -.29], [.14, -.29], [-.04, .08]]) {
     ctx.beginPath();
@@ -603,7 +599,7 @@ export function startArt(root = document) {
       const rect = p.canvas.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
       const kind = p.canvas.dataset.art;
-      const still = p.canvas.hasAttribute('data-art-still');
+      const still = p.canvas.hasAttribute('data-art-still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (p.w !== Math.round(rect.width) || p.h !== Math.round(rect.height) || p.dpr !== dpr) {
         p.w = Math.round(rect.width);

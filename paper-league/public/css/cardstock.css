@@ -14,3 +14,36 @@
     transform: none;
   }
 }
+
+/* The first spread keeps the playing surface beside the join slip. */
+#view-lobby .paper-cover-grid {
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  align-items: center; gap: 24px; perspective: 1100px;
+}
+#view-lobby .hero { grid-column: 1 / -1; text-align: center; }
+#view-lobby .hero h1 { font-size: clamp(36px,5vw,68px); margin: 0; }
+#view-lobby .hero .lede { margin: 8px auto; }
+#view-lobby .paper-feature { grid-column: 1; grid-row: 2; min-width: 0; transform-style: preserve-3d; }
+#view-lobby .hero-art { animation: none; transform: rotateY(4deg) rotateX(3deg); }
+#view-lobby .hero-art canvas { filter: none; }
+#view-lobby #phone-pairing { grid-column: 2; grid-row: 2; width: 100%; margin: 0; }
+#view-lobby .paper-unfold-link { background: var(--tangerine); color: var(--print); padding: 16px 32px; }
+#view-lobby .paper-unfolded { background: none; box-shadow:none; border:none; padding: 16px 0; }
+#view-lobby .paper-unfolded h2 { color:var(--stock); }
+#view-lobby .card.live .tag { background:var(--stock-shade); color:var(--print); }
+#view-lobby .card.live .card-play { background:var(--orange); color:var(--print); }
+#view-lobby .upcoming { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+#view-lobby .upcoming .card { min-height:0; padding: 16px; opacity:.9; }
+#view-lobby .upcoming :is(.card-art,.card-body p,.players,.card-play,.track-pick) { display:none; }
+#view-lobby .upcoming h3 { font-size:18px; }
+@media (max-width: 800px) {
+  #view-lobby .paper-cover-grid { grid-template-columns: minmax(0,1fr); gap:16px; }
+  #view-lobby #phone-pairing { grid-column:1; grid-row:3; }
+  #view-lobby .upcoming { grid-template-columns:1fr; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #presence.live > * { animation: seat-pop .28s ease-out; }
+  .card.live:is(:hover,:focus-within,.preview) .card-art { animation: preview-turn 2.6s ease-in-out infinite alternate; }
+  @keyframes seat-pop { from { opacity:0; transform:translateY(8px) scale(.9); } }
+  @keyframes preview-turn { to { transform: perspective(600px) rotateY(8deg) scale(1.05); } }
+}
