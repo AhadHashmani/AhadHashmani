@@ -1,9 +1,11 @@
 <!doctype html>
 <html lang="en">
 <head>
+<link rel="manifest" href="/controller.webmanifest" />
+<link rel="apple-touch-icon" href="/phone-192.png" />
+<meta name="theme-color" content="#ff7949" />
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
-<meta name="theme-color" content="#f7edd8" />
 <title>Paper League — remote</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff6a3d'/%3E%3Cpath d='M7 22 L25 7 L22 24 Z' fill='%23fffdf6'/%3E%3C/svg%3E" />
 <style>
@@ -625,6 +627,7 @@
 <div id="diag"></div>
 
 <script>
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/controller-sw.js", { scope: "/controller.html" }).catch(() => {});
   // ?kaleydo=1: this Paper League phone page is the shell for the exact
   // Kaleydo remote (the copied build's own controller page) in a frame, so the
   // same phone page joins the Kaleydo games and our own matches.
