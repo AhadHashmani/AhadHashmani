@@ -65,6 +65,7 @@ export interface BowlSample {
 }
 
 export interface BowlThrow {
+  releaseMs?: number; // time from peak forward movement to release
   /** ball speed, m/s (MIN_SPEED … MAX_SPEED), in proportion to the hand's speed */
   speed: number;
   /** direction, radians (+ right), ±0.2: against the backswing, or the screen without one */
@@ -726,7 +727,7 @@ export class BowlDetector {
     }
 
     const hand = peak * ARM_LENGTH * Math.sqrt(this.sensitivity);
-    return { speed: ballSpeed(hand), angle, spin: twistToSpin(twist), peak, twist, ref };
+    return { speed: ballSpeed(hand), angle, spin: twistToSpin(twist), peak, twist, ref, releaseMs: Math.round(t - peakT) };
   }
 }
 
@@ -741,8 +742,11 @@ export function swipeThrow(pts: SwipePoint[]): BowlThrow {
   const still: BowlThrow = { speed: MIN_SPEED, angle: 0, spin: 0, peak: 0, twist: 0, ref: null };
   if (pts.length < 2) return still;
   let len = 0;
+  let fastest = 0, peakTime = pts[0].t;
   const cum = [0];
   for (let i = 1; i < pts.length; i++) {
+    const upward = (pts[i-1].y - pts[i].y) / Math.max(8, pts[i].t - pts[i-1].t);
+    if (upward > fastest) { fastest = upward; peakTime = pts[i].t; }
     len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     cum.push(len);
   }
@@ -790,5 +794,5 @@ export function swipeThrow(pts: SwipePoint[]): BowlThrow {
     full = 0.7;
   const spin = Math.abs(turnLeft) < dead ? 0 : clamp((turnLeft - Math.sign(turnLeft) * dead) / (full - dead), -1, 1);
 
-  return { speed, angle, spin, peak: up, twist: turnLeft, ref: null };
+  return { speed, angle, spin, peak: up, twist: turnLeft, ref: null, releaseMs: Math.round(end.t - peakTime) };
 }

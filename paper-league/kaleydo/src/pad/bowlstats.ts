@@ -15,13 +15,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 const MARK: Record<string, string> = { strike: 'STRIKE', spare: 'SPARE', split: 'SPLIT', gutter: 'GUTTER', miss: 'MISS' };
 const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
 
-/** "27 km/h · 2° left · hook 9 ←" (and how it went, if known) */
+/** "17 mph · 2° left · hook 9 ←" (and how it went, if known) */
 export function throwLine(t: BowlThrowStat, withMark = true) {
   const deg = Math.round(Math.abs(t.line));
   const line = deg < 1 ? 'straight' : `${deg}° ${t.line > 0 ? 'right' : 'left'}`;
   const hb = Math.round(Math.abs(t.hook));
   const hook = hb < 1 ? 'no hook' : `hook ${hb} ${t.hook > 0 ? '←' : '→'}`;
-  const parts = [`${t.kph} km/h`, line, hook];
+  const parts = [`${Math.round(t.kph * 0.621371)} mph`, line, hook];
   if (withMark && t.mark) parts.push(MARK[t.mark] ?? `${t.pins ?? 0} pin${t.pins === 1 ? '' : 's'}`);
   return parts.join(' · ');
 }
@@ -88,7 +88,7 @@ export class BowlStatsView {
         }),
       );
       this.meLast.textContent = me.last ? `Your last ball: ${throwLine(me.last)}` : 'No balls bowled yet';
-      this.speeds.textContent = me.best ? `Best ${me.best} km/h · average ${me.avg} km/h` : '';
+      this.speeds.textContent = me.best ? `Best ${Math.round(me.best * 0.621371)} mph · average ${Math.round(me.avg * 0.621371)} mph` : '';
     }
 
     this.board.replaceChildren(

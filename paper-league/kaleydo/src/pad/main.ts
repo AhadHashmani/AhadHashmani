@@ -1842,7 +1842,8 @@ function gripCancel() {
 function showThrow(r: BowlThrow) {
   gripBall.classList.remove('held');
   gripBall.classList.add('thrown');
-  gripLabels(r.speed.toFixed(1), 'm/s');
+  const mph = (r.speed * 2.23694).toFixed(1);
+  gripLabels(mph, 'mph');
   const p = (r.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
   setMeter(Math.max(0.02, p));
   popAgain(gripWrap);
@@ -1851,7 +1852,8 @@ function showThrow(r: BowlThrow) {
   // the hook in proportion to the twist (and, with motion, how far the wrist turned)
   const turned = !motionOK || !r.twist ? '' : ` (${Math.round((Math.abs(r.twist) * 180) / Math.PI)}° twist)`;
   const hook = Math.abs(r.spin) < 0.05 ? 'no hook' : `hook ${Math.round(Math.abs(r.spin) * 100)}% ${r.spin > 0 ? '←' : '→'}${turned}`;
-  bowlShot.textContent = `${r.speed.toFixed(1)} m/s · ${line} · ${hook}`;
+  const timing = r.releaseMs == null ? 'No peak' : `${r.releaseMs} ms after peak`;
+  bowlShot.textContent = `${mph} mph · ${line} · ${hook} · ${timing}`;
   audio.swish(p);
   clearTimeout(gripIdleTimer);
   gripIdleTimer = window.setTimeout(() => {

@@ -123,6 +123,13 @@ export class App {
   sport: 'tennis' | 'bowling' | 'duel' | 'archery' | 'baseball' = 'tennis';
   bowl: BowlingGame | null = null;
   bowlCam = new BowlCamera();
+  // Opt in for practice only. The guide predicts a straight release before wrist twist.
+  private practiceLine = new URLSearchParams(location.search).get('practice') === 'bowling'
+    ? new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, HEAD_Z - FOUL_Z)]),
+        new THREE.LineBasicMaterial({ transparent: true, opacity: 0.42, depthWrite: false }),
+      )
+    : null;
   private bowlAnims: BowlAnimator[] = [];
   private phys: BowlPhysics | null = null;
   onBowlEvent: (e: BowlEvent) => void = () => {};
@@ -1279,6 +1286,7 @@ export class App {
     this.replay = null;
     this.attract = attract;
     this.paused = false;
+    this.practiceLine?.removeFromParent();
     this.bowl = null;
     this.sport = 'duel';
     this.input.bowlMode = false;
@@ -1472,6 +1480,7 @@ export class App {
     this.setDof(null);
     this.sport = 'tennis';
     this.input.bowlMode = false;
+    this.practiceLine?.removeFromParent();
     this.bowl = null;
     this.stage.forEachWorld((w) => {
       if (w.sport === 'bowling') w.setSport('tennis');
@@ -1526,6 +1535,13 @@ export class App {
         this.tmpBall.set(body.x + (c * hand.x + sn * hand.z) * sc, pose.hop + hand.y * sc, body.z + (-sn * hand.x + c * hand.z) * sc);
         venue.holdBall(this.tmpBall);
       } else venue.holdBall(null);
+      const guide = this.practiceLine;
+      if (guide) {
+        guide.visible = !this.attract && g.bowler.cpu === null && (g.state === 'ready' || g.state === 'approach');
+        if (guide.parent !== w.scene) w.scene.add(guide);
+        guide.position.set(g.releaseX(g.bowler), 0.012, FOUL_Z);
+        guide.rotation.y = -g.bowler.aim;
+      }
       venue.setAim(g.state === 'ready' && g.bowler.cpu === null ? { x: g.releaseX(g.bowler), angle: g.bowler.aim } : null);
     }
     const view: FrameView = {
