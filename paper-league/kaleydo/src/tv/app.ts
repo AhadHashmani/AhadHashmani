@@ -1,6 +1,7 @@
 // Top-level TV application: renderer, main loop, match lifecycle.
 
 import * as THREE from 'three';
+import { COURT } from './tennis/court';
 import { Stage } from './render/stage';
 import { FoldFx } from './render/foldfx';
 import { Quality, LEVELS, START_PHONE } from './render/quality';
@@ -385,6 +386,10 @@ export class App {
     this.attract = true;
     this.begin({ doubles, gamesToWin: 2, players, attract: true }, worldId);
     this.rig.setMode('attract');
+  }
+
+  private localArcade() {
+    return COURT.arcade && this.link.role === 'local' && !this.guest && !this.attract && !this.demo && !this.replay;
   }
 
   startMatch(cfg: MatchConfig, worldId: string) {
@@ -1834,6 +1839,13 @@ export class App {
     view.beat = this.beat();
     this.net.frame(poses);
     this.stage.update(view);
+    const rigs = this.stage.current?.rigs;
+    if (rigs && this.localArcade()) {
+      for (const [i, a] of this.anims.entries()) {
+        const r = a.p.human && this.input.racket[a.p.slot];
+        rigs[i]?.followGrip(r && wall - r.t < 400 ? r : null);
+      }
+    }
     this.stage.render(split ? [this.rig.cam, this.rig2.cam] : this.rig.cam);
     this.onFrame(realDt);
     // record for instant replays (not the demo: the match's clock stands still then)

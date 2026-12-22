@@ -139,6 +139,30 @@ const tmpZ = new THREE.Vector3();
 const tmpM = new THREE.Matrix4();
 
 export class Rig {
+  private gripZero: THREE.Quaternion | null = null;
+  private gripTurn = new THREE.Quaternion();
+  private gripTarget = new THREE.Quaternion();
+
+  // Hold the first phone frame as neutral. Blend against the previous hand pose
+  // so a sustained quarter turn reaches the whole angle without moving the paw.
+  followGrip(r: { s: number[]; n: number[] } | null) {
+    if (!r) {
+      this.gripZero = null;
+      this.gripTurn.identity();
+      return;
+    }
+    tmpY.set(r.s[0], r.s[2], -r.s[1]).normalize();
+    tmpZ.set(r.n[0], r.n[2], -r.n[1]);
+    tmpX.crossVectors(tmpY, tmpZ);
+    if (tmpX.lengthSq() < 1e-6) return;
+    tmpX.normalize();
+    tmpZ.crossVectors(tmpX, tmpY);
+    this.gripTarget.setFromRotationMatrix(tmpM.makeBasis(tmpX, tmpY, tmpZ));
+    this.gripZero ??= this.gripTarget.clone().invert();
+    this.gripTurn.slerp(this.gripTarget.premultiply(this.gripZero), 0.7);
+    this.racket.quaternion.multiply(this.gripTurn);
+  }
+
   root = new THREE.Group();
   body = new THREE.Group();
   head = new THREE.Group();
