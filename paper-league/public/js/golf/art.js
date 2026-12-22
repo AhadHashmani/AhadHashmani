@@ -709,6 +709,13 @@ function buildCup(kit, g, ownTextures) {
   grp.add(pin);
   const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26, 6, 2), kit.toon({ color: 0xff6a3d, side: THREE.DoubleSide }));
   cloth.position.set(0.21, 1.36, 0);
+  cloth.material = cloth.material.clone();
+  cloth.userData.wave = { value: 0 };
+  cloth.material.onBeforeCompile = shader => {
+    shader.uniforms.wave = cloth.userData.wave;
+    shader.vertexShader = 'uniform float wave;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n transformed.z += 0.052 * uv.x * sin(wave - 7.0 * uv.x + uv.y);');
+  };
   cloth.userData.ink = true;
   grp.add(cloth);
   grp.userData.cloth = cloth;
@@ -1154,7 +1161,7 @@ function buildProp(kit, p, ctx) {
 /** Per-frame decoration: flags, streamers, copier sheets, the globe, fading ink. */
 export function animateArt(animated, dt, time, windTime = time) {
   for (const a of animated) {
-    if (a.kind === 'flag' && a.obj) a.obj.rotation.y = Math.sin(time * 2.1) * 0.35;
+    if (a.kind === 'flag' && a.obj) a.obj.userData.wave.value = time * 5;
     else if (a.kind === 'paperFan') {
       a.head.rotation.y = fanBearing(a.fan, windTime);
       a.blades.rotation.z = time * 20;

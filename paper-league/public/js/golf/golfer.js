@@ -6,6 +6,7 @@
  * the shoulders: θ < 0 is the backswing, 0 is address/impact, θ > 0 the
  * follow-through. Waiting poses drive shared capsule collisions.
  */
+import { GLTFLoader } from '/vendor/GLTFLoader.js';
 import * as THREE from '/vendor/three.module.js';
 
 /**
@@ -310,6 +311,49 @@ export class PaperGolfer {
     this.headTurnTarget = 0;
     this.yaw = 0;
     this.bodyTurn = 0;
+    const friends = ['pip-the-fox', 'hops-the-rabbit', 'bruno-the-bear', 'leap-the-frog', 'waddles-the-penguin', 'stilts-the-crane'];
+    this.loadFriend(friends[seed % friends.length]).catch(err => console.warn('Using paper golfer', err));
+  }
+
+  async loadFriend(slug) {
+    const { scene, animations } = await new GLTFLoader().loadAsync('/assets/blender/foldverse/' + slug + '.glb');
+    if (!this.root.parent) return;
+    scene.scale.setScalar(0.8);
+    const ink = new THREE.MeshBasicMaterial({ color: 0x222235, side: THREE.BackSide });
+    this.mats.push(ink);
+    const meshes = [];
+    scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+    for (const mesh of meshes) {
+      mesh.castShadow = true;
+      this.mats.push(mesh.material);
+      const hull = new THREE.Mesh(mesh.geometry, ink);
+      hull.scale.setScalar(1.055);
+      mesh.add(hull);
+    }
+    for (const child of this.body.children) child.visible = child === this.arms;
+    this.armMeshes.forEach(arm => { arm.visible = false; });
+    this.body.add(scene);
+    this.joints = ['ArmL','ArmR'].map(name => scene.getObjectByName(name));
+    this.mixer = new THREE.AnimationMixer(scene);
+    this.moves = Object.fromEntries(animations.map(clip => [clip.name, this.mixer.clipAction(clip)]));
+  }
+
+  // Same local -Y axis and 0.25 rest reach as Foldverse. Both paws share
+  // the rotating grip so all stationery clubs keep their strike point.
+  reachForHands(dt) {
+    const action = this.moves[this.hop ? 'move' : 'idle'];
+    if (this.action !== action) {
+      this.action?.fadeOut(0.1);
+      this.action = action.reset().fadeIn(0.1).play();
+    }
+    this.mixer.update(dt);
+    const down = new THREE.Vector3(0, -1, 0), dir = new THREE.Vector3();
+    this.joints.forEach((joint, i) => {
+      this.hands.localToWorld(dir.set(0, i ? -0.035 : 0.035, 0));
+      joint.parent.worldToLocal(dir).sub(joint.position);
+      joint.scale.y = THREE.MathUtils.clamp(dir.length() / 0.25, 0.55, 1.9);
+      joint.quaternion.setFromUnitVectors(down, dir.normalize());
+    });
   }
 
   setClub(id) {
@@ -513,6 +557,7 @@ export class PaperGolfer {
     } else {
       this.arms.rotation.set(-0.59, 0, this.theta);
     }
+    if (this.mixer) this.reachForHands(dt);
   }
 
   /** Swing angle in radians, plus body weight shift that follows it. */

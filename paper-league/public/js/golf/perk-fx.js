@@ -13,10 +13,15 @@ const ICONS = { 'double-overtime': '2×', 'paper-jam': '◎', 'everything-is-fin
 const COLORS = { 'double-overtime': 0xffd23f, 'paper-jam': 0x7fb6e8, 'everything-is-fine': 0xff6a3d };
 
 export class PerkPickup {
-  constructor(scene, { perkId, at }) {
+  constructor(scene, { perkId, at, burstOnly }) {
     this.scene = scene;
     this.group = new THREE.Group();
     this.group.position.set(at[0], at[1], at[2]);
+    if (burstOnly) {
+      scene.add(this.group);
+      this.claim(burstOnly === 'turf' ? [0x587e39, 0x87a85f, 0xb08a59] : undefined);
+      return;
+    }
     const color = COLORS[perkId] || 0xffd23f;
     // A chunky stationery token: a stamp/clip-like disc with an icon.
     const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -67,12 +72,12 @@ export class PerkPickup {
   }
 
   /** The claim: the token bursts into paper confetti. */
-  claim() {
+  claim(cols = [0xffd23f, 0xff6a3d, 0x7fb6e8, 0x6fb267, 0xfffdf6]) {
     if (this.burst) return;
-    this.token.visible = false;
-    this.ring.visible = false;
+    if (this.token) this.token.visible = false;
+    if (this.ring) this.ring.visible = false;
     const bits = [];
-    const cols = [0xffd23f, 0xff6a3d, 0x7fb6e8, 0x6fb267, 0xfffdf6];
+
     for (let i = 0; i < 28; i += 1) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.04), new THREE.MeshBasicMaterial({ color: cols[i % cols.length], side: THREE.DoubleSide }));
       const a = Math.random() * Math.PI * 2;
@@ -86,7 +91,7 @@ export class PerkPickup {
     if (!this.group.parent) return;
     this.scene.remove(this.group);
     this.group.traverse((o) => { if (o.isMesh || o.isLine) { o.geometry?.dispose?.(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m?.dispose?.()); } });
-    this.tex.dispose();
+    this.tex?.dispose();
   }
 }
 
@@ -215,14 +220,15 @@ export function simpleFire(scene, anchors = [], { reduced = false } = {}) {
 
 /** Small pooled paper sparks, visible only while their owner hits a fire shot. */
 export class BallFireTrail {
-  constructor(scene) {
+  constructor(scene, fire = true) {
     this.scene = scene;
-    this.geometry = new THREE.OctahedronGeometry(0.13);
+    this.fire = fire;
+    this.geometry = new THREE.OctahedronGeometry(fire ? 0.13 : 0.035);
     this.age = 0;
     this.cursor = 0;
     this.sparks = Array.from({ length: 10 }, (_, i) => {
       const material = new THREE.MeshBasicMaterial({
-        color: i % 3 ? 0xff7929 : 0xffd165, transparent: true, depthWrite: false,
+        color: fire ? (i % 3 ? 0xff7929 : 0xffd165) : 0xfff8da, transparent: true, depthWrite: false,
       });
       const mesh = new THREE.Mesh(this.geometry, material);
       scene.add(mesh);
@@ -236,7 +242,7 @@ export class BallFireTrail {
       if (spark.life <= 0) continue;
       spark.life -= dt;
       spark.mesh.visible = spark.life > 0;
-      spark.mesh.position.y += dt * 0.65;
+      if (this.fire) spark.mesh.position.y += dt * 0.65;
       spark.mesh.material.opacity = Math.max(0, spark.life / 0.32);
       spark.mesh.scale.setScalar(0.6 + spark.mesh.material.opacity);
     }

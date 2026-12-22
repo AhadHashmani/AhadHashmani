@@ -114,6 +114,7 @@ export class DeskGolfGame {
     this.perks = K.createPerks({ enabled: false, players: 1 });
 
     this.renderer = makeRenderer(canvas);
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
@@ -418,6 +419,7 @@ export class DeskGolfGame {
   _applyQuality() {
     const { pixelRatio, shadowSize } = GRAPHICS[this.settings.quality];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatio));
+    this.renderer.shadowMap.enabled = shadowSize > 0;
     this.sun.castShadow = shadowSize > 0;
     if (shadowSize && this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.map?.dispose();
@@ -1408,8 +1410,12 @@ export class DeskGolfGame {
     const club = clubById(a.spec.club);
     const mods = K.shotModifiers(this.perks, this.match.holeIndex, a.player);
     this.sim = createBall(b.p, { radius: b.radius, bounce: mods.bounce });
-    if (mods.fire && !this.settings.reducedMotion) this.ballFire ??= new BallFireTrail(this.scene);
-    this.sim.fire = mods.fire;
+    this.sim.fire = mods.fire || a.spec.power >= 1.3;
+    if (!this.settings.reducedMotion) {
+      if (this.sim.fire) this.ballFire ??= new BallFireTrail(this.scene);
+      else this.ballTrail ??= new BallFireTrail(this.scene, false);
+      if (club.id !== 'putter' && a.spec.power >= 0.9) this._paperBurst(b.p, 'turf');
+    }
     this.workers?.enableColliders();
     this.sim.shotId = a.spec.shotId;
     this.sim.player = a.player;
@@ -1421,6 +1427,12 @@ export class DeskGolfGame {
     const speed = (Math.hypot(...velocity) * 0.36).toFixed(1); // 10 cm per simulation unit
     this.hitStats[a.player] = `${speed} km/h launch · ${Math.round(a.spec.power * 100)}% input · ${Math.abs(deviation) < 0.5
       ? 'on line' : `${Math.abs(deviation).toFixed(1)}° ${deviation < 0 ? 'left' : 'right'}`}`;
+    if (club.id === 'putter' && !this.settings.reducedMotion) {
+      const roll = simulate(this.world, b.p, velocity.slice(), {
+        radius: b.radius, bounce: mods.bounce, bite: club.bite || 1, windTime: this.time,
+      });
+      this.sim.holeCam = roll.outcome?.type === 'holed';
+    }
     strike(this.sim, velocity, { bite: club.bite || 1, windTime: this.time });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
@@ -1488,6 +1500,11 @@ export class DeskGolfGame {
     if (outcome) this._onOutcome(outcome);
   }
 
+  _paperBurst(at, burstOnly) {
+    this.paperBurst?.dispose();
+    this.paperBurst = new PerkPickup(this.scene, { at, burstOnly });
+  }
+
   _onOutcome(o) {
     const sim = this.sim;
     if (!sim || this.outcome) return;
@@ -1510,6 +1527,7 @@ export class DeskGolfGame {
       const depth = cup?.depth || 0.3;
       b.drop = { from: [...b.p], to: [goal.x ?? b.p[0], (goal.y ?? b.p[1]) - depth + b.radius, goal.z ?? b.p[2]], t: 0 };
       this.audio.cup();
+      if (!this.settings.reducedMotion) this._paperBurst(b.p, 'confetti');
       beat = 1.8;
     } else if (o.type === 'rest') {
       b.lie = o.surface || this._surfaceUnder(b.p);
@@ -1766,6 +1784,8 @@ export class DeskGolfGame {
 
   _clearPerkFx() {
     this.perkFx?.dispose(); this.perkFx = null;
+    this.paperBurst?.dispose(); this.paperBurst = null;
+    this.ballTrail?.dispose(); this.ballTrail = null;
     this.ballFire?.dispose(); this.ballFire = null;
     if (this.fire) {
       try { this.fire.dispose(); } catch { /* gone */ }
@@ -1990,6 +2010,9 @@ export class DeskGolfGame {
     this._animateDoors(dt);
     this.workers?.update(dt, this.time, Boolean(this.strokeAnim || this.sim), this.balls, this.settings.reducedMotion);
     this._syncBalls(dt);
+    this.paperBurst?.update(dt, this.time);
+    if (this.paperBurst && !this.paperBurst.group.parent) this.paperBurst = null;
+    this.ballTrail?.update(dt, this.sim?.moving && !this.sim.fire && !this.settings.reducedMotion ? this.sim.p : null);
     this.ballFire?.update(dt, this.sim?.moving && this.sim.fire && !this.settings.reducedMotion ? this.sim.p : null);
     this._updateCamera(dt);
     if ((this.frameCount = (this.frameCount || 0) + 1) % 3 === 0) this._fadeOccluders();
@@ -2046,7 +2069,7 @@ export class DeskGolfGame {
     this.preview.at = this.time;
     const r = simulate(this.world, b.p, launchVelocity(club, this.aims[p], power, 0, { mult: mods.powerMult }), { record: true, every: putter ? 3 : 2, until: putter ? null : 'land', maxTime: putter ? 8 : 6, radius: mods.radius || b.radius, bounce: mods.bounce, bite: club.bite || 1, windTime });
     let pts = r.path || [];
-    if (putter && pts.length) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * 0.5)));
+    // Show the complete roll on the green, including any break.
     const arr = this.previewLine.geometry.attributes.position.array;
     const n = Math.min(400, pts.length);
     for (let i = 0; i < n; i += 1) { arr[i * 3] = pts[i][0]; arr[i * 3 + 1] = pts[i][1]; arr[i * 3 + 2] = pts[i][2]; }
@@ -2088,7 +2111,7 @@ export class DeskGolfGame {
       const r = b.radius || PHYS.ballRadius;
       const k = r / PHYS.ballRadius;
       mesh.grp.position.set(b.p[0], b.p[1], b.p[2]);
-      mesh.grp.scale.setScalar(k);
+      mesh.grp.scale.setScalar(k * 1.16);
 
       const gy = this.sim?.player === i && this.sim.moving ? groundHeight(this.world, b.p[0], b.p[2], b.p[1]) : b.p[1] - r;
       const hgt = Number.isFinite(gy) ? b.p[1] - r - gy : 0;
@@ -2186,6 +2209,11 @@ export class DeskGolfGame {
       c.tPos.set(mx - fx * d * 0.35, d * 0.85 + 4, mz - fz * d * 0.35);
       c.tLook.set(mx, 0, mz);
       rate = reduced ? 10 : 2.6;
+    } else if (c.mode === 'follow' && this.sim?.holeCam && this.hole.goal.type === 'cup') {
+      const { x, y = 0, z } = this.hole.goal;
+      c.tLook.set(x, y, z);
+      c.tPos.set(x + c.heading.x * 1.3, y + 0.88, z + c.heading.y * 1.3);
+      rate = 9;
     } else if (c.mode === 'follow' && this.sim) {
       const s = this.sim;
       const hs = Math.hypot(s.v[0], s.v[2]);
