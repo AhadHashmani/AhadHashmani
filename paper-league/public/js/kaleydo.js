@@ -315,7 +315,7 @@ export async function openKaleydo(id = null) {
   state.pending = sport;
   state.active = null;
   if (!state.bound) initKaleydo({ show: state.show });
-  state.show?.('kaleydo');
+  await state.show?.('kaleydo');
   paintTabs();
   setHeadline(sport);
   previewOrnament(sport);
