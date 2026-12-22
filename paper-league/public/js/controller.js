@@ -15,6 +15,7 @@ import { rotatePun } from './puns.js';
 import { ACHIEVEMENT_TOTAL, achievementPercent, achievementProgressText } from './achievements.js';
 
 const $ = (id) => document.getElementById(id);
+const setup = $('setup');
 const params = new URLSearchParams(location.search);
 const room = String(params.get('room') || '').toUpperCase().slice(0, 6);
 const TOKEN_KEY = 'paper-league-token';
@@ -87,6 +88,8 @@ function registerPhone() {
 }
 
 function renderParty() {
+  // A game can be selected while the phone is still choosing its input.
+  if (setup.open) return;
   const selected = partyState?.mode || 'lobby';
   const sport = SPORT_NAMES[partyState?.game || selected] || 'Arcade';
   const embedded = selected === 'golf' || selected === 'arcade';
@@ -100,6 +103,7 @@ function renderParty() {
       search.set('room', partyState.golfRoom);
       url = `/golf.html?${search}#${new URLSearchParams({ partySession })}`;
     } else {
+      search.set('auto', '1');
       search.set('partyName', pairedHandle || `Player ${slot + 1}`);
       search.set('sport', partyState.game);
       url = `/kaleydo/controller.html?${search}#${new URLSearchParams({ partySession })}`;
@@ -117,8 +121,10 @@ function renderParty() {
   $('party-game').textContent = waiting ? 'Party lobby' : sport;
   $('party-note').textContent = waiting
     ? 'Choose a game on the big screen. Keep this page open to play.'
-    : 'Tap Ready to pick up your controls.';
+    : 'Connecting your controls…';
   $('party-ready').hidden = waiting || ready;
+  // Native controls use this socket. Embedded pads acknowledge their own connection.
+  if (!waiting && !embedded && !ready) readyParty(true);
 }
 
 function setState(text, live) {
@@ -1085,7 +1091,6 @@ document.addEventListener('touchmove', (e) => {
 
 
 // Keep the relay seat while the player chooses a grip. Reconnects never reopen setup.
-const setup = $('setup');
 const joined = 'joined-room';
 let countdown;
 function finishSetup(input) {
@@ -1094,6 +1099,7 @@ function finishSetup(input) {
   store.setItem('player-input', input);
   setup.close();
   if (input === 'buttons') playWithButtons();
+  else if (partyState) renderParty();
 }
 function chooseButtons() {
   finishSetup('buttons');

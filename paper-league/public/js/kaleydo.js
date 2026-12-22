@@ -282,7 +282,7 @@ function opened(id, win) {
   paintTabs();
   setHeadline(id);
   hideSplash(0);
-  hint(`${nameOf(id)} is live. Click inside to play, or press ◀ ▶ and A. A phone joins from the QR.`);
+  hint(`${nameOf(id)} is live. Click inside to play, or press ◀ ▶ and A.`);
 }
 
 function chooseSport(id) {
@@ -392,7 +392,7 @@ function setHeadline(id) {
   const sub = $('kaleydo-sub');
   if (sub) {
     sub.textContent = sport
-      ? `${sport.note || 'Your phone is the controller'} · scan the QR to join.`
+      ? `${sport.note || 'Your phone is the controller'} · Lobby phones join automatically. Scan to add a phone.`
       : 'Pick a sport. Your phone is the controller.';
   }
   // Only a visible view owns the tab title; initKaleydo() also calls this.

@@ -64,7 +64,8 @@ function makeProjector(w, h) {
 }
 
 export class TennisGame {
-  constructor({ canvas, socket, room, avatar, rival, players = null, onEnd }) {
+  constructor({ canvas, socket, room, avatar, rival, players = null, phoneReady, onEnd }) {
+    this.phoneReady = phoneReady ?? (() => this.phoneLive());
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.socket = socket;
@@ -701,7 +702,7 @@ export class TennisGame {
       detail: m.games[0] === m.games[1] ? `games ${m.games[0]}–${m.games[1]}` : `games ${m.games[0]}–${m.games[1]}`,
       progress: clamp(m.rally / 12, 0, 1),
       hand: m.player.hand,
-      live: this.phoneLive(),
+      live: this.phoneReady(),
       shot: this.shotArmed || 'flat',
       tray: [...m.tray[0]],
       tokens: m.stats.tokens,
@@ -1898,7 +1899,7 @@ export class TennisGame {
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(253,246,231,0.62)';
     ctx.font = `700 11px "Baloo 2", ui-rounded, system-ui, sans-serif`;
-    ctx.fillText(this.phoneLive() ? 'PHONE' : 'KEYS', px + pillW - 14, py + 17);
+    ctx.fillText(this.phoneReady() ? 'PHONE' : 'KEYS', px + pillW - 14, py + 17);
     ctx.fillStyle = '#fdf6e7';
     ctx.font = `800 15px "Baloo 2", ui-rounded, system-ui, sans-serif`;
     ctx.fillText(m.player.hand === 'left' ? 'LEFT' : 'RIGHT', px + pillW - 14, py + 37);

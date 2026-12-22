@@ -859,6 +859,7 @@ function startGame() {
     socket: state.socket,
     room: state.room,
     players: roster,
+    phoneReady: () => state.phones.some((p) => p.slot === 0 && p.ready),
     avatar: roster[0]?.avatar || playerAvatar(),
     rival: state.rival,
     onEnd: (summary) => finishMatch(summary),
