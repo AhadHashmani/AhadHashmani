@@ -644,7 +644,7 @@
         <button class="kaleido-tab" role="tab" aria-selected="false" data-kaleydo-sport="baseball">Home Run Derby</button>
       </div>
       <aside class="kaleido-pad">
-        <img id="kaleydo-qr" alt="Scan to join with a phone" hidden />
+        <img id="kaleydo-qr" width="128" height="128" loading="lazy" alt="Scan to join with a phone" hidden />
         <span><b>Phone remote</b><br />same Wi-Fi · <a id="kaleydo-pad-link" href="/controller.html?kaleydo=1" target="_blank" rel="noreferrer">open</a></span>
       </aside>
     </div>
@@ -684,7 +684,7 @@
 </div>
 <div id="toast" class="toast"></div>
 
-<script src="/socket.io/socket.io.js"></script>
+<script defer src="/socket.io/socket.io.js"></script>
 <script type="module" src="/js/paper-showcase.js"></script>
 <script type="module" src="/js/main.js"></script>
 </body>

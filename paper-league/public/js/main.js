@@ -11,25 +11,26 @@ import { resetPaperMotion } from './paper-motion.js';
 import { FoldLoader, playFoldTransition } from './fold.js';
 import { startArt } from './hero.js';
 import { pun, nextPun, rotatePun } from './puns.js';
-import { TennisGame } from './tennis.js';
-import { FlightGame } from './flight.js';
-import { RaceGame } from './race.js';
-import { IslesGame } from './isles.js';
-import { HoopsGame } from './hoops.js';
-import { DeskGolfGame } from './desk-golf.js';
-import { DeskHockeyGame } from './desk-hockey.js';
-import { initKaleydo, openKaleydo, closeKaleydo, stopKaleydo } from './kaleydo.js';
-import { mountFriendCards } from './friend-cards.js';
-import { renderPartyPortraits } from './party-portraits.js';
 import { RIVAL_NAMES } from '/shared/rivals.js';
 import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
 import { achievementCountLabel, achievementPercent, achievementProgressText } from './achievements.js';
 
+let TennisGame;
+let FlightGame;
+let RaceGame;
+let IslesGame;
+let HoopsGame;
+let DeskGolfGame;
+let DeskHockeyGame;
+let kaleydo;
+
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'paper-league-token';
+let savedToken = null;
+try { savedToken = localStorage.getItem(TOKEN_KEY); } catch { /* session only */ }
 
 const state = {
-  token: localStorage.getItem(TOKEN_KEY) || null,
+  token: savedToken,
   profile: null,
   room: null,
   roomHostToken: null,
@@ -85,7 +86,7 @@ function displayView(view) {
   document.body.classList.toggle('kaleido-open', view === 'kaleydo');
   // The copied Kaleydo app stops when its frame leaves the screen: its audio and
   // clocks must not run behind the lobby. Its own view keeps the frame alive.
-  if (view !== 'kaleydo') stopKaleydo();
+  if (view !== 'kaleydo') kaleydo?.stopKaleydo();
   if (!playing) {
     stopAll();
     setPaused(false);
@@ -283,7 +284,7 @@ function setPresence(phones) {
         .map((p) => `P${(p.slot ?? 0) + 1}${p.handle ? ` ${p.handle}` : ''}${p.ready ? ' ✓' : ''}`)
         .join(' · ');
     }
-    renderPartyPortraits(el, state.phones);
+    if (state.phones.length) import('./party-portraits.js').then(({ renderPartyPortraits }) => renderPartyPortraits(el, state.phones));
   }
 
   // A shootout is a two-phone mode. Phones often join after the court is on
@@ -382,7 +383,7 @@ async function loadProfile() {
     state.profile = profile;
     return profile;
   } catch {
-    localStorage.removeItem(TOKEN_KEY);
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* session only */ }
     state.token = null;
     return null;
   }
@@ -613,7 +614,7 @@ async function submitAuth(kind) {
     });
     state.token = token;
     state.profile = profile;
-    localStorage.setItem(TOKEN_KEY, token);
+    try { localStorage.setItem(TOKEN_KEY, token); } catch { /* session only */ }
     renderAuth();
     registerScreen();
     toast(kind === 'register' ? `Welcome, ${profile.handle}.` : `Welcome back, ${profile.handle}.`);
@@ -624,7 +625,7 @@ async function submitAuth(kind) {
 
 function signOut() {
   api('/api/session', { method: 'DELETE', auth: true }).catch(() => {});
-  localStorage.removeItem(TOKEN_KEY);
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* session only */ }
   state.token = null;
   state.profile = null;
   state.draft = null;
@@ -662,6 +663,7 @@ async function playTennis() {
   // locker is the player on the court, in the result card and on the phone.
   // Kaleydo's own Rush build stays one click away as the arcade variant.
   resetPaperMotion();
+  TennisGame ??= (await import('./tennis.js')).TennisGame;
   await ensureRoom();
   await show('court');
   $('result').hidden = true;
@@ -669,12 +671,22 @@ async function playTennis() {
   startGame();
 }
 
-function playKaleydoTennis() {
+async function playArcade(game) {
   resetPaperMotion();
-  openKaleydo('tennis');
+  const module = await import('./kaleydo.js');
+  if (!kaleydo) {
+    kaleydo = module;
+    kaleydo.initKaleydo({
+      show, ensureRoom,
+      getParty: () => ({ room: state.room, hostToken: state.roomHostToken }),
+      onSport: (sport) => announceMode(sport ? 'arcade' : 'lobby', sport ? { game: sport } : {}),
+    });
+  }
+  kaleydo.openKaleydo(game);
 }
 
 async function playRace() {
+  RaceGame ??= (await import('./race.js')).RaceGame;
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
@@ -689,6 +701,7 @@ async function playRace() {
 }
 
 async function playFlight() {
+  FlightGame ??= (await import('./flight.js')).FlightGame;
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
@@ -704,6 +717,7 @@ async function playFlight() {
 
 async function playIsles() {
   resetPaperMotion();
+  IslesGame ??= (await import('./isles.js')).IslesGame;
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
@@ -731,6 +745,7 @@ async function golfRoom() {
 
 async function playGolf() {
   resetPaperMotion();
+  DeskGolfGame ??= (await import('./desk-golf.js')).DeskGolfGame;
   await ensureRoom();
   let meeting;
   try { meeting = await golfRoom(); } catch (error) { toast(`Could not open the Meeting Room: ${error.message}`); return; }
@@ -742,6 +757,7 @@ async function playGolf() {
 
 async function playHockey() {
   resetPaperMotion();
+  DeskHockeyGame ??= (await import('./desk-hockey.js')).DeskHockeyGame;
   await ensureRoom();
   await show('hockey');
   $('result').hidden = true;
@@ -751,6 +767,7 @@ async function playHockey() {
 
 async function playHoops() {
   resetPaperMotion();
+  HoopsGame ??= (await import('./hoops.js')).HoopsGame;
   await ensureRoom();
   const canvas = $('fold-canvas');
   $('fold').hidden = false;
@@ -1415,6 +1432,9 @@ function boot() {
       }
       return;
     }
+    // After the first launch Kaleydo owns its buttons and sport tabs.
+    const arcade = e.target.closest('[data-kaleydo-open]');
+    if (arcade && !kaleydo) return playArcade(arcade.dataset.kaleydoOpen);
     const play = e.target.closest('[data-play]');
     if (play) {
       if (play.dataset.play === 'flight') playFlight();
@@ -1423,7 +1443,7 @@ function boot() {
       else if (play.dataset.play === 'hoops') playHoops();
       else if (play.dataset.play === 'golf') playGolf();
       else if (play.dataset.play === 'hockey') playHockey();
-      else if (play.dataset.play === 'tennis-kaleydo') playKaleydoTennis();
+      else if (play.dataset.play === 'tennis-kaleydo') playArcade('tennis');
       else playTennis();
       return;
     }
@@ -1455,14 +1475,28 @@ function boot() {
   $('play-golf')?.addEventListener('click', playGolf);
   $('play-hockey')?.addEventListener('click', playHockey);
   $('open-locker').onclick = () => show('locker');
-  // The Kaleydo tiles and sport tabs live in kaleydo.js; it needs the shell's
-  // view switcher so "← Directory" can hand the screen back.
-  initKaleydo({
-    show, ensureRoom,
-    getParty: () => ({ room: state.room, hostToken: state.roomHostToken }),
-    onSport: (game) => announceMode(game ? 'arcade' : 'lobby', game ? { game } : {}),
+  // Leave the card canvases free for WebGL once the directory is in use.
+  const cards = document.querySelectorAll('.friend-art');
+  cards.forEach((card, i) => {
+    const poster = document.createElement('canvas');
+    paintAvatar(poster, { species: SPECIES[i % SPECIES.length].id, palette: i }, 0.4);
+    card.style.background = `center / cover url(${poster.toDataURL()})`;
   });
-  mountFriendCards();
+  const friends = new IntersectionObserver((entries) => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    friends.disconnect();
+    import('./friend-cards.js').then(({ mountFriendCards }) => {
+      cards.forEach(card => card.style.removeProperty('background'));
+      mountFriendCards();
+    });
+  });
+  const watchCards = () => {
+    window.removeEventListener('scroll', watchCards);
+    document.removeEventListener('focusin', watchCards);
+    cards.forEach(card => friends.observe(card));
+  };
+  window.addEventListener('scroll', watchCards, { passive: true });
+  document.addEventListener('focusin', watchCards);
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');
   $('back-lobby').onclick = () => { stopAll(); show('lobby'); };
@@ -1471,7 +1505,7 @@ function boot() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('view-kaleydo').hidden) {
       e.preventDefault();
-      closeKaleydo();
+      kaleydo?.closeKaleydo();
       return;
     }
     if (e.key !== 'Escape' && e.key.toLowerCase() !== 'p') return;
