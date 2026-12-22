@@ -139,6 +139,18 @@ const tmpZ = new THREE.Vector3();
 const tmpM = new THREE.Matrix4();
 
 export class Rig {
+  private rippleStart = -Infinity;
+  private ripple = { value: new THREE.Vector3(0, 0, 2) };
+
+  contact(pos: { x: number; y: number; z: number }) {
+    const point = this.racket.worldToLocal(new THREE.Vector3(pos.x, pos.y, pos.z));
+    const x = point.x / 0.133, y = (point.y - RACKET_SWEET - 0.03) / (0.133 * 1.27);
+    const radius = Math.max(1, Math.hypot(x, y));
+    this.rippleStart = performance.now();
+    this.ripple.value.set(x / radius, y / radius, 0);
+    return { x, y };
+  }
+
   private gripZero: THREE.Quaternion | null = null;
   private gripTurn = new THREE.Quaternion();
   private gripTarget = new THREE.Quaternion();
@@ -339,6 +351,23 @@ export class Rig {
     frame.userData.outlineScale = 0.6;
     const str = mesh(G.strings, strings, this.racket, [1, 1.27, 1], [0, RACKET_SWEET + 0.03, 0]);
     str.userData.noOutline = true;
+    if (this.sport === 'tennis') {
+      const wave = new THREE.ShaderMaterial({
+        uniforms: { impact: this.ripple },
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        vertexShader: `varying vec2 face;
+          void main(){ face = uv * 2.0 - 1.0;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+            gl_Position.z -= 0.00001 * gl_Position.w; }`,
+        fragmentShader: `uniform vec3 impact; varying vec2 face;
+          void main(){ float ring = abs(distance(face,impact.xy) - impact.z);
+            gl_FragColor = vec4(1.,1.,1., (1.-smoothstep(.02,.16,ring)) * (1.-impact.z*.5)); }`,
+      });
+      this.materials.push(wave);
+      const ring = new THREE.Mesh(G.strings, wave);
+      str.add(ring);
+      ring.onBeforeRender = () => { this.ripple.value.z = Math.min(2, (performance.now() - this.rippleStart) / 140); };
+    }
     this.racketHead = [throat, frame, str];
 
     // feet + legs

@@ -429,6 +429,11 @@ export class App {
     this.pendingEvents = [];
     this.match = new Match(cfg);
     this.match.onEvent = (e) => this.event(e);
+    this.impactFrames = 0;
+    this.match.racketContact = (player, pos) => {
+      if (!this.localArcade()) return;
+      return this.stage.current?.rigs[this.match!.players.indexOf(player)]?.contact(pos);
+    };
     this.fanShots = 0;
     this.fanSad = false;
     this.lastFanAt = this.realT;
@@ -618,6 +623,10 @@ export class App {
     return sec;
   }
 
+  private impactFrames = 0;
+  private impactDir = new THREE.Vector3();
+  private streak = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+
   private event(e: MatchEvent) {
     const m = this.match!;
     // Foldverse paper reactions: the winner gets confetti, a perfect strike
@@ -675,6 +684,16 @@ export class App {
     }
     for (const w of [this.stage.current, this.stage.next]) w?.onEvent(e);
     this.onMatchEvent(e);
+    if (e.type === 'hit' && e.offset !== undefined) {
+      const clean = e.offset <= 0.3;
+      this.impactFrames = 2;
+      const v = m.ball.seg;
+      this.impactDir.set(v.vx, v.vy, v.vz).normalize();
+      this.streak.visible = clean;
+      const pid = this.input.seats[e.p.slot]?.pid;
+      const label = clean ? 'CLEAN' : e.offset >= 0.9 ? 'FRAME' : 'OK';
+      if (pid) this.link.toPad(pid, { type: 'fx', fx: 'hit', label, power: e.power, detail: String(e.offset) });
+    }
   }
 
   // ---------------------------------------------------------------- loop
@@ -1846,7 +1865,25 @@ export class App {
         rigs[i]?.followGrip(r && wall - r.t < 400 ? r : null);
       }
     }
-    this.stage.render(split ? [this.rig.cam, this.rig2.cam] : this.rig.cam);
+    const world = this.stage.current;
+    const cameras = split ? [this.rig.cam, this.rig2.cam] : this.rig.cam;
+    if (world && this.impactFrames > 0 && this.localArcade()) {
+      const mesh = world.ball;
+      const scale = mesh.scale.clone(), rotation = mesh.quaternion.clone();
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.impactDir);
+      mesh.scale.multiply(new THREE.Vector3(0.8, 0.8, 1.55));
+      if (this.streak.visible) {
+        this.streak.position.copy(mesh.position).addScaledVector(this.impactDir, -0.23);
+        this.streak.scale.set(0.022, 0.022, 0.23);
+        this.streak.quaternion.copy(mesh.quaternion);
+        world.scene.add(this.streak);
+      }
+      this.stage.render(cameras);
+      this.streak.removeFromParent();
+      mesh.scale.copy(scale);
+      mesh.quaternion.copy(rotation);
+      this.impactFrames--;
+    } else this.stage.render(cameras);
     this.onFrame(realDt);
     // record for instant replays (not the demo: the match's clock stands still then)
     if (!this.attract && !demo) {

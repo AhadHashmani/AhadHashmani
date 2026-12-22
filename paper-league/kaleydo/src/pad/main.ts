@@ -657,7 +657,27 @@ root.addEventListener('focusout', () => requestAnimationFrame(() => (root.scroll
 // ------------------------------------------------------------------ state
 
 const playerAudio = new PadAudio();
-soundToggle(header, () => playerAudio.unlock());
+let contactAudio: AudioContext | undefined;
+function contactFeedback(label: string, speed: number, offset: number) {
+  tvLine.textContent = label;
+  showToast(label, 900);
+  haptic(label === 'CLEAN' ? 1 : label === 'FRAME' ? 0.3 : 0.5);
+  if (label === 'FRAME') window.setTimeout(() => haptic(0.3), 85);
+  const ctx = contactAudio;
+  if (!soundOn() || !ctx) return;
+  const tone = ctx.createOscillator(), gain = ctx.createGain();
+  const t = ctx.currentTime;
+  tone.frequency.value = 240 + 220 * speed - 150 * offset;
+  gain.gain.setValueAtTime((0.05 + 0.12 * speed) * (1 - 0.6 * offset), t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+  tone.connect(gain).connect(ctx.destination);
+  tone.start(t);
+  tone.stop(t + 0.1);
+}
+soundToggle(header, () => {
+  playerAudio.unlock();
+  if (window.AudioContext) (contactAudio ??= new AudioContext()).resume();
+});
 const audio = new Proxy(playerAudio, {
   get(target, key) {
     const value = Reflect.get(target, key);
@@ -1027,6 +1047,10 @@ function onMessage(m: ServerToPad) {
       showBowlStats();
       break;
     case 'fx': {
+      if (m.fx === 'hit' && (m.label === 'CLEAN' || m.label === 'OK' || m.label === 'FRAME')) {
+        contactFeedback(m.label, m.power ?? 0.5, Number(m.detail) || 0);
+        break;
+      }
       if (sport === 'duel') {
         duelFx(m);
         break;

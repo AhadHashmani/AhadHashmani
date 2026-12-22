@@ -62,6 +62,7 @@ export type PointReason = 'ace' | 'winner' | 'out' | 'net' | 'double' | 'unretur
 export type MatchEvent =
   | {
       type: 'hit';
+      offset?: number;
       p: TPlayer;
       power: number;
       spin: number;
@@ -203,6 +204,8 @@ export class Match {
   rally = 0;
   second = false;
   onEvent: (e: MatchEvent) => void = () => {};
+  // Optional input from the local display, absent in network games and simulations.
+  racketContact?: (player: TPlayer, pos: V3) => { x: number; y: number } | undefined;
   /** seconds of hit-stop requested by the last big hit */
   hitstop = 0;
   /** 0..1 crowd energy */
@@ -1539,6 +1542,16 @@ export class Match {
     }
     if (this.cfg.rush) this.setHeat(heatAfter(this.heat, { serve: sw.serve, perfect }));
 
+    const face = p.human ? this.racketContact?.(p, contact) : undefined;
+    const offset = face && Math.min(1, Math.hypot(face.x, face.y));
+    if (face && offset !== undefined) {
+      const pace = 1 - 0.25 * offset;
+      const yaw = Math.max(-1, Math.min(1, face.x)) * Math.PI / 45;
+      const { vx, vz } = seg;
+      seg.vx = pace * (vx * Math.cos(yaw) - vz * Math.sin(yaw));
+      seg.vy *= pace;
+      seg.vz = pace * (vx * Math.sin(yaw) + vz * Math.cos(yaw));
+    }
     if (kind === 'wobbly') seg.wob = 0.14;
     // a floater: whoever meets it can smash it
     const apexY = seg.vy > 0 ? segApexY(seg) : seg.py;
@@ -1565,10 +1578,11 @@ export class Match {
     const big = power > 0.82 || kind === 'smash' || perfect;
     // a freeze-frame is punctuation: only for smashes and a player's perfect shot
     // (on every strong hit it read as stutter)
-    this.hitstop = kind === 'smash' ? (p.human ? (perfect ? 0.2 : 0.13) : 0.08) : rocket ? 0.07 : perfect && p.human ? 0.045 : 0;
+    this.hitstop = offset !== undefined ? (offset <= 0.3 ? 0.05 : 0.025) : kind === 'smash' ? (p.human ? (perfect ? 0.2 : 0.13) : 0.08) : rocket ? 0.07 : perfect && p.human ? 0.045 : 0;
     this.excitement = Math.min(1, this.excitement + 0.04 + this.rally * 0.01 + (big ? 0.08 : 0));
     this.onEvent({
       type: 'hit',
+      offset,
       p,
       power,
       spin,
