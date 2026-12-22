@@ -717,7 +717,7 @@ if (rec) {
 let slot = -1;
 let mode: PadMode = 'wait';
 let motionOK = false;
-let motionSeen = false;
+let firstMotion: (() => void) | undefined;
 let seq = 0;
 let joined = false;
 /** which game the TV's fx lines are about (they can arrive while on 'watch') */
@@ -1680,7 +1680,7 @@ function onMotion(e: DeviceMotionEvent) {
   rec?.motion(e, now);
   const m = front.motionEvent(rawMotion(e, now, rawBuf));
   if (!m) return;
-  motionSeen = true;
+  firstMotion?.();
   liftCheck(now, m);
   const inBowl = mode === 'bowl';
   if (inBowl) {
@@ -1715,7 +1715,15 @@ function requestMotion(): Promise<boolean> {
   const start = () => {
     window.addEventListener('devicemotion', onMotion);
     window.addEventListener('deviceorientation', onOrient);
-    return new Promise<boolean>((resolve) => setTimeout(() => resolve(motionSeen), 1200));
+    // Offer swipe while a slow sensor warms up, but accept its first valid sample later.
+    return new Promise<boolean>((resolve) => {
+      const fallback = window.setTimeout(() => setMotionReady(false), 1200);
+      firstMotion = () => {
+        firstMotion = undefined;
+        clearTimeout(fallback);
+        resolve(true);
+      };
+    });
   };
   if (typeof DME.requestPermission === 'function') {
     // Must be invoked synchronously inside the tap handler.
@@ -2403,21 +2411,22 @@ joinBtn.addEventListener('click', () => {
   nameLabel.textContent = prefs.name || 'Player';
   setMode('wait', 'Connecting…', '');
   link.connect();
-  motion.then((ok) => {
-    motionOK = ok;
-    if (!ok) showToast(window.isSecureContext ? 'No motion sensor: swipe to swing' : 'Motion needs https', 2200);
-    setMode(mode);
-    if (link.status === 'online') {
-      link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });
-    }
-    cancelAnimationFrame(liveRaf);
-    liveRaf = 0;
-    wakeLive();
-    startOriStream();
-    if (ok && !store.get('trained')) trainStart();
-  });
+  motion.then(setMotionReady);
 });
 
+function setMotionReady(ok: boolean) {
+  motionOK = ok;
+  if (!ok) showToast(window.isSecureContext ? 'No motion sensor: swipe to swing' : 'Motion needs https', 2200);
+  setMode(mode);
+  if (link.status === 'online') {
+    link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });
+  }
+  cancelAnimationFrame(liveRaf);
+  liveRaf = 0;
+  wakeLive();
+  startOriStream();
+  if (ok && !store.get('trained') && !PING_MODES.has(mode)) trainStart();
+}
 recenterBtn.addEventListener('click', () => {
   if (orient.calibrate()) {
     audio.select();
