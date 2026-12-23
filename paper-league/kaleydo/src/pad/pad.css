@@ -2955,3 +2955,17 @@ section {
   color: var(--print);
 }
 .phone-shell .remote :is(.phint, .sbtn span, .how, .tips) { color: var(--muted-print); opacity: 1; }
+
+.phone-shell .join :is(.join-note, .tagline, .seg-btn) { font-size: 18px; }
+.phone-shell .join .name-input { font-size: 22px; }
+.phone-shell .join .join-btn { font-size: 24px; }
+.phone-shell .motion-retry {
+  flex: none;
+  margin: 6px 0;
+  border: 2px solid var(--print);
+  border-radius: var(--corner);
+  background: var(--tangerine);
+  color: #252639;
+  font-size: 20px;
+  font-weight: 700;
+}

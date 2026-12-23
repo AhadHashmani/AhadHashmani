@@ -247,7 +247,7 @@ async function openRoom() {
     const { code, hostToken } = meeting;
     try { sessionStorage.setItem('paper:party', JSON.stringify(meeting)); } catch { /* a new room per load */ }
     $('room-code').textContent = code;
-    const origin = `${location.origin}`;
+    const origin = window.isSecureContext ? location.origin : '';
     const pairing = await api(`/api/pairing?room=${encodeURIComponent(code)}&origin=${encodeURIComponent(origin)}`);
     state.room = code;
     state.roomHostToken = hostToken;

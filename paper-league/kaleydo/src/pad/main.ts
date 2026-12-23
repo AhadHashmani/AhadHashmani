@@ -572,10 +572,14 @@ const panels: Record<PadMode, HTMLElement> = {
 const flash = h('div', { class: 'flash' });
 const toast = h('div', { class: 'toast' });
 const shell = h('div', { class: 'shell' }, menuPanel, playPanel, servePanel, waitPanel, skipPanel, demoPanel, bowlPanel, swordPanel, bowPanel, netBar);
+const needsMotionTap = () => typeof (window.DeviceMotionEvent as { requestPermission?: unknown } | undefined)?.requestPermission === 'function';
+const motionRetry = h('button', { class: 'motion-retry' }, 'Enable motion');
+motionRetry.hidden = true;
 const remoteScreen = h(
   'section',
   { class: 'remote' },
   header,
+  motionRetry,
   shell,
   flash,
   toast,
@@ -1728,7 +1732,11 @@ function requestMotion(): Promise<boolean> {
   if (typeof DME.requestPermission === 'function') {
     // Must be invoked synchronously inside the tap handler.
     return DME.requestPermission()
-      .then((res) => (res === 'granted' ? start() : false))
+      .then((res) => {
+        if (res === 'granted') return start();
+        showToast('Allow motion in browser settings, then retry', 3000);
+        return false;
+      })
       .catch(() => false);
   }
   return start();
@@ -2397,13 +2405,15 @@ document.addEventListener('visibilitychange', () => {
   wakeLive();
 });
 
-joinBtn.addEventListener('click', () => {
+joinBtn.addEventListener('click', (event) => {
   nameInput.blur();
   window.scrollTo(0, 0);
   prefs.name = nameInput.value.trim().slice(0, 12);
   store.set('name', prefs.name);
   audio.unlock();
-  const motion = requestMotion();
+  // Embedded remotes can join automatically, but iOS permissions need a real tap.
+  const motion = !event.isTrusted && needsMotionTap()
+    ? Promise.resolve(false) : requestMotion();
   void keepAwake();
   joined = true;
   root.dataset.screen = 'remote';
@@ -2414,9 +2424,18 @@ joinBtn.addEventListener('click', () => {
   motion.then(setMotionReady);
 });
 
+motionRetry.addEventListener('click', () => {
+  motionRetry.disabled = true;
+  motionRetry.textContent = 'Checking motion…';
+  requestMotion().then(setMotionReady);
+});
+
 function setMotionReady(ok: boolean) {
+  motionRetry.disabled = false;
+  motionRetry.hidden = ok || !window.isSecureContext || !window.DeviceMotionEvent;
+  motionRetry.textContent = 'Enable motion';
   motionOK = ok;
-  if (!ok) showToast(window.isSecureContext ? 'No motion sensor: swipe to swing' : 'Motion needs https', 2200);
+  if (!ok && motionRetry.hidden) showToast(window.isSecureContext ? 'Swipe to play' : 'Scan the HTTPS QR code for motion', 2600);
   setMode(mode);
   if (link.status === 'online') {
     link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });

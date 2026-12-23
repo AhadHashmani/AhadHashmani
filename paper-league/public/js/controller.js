@@ -326,6 +326,7 @@ function onMotion(e) {
     gx: ig?.x ?? null, gy: ig?.y ?? null, gz: ig?.z ?? null,
   });
   fused = m && m.q ? { q: [m.q[0], m.q[1], m.q[2], m.q[3]], w: { x: m.rx, y: m.ry, z: m.rz } } : null;
+  if (!sensorEvents && m && rr && (Number.isFinite(rr.alpha) || Number.isFinite(rr.beta) || Number.isFinite(rr.gamma))) sensorEvents++;
   const a = e.accelerationIncludingGravity || e.acceleration;
   const r = e.rotationRate;
   if (!a && !r) return;
@@ -428,28 +429,24 @@ function playWithButtons() {
 }
 
 async function enableSensors() {
+  const note = $(setup.open ? 'setup-error' : 'gate-note');
+  note.textContent = '';
   if (!window.isSecureContext) {
-    showDiag('Not a secure page', 'Motion sensors are blocked on http://. Open the https:// link from the QR code.');
-    return;
+    note.textContent = 'Motion needs HTTPS. Scan the new QR code on the big screen or use buttons.';
+    return false;
   }
   try {
-    // iOS gates motion behind a user gesture, and the prompt only resolves
-    // inside the gesture's own task, so this must be called directly from click.
-    if (typeof DeviceOrientationEvent !== 'undefined'
-        && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const answer = await DeviceOrientationEvent.requestPermission();
-      if (answer !== 'granted') {
-        showDiag('Motion was denied', 'On iOS: Settings → Apps → Safari → Motion & Orientation Access.');
-        return;
-      }
-    }
-    if (typeof DeviceMotionEvent !== 'undefined'
-        && typeof DeviceMotionEvent.requestPermission === 'function') {
-      try { await DeviceMotionEvent.requestPermission(); } catch { /* optional */ }
+    // Both permission requests must start in the tap, before the first await.
+    const results = await Promise.all([window.DeviceMotionEvent, window.DeviceOrientationEvent]
+      .filter(sensor => typeof sensor?.requestPermission === 'function')
+      .map(sensor => sensor.requestPermission()));
+    if (results.some(result => result !== 'granted')) {
+      note.textContent = 'Motion is blocked. Allow motion for this site in your browser settings, then try again.';
+      return false;
     }
   } catch {
-    showDiag('Motion was denied', 'Allow motion access for this page and reload.');
-    return;
+    note.textContent = 'Open this page in Safari or Chrome and tap Enable motion again.';
+    return false;
   }
 
   window.addEventListener('deviceorientation', onOrientation, true);
@@ -472,6 +469,7 @@ async function enableSensors() {
         : 'This browser may block motion. Chrome: ⋮ → Settings → Site settings → Motion sensors.',
     );
   }, 2600);
+  return true;
 }
 
 let wake;
@@ -1011,11 +1009,25 @@ $('auth-form').addEventListener('submit', async (e) => {
 
 /* ── boot ───────────────────────────────────────────────────────────────── */
 
-$('enable').addEventListener('click', enableSensors);
+$('enable').onclick = enableSensors;
 $('enable-buttons').addEventListener('click', playWithButtons);
 if (!window.isSecureContext) {
-  $('enable').textContent = 'Needs HTTPS';
-  $('gate-note').textContent = 'This page is on http:// — motion sensors are blocked. Scan the QR again.';
+  const message = 'Motion needs HTTPS. Scan the new QR code on the big screen or use buttons.';
+  $('gate-note').textContent = $('setup-error').textContent = message;
+  for (const id of ['enable', 'grant']) $(id).hidden = true;
+  if (room) fetch(`/api/pairing?room=${encodeURIComponent(room)}`).then(r => r.json()).then(({ url }) => {
+    if (!url?.startsWith('https://')) return;
+    $('permission').querySelector('p').textContent = $('gate-copy').textContent =
+      'Open the secure controller to use motion, or stay here to use buttons.';
+    $('gate-note').textContent = $('setup-error').textContent = '';
+    for (const id of ['enable', 'grant']) {
+      const button = $(id);
+      button.hidden = false;
+      button.textContent = 'Open secure controller';
+      button.onclick = () => location.assign(url);
+    }
+  }).catch(() => {});
+
 }
 
 /* ── calibration ────────────────────────────────────────────────────────── */
@@ -1086,7 +1098,7 @@ loadProfile().then((profile) => {
 });
 
 document.addEventListener('touchmove', (e) => {
-  if (!document.body.classList.contains('party-locker')) e.preventDefault();
+  if (!setup.open && !document.body.classList.contains('party-locker')) e.preventDefault();
 }, { passive: false });
 
 
@@ -1120,11 +1132,9 @@ $('identity').onsubmit = event => {
   $('permission').hidden = false;
 };
 $('grant').onclick = async () => {
-  await enableSensors();
-  if (!streaming) {
-    $('setup-error').textContent = 'Allow motion access on a secure connection or choose buttons.';
-    return;
-  }
+  if (!(await enableSensors()) || !setup.open) return;
+  $('seconds').textContent = '10';
+  $('progress').value = 0;
   $('permission').hidden = true;
   $('grip').hidden = false;
   let left = 10;
@@ -1134,17 +1144,28 @@ $('grant').onclick = async () => {
     if (!left) {
       clearInterval(countdown);
       if (sensorEvents) { calibrate(); finishSetup('motion'); }
-      else $('seconds').parentElement.textContent = 'No motion detected. Try buttons.';
+      else {
+        $('grip').hidden = true;
+        $('permission').hidden = false;
+        $('setup-error').textContent = 'No motion detected. Check your browser’s motion settings and try again, or use buttons.';
+      }
     }
   }, 1000);
 };
 if (room && store.getItem(joined) === room) {
-  if (store.getItem('player-input') === 'motion' && !window.DeviceOrientationEvent?.requestPermission) enableSensors();
-  else playWithButtons();
+  if (store.getItem('player-input') !== 'motion') playWithButtons();
+  else if (window.DeviceMotionEvent?.requestPermission || window.DeviceOrientationEvent?.requestPermission || !window.isSecureContext) {
+    $('identity').hidden = true;
+    $('permission').hidden = false;
+    setup.showModal();
+  } else enableSensors();
 } else if (room && !token) {
   $('nickname').value = guest.name || '';
   for (const look of ATHLETE_LOOKS) $('friend').add(new Option(look.label, look.id));
   $('friend').value = guest.species;
   $('dominant').value = hand;
   setup.showModal();
+  const preview = () => paintLookThumb($('friend-preview'), { ...guest, species: $('friend').value, look: $('friend').value });
+  $('friend').onchange = preview;
+  preview();
 }

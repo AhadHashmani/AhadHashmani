@@ -409,7 +409,7 @@ async function loadPad() {
   state.qrTried = true;
   try {
     const room = state.getParty?.()?.room;
-    const search = new URLSearchParams({ origin: location.origin, ...(room ? { room } : {}) });
+    const search = new URLSearchParams({ origin: window.isSecureContext ? location.origin : '', ...(room ? { room } : {}) });
     const res = await fetch(`/api/kaleydo/pad?${search}`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`pad ${res.status}`);
     const data = await res.json();
