@@ -44,6 +44,49 @@ let lastEmit = 0;
 let lastPulse = 0;
 let sensorEvents = 0;
 let rawEvents = 0;
+let listening = false;
+let lastSample = -Infinity;
+let steadySince = 0;
+let gripReference = 0;
+
+function sampleReceived() {
+  const now = performance.now();
+  if (!sensorEvents) updateInput(true);
+  sensorEvents++;
+  if (!$('grip').hidden && setup.open) {
+    const tilt = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
+    const rate = motion?.r;
+    if (now - lastSample > 300 || !steadySince || Math.abs(tilt - gripReference) > 0.06 ||
+        (rate && Math.hypot(rate.x, rate.y, rate.z) > 16)) {
+      steadySince = now;
+      gripReference = tilt;
+    }
+  }
+  lastSample = now;
+}
+
+function updateInput(live) {
+  $('input-status').textContent = live ? 'Motion' : listening ? 'Waiting…' : 'Touch';
+  $('input-status').dataset.live = String(live);
+  $('center-grip').hidden = !live;
+  $('switch-input').textContent = listening ? 'Use touch' : 'Enable motion';
+  if (mode === 'hoops') $('rail-note').textContent = live
+    ? 'Raise your phone, then flick when the meter turns green.'
+    : 'Hold Shoot, slide to aim, then lift your thumb.';
+  if (mode === 'lobby') $('rail-note').textContent = live ? 'Tilt to test your grip. Tap Center to reset.' : 'Drag the ball to test your controls.';
+}
+
+function stopSensors() {
+  window.removeEventListener('deviceorientation', onOrientation, true);
+  window.removeEventListener('deviceorientationabsolute', onOrientation, true);
+  window.removeEventListener('devicemotion', onMotion, true);
+  listening = false;
+  latest = motion = fused = orientationSource = null;
+  sensorEvents = lastTilt = steadySince = 0;
+  lastSample = -Infinity;
+  $('marker').style.left = '50%';
+  updateInput(false);
+}
 let orientationSource = null;
 let lastTilt = 0;
 let calOffset = Number(store.getItem('player-grip')) || 0;
@@ -306,7 +349,7 @@ function onOrientation(e) {
   else if (orientationSource === null) orientationSource = e.type;
   if (e.type !== orientationSource) return;
 
-  sensorEvents += 1;
+
   // Fusion gets the real readings (null stays null: a missing axis is not a level phone).
   front.orientEvent({ t: performance.now(), alpha: e.alpha, beta: e.beta, gamma: e.gamma });
   latest = {
@@ -314,6 +357,7 @@ function onOrientation(e) {
     beta: e.beta || 0,
     gamma: e.gamma || 0,
   };
+  sampleReceived();
   flush();
 }
 
@@ -326,7 +370,6 @@ function onMotion(e) {
     gx: ig?.x ?? null, gy: ig?.y ?? null, gz: ig?.z ?? null,
   });
   fused = m && m.q ? { q: [m.q[0], m.q[1], m.q[2], m.q[3]], w: { x: m.rx, y: m.ry, z: m.rz } } : null;
-  if (!sensorEvents && m && rr && (Number.isFinite(rr.alpha) || Number.isFinite(rr.beta) || Number.isFinite(rr.gamma))) sensorEvents++;
   const a = e.accelerationIncludingGravity || e.acceleration;
   const r = e.rotationRate;
   if (!a && !r) return;
@@ -338,11 +381,16 @@ function onMotion(e) {
     // mistaken for a snap.
     hasGravity: Boolean(e.accelerationIncludingGravity),
   };
+  if (m && rr && (Number.isFinite(rr.alpha) || Number.isFinite(rr.beta) || Number.isFinite(rr.gamma))) sampleReceived();
   flush();
 }
 
 function flush() {
-  if (!streaming || (partySession && (!partyState?.ready || !$('party-pad').hidden))) return;
+  if (mode === 'lobby' && sensorEvents && !setup.open) {
+    const axis = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
+    $('marker').style.left = `${50 + 38 * Math.max(-1, Math.min(1, axis - calOffset))}%`;
+  }
+  if (mode === 'lobby' || setup.open || !streaming || (partySession && (!partyState?.ready || !$('party-pad').hidden))) return;
   const now = performance.now();
   const swing = (mode === 'tennis' || mode === 'golf') && motion?.r &&
     Math.max(Math.abs(motion.r.x), Math.abs(motion.r.y), Math.abs(motion.r.z)) > 90;
@@ -363,7 +411,7 @@ function flush() {
     islesPitch += (targetPitch - islesPitch) * 0.2;
   }
   const packet = {
-    ...(latest || {}), ...(motion || {}), hand, cal: calOffset, t: now,
+    ...(latest || {}), ...(motion || {}), hand, cal: sensorEvents ? calOffset : 0, t: now,
     // The shot the player armed on the phone, and how twitchy they want the
     // gyro to be. The screen applies both; the phone stays a sensor.
     shot: shot === 'auto' ? null : shot,
@@ -395,9 +443,9 @@ function flush() {
   const raw = sensorEvents || dragTilt === null
     ? tiltFromSample({ a: motion?.a, gamma: latest?.gamma })
     : dragTilt;
-  const tilt = Math.max(-1, Math.min(1, raw - calOffset));
+  const tilt = Math.max(-1, Math.min(1, raw - (sensorEvents ? calOffset : 0)));
   lastTilt += (tilt - lastTilt) * 0.2;
-  $('marker').style.left = `${50 + lastTilt * 42}%`;
+  if (!hoopsHold && sensorEvents) $('marker').style.left = `${50 + lastTilt * 38}%`;
   if (mode === 'isles') {
     const dot = $('isle-dot');
     if (dot) {
@@ -414,6 +462,7 @@ function flush() {
 }
 
 function playWithButtons() {
+  stopSensors();
   // Phones without a working gyro still get the full button path: SWING sends
   // the same button-A command the screen already understands, and the rail
   // emits the drag tilt on the same motion channel as a real gyro.
@@ -449,6 +498,8 @@ async function enableSensors() {
     return false;
   }
 
+  listening = true;
+  updateInput(false);
   window.addEventListener('deviceorientation', onOrientation, true);
   window.addEventListener('deviceorientationabsolute', onOrientation, true);
   window.addEventListener('devicemotion', onMotion, true);
@@ -461,7 +512,7 @@ async function enableSensors() {
   requestWakeLock();
 
   setTimeout(() => {
-    if (sensorEvents > 0) return;
+    if (!listening || sensorEvents > 0) return;
     showDiag(
       rawEvents > 0 ? 'Sensors report nothing' : 'No sensor data yet',
       rawEvents > 0
@@ -515,6 +566,7 @@ $('swing')?.addEventListener('pointermove', (e) => {
   const now = performance.now();
   if (now - hoopsMoveAt < 50) return;
   hoopsMoveAt = now;
+  $('marker').style.left = `${50 + hoopsAim(e) * 38}%`;
   socket.emit('command', { type: 'hoops-tap', phase: 'move', aim: hoopsAim(e), slot });
 });
 for (const type of ['pointerup', 'pointercancel']) {
@@ -522,6 +574,7 @@ for (const type of ['pointerup', 'pointercancel']) {
     if (mode !== 'hoops' || !hoopsHold) return;
     socket.emit('command', { type: 'hoops-tap', phase: 'up', aim: hoopsAim(e), slot });
     hoopsHold = null;
+    $('marker').style.left = `${50 + lastTilt * 38}%`;
     buzz('tap');
   });
 }
@@ -599,7 +652,7 @@ function setMode(next) {
   const shots = document.querySelector('.shots-card');
   const pad = document.querySelector('.pad');
   const rail = document.querySelector('.rail-card');
-  if (shots) shots.hidden = isles || lobby || hoops || golf || hockey;
+  if (shots) shots.hidden = mode !== 'tennis';
   // Golf keeps the big SWING button as a putt fallback. Air hockey is
   // tilt-only, so its pad goes away and only pause/reset remain.
   if (pad) pad.hidden = isles || lobby || hockey;
@@ -612,7 +665,9 @@ function setMode(next) {
   if ($('use')) $('use').hidden = isles || hoops || golf || hockey;
   if ($('enable-buttons')) $('enable-buttons').hidden = false;
   // Golf and hockey keep the tilt rail; it is the aim/mallet axis.
-  if (rail) rail.hidden = isles || lobby || hoops;
+  if (rail) rail.hidden = isles;
+  document.body.dataset.game = mode;
+  updateInput(sensorEvents > 0);
   // The auth form is the way a guest signs in; keep it in the lobby, hide it
   // while a one-screen game is using its height.
   if ($('auth-form')) $('auth-form').hidden = fullScreen || Boolean(profileCache);
@@ -1065,17 +1120,22 @@ $('rail').addEventListener('pointerdown', (e) => {
     dragTilt = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
     if (Math.abs(ev.clientX - startX) > 8) moved = true;
     // In button-only mode this is the only way the screen learns the aim.
-    if (streaming && !sensorEvents) flush();
+    if (!sensorEvents) {
+      $('marker').style.left = `${50 + dragTilt * 38}%`;
+      if (streaming && mode !== 'lobby') flush();
+    }
   };
   if (!sensorEvents) apply(e);
   const move = (ev) => apply(ev);
   const up = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    if (!moved) calibrate();
+    window.removeEventListener('pointercancel', up);
+    if (!moved && sensorEvents) calibrate();
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
 });
 
 const authPage = $('auth-page');
@@ -1098,7 +1158,7 @@ loadProfile().then((profile) => {
 });
 
 document.addEventListener('touchmove', (e) => {
-  if (!setup.open && !document.body.classList.contains('party-locker')) e.preventDefault();
+  if (e.target.closest('.rail,.pad,.isle-pad')) e.preventDefault();
 }, { passive: false });
 
 
@@ -1133,25 +1193,53 @@ $('identity').onsubmit = event => {
 };
 $('grant').onclick = async () => {
   if (!(await enableSensors()) || !setup.open) return;
-  $('seconds').textContent = '10';
-  $('progress').value = 0;
   $('permission').hidden = true;
   $('grip').hidden = false;
-  let left = 10;
+  $('progress').value = steadySince = 0;
+  const start = performance.now();
   countdown = setInterval(() => {
-    $('seconds').textContent = String(--left);
-    $('progress').value = 10 - left;
-    if (!left) {
+    const now = performance.now();
+    const fresh = now - lastSample < 300;
+    const held = fresh && steadySince ? now - steadySince : 0;
+    $('seconds').textContent = fresh ? 'Hold still…' : 'Finding motion…';
+    $('progress').value = held / 15;
+    if (held >= 1500) {
+      calibrate();
+      finishSetup('motion');
+    } else if (now - start > 10000) {
       clearInterval(countdown);
-      if (sensorEvents) { calibrate(); finishSetup('motion'); }
-      else {
-        $('grip').hidden = true;
-        $('permission').hidden = false;
-        $('setup-error').textContent = 'No motion detected. Check your browser’s motion settings and try again, or use buttons.';
-      }
+      stopSensors();
+      $('grip').hidden = true;
+      $('permission').hidden = false;
+      $('setup-error').textContent = fresh ? 'Keep the phone still for a moment and retry.' : 'No motion detected. Check browser permissions or use buttons.';
     }
-  }, 1000);
+  }, 100);
 };
+
+$('center-grip').onclick = () => {
+  calibrate();
+  $('input-status').textContent = 'Centered';
+  setTimeout(() => updateInput(sensorEvents > 0), 950);
+};
+$('switch-input').onclick = async () => {
+  const note = $('input-note');
+  note.hidden = true;
+  if (listening) {
+    playWithButtons();
+    store.setItem('player-input', 'buttons');
+  } else if (await enableSensors()) {
+    store.setItem('player-input', 'motion');
+  } else {
+    note.textContent = $('gate-note').textContent;
+    note.hidden = false;
+  }
+};
+setInterval(() => {
+  if (!listening || !sensorEvents || document.hidden || performance.now() - lastSample < 2400) return;
+  sensorEvents = 0;
+  latest = motion = fused = orientationSource = null;
+  updateInput(false);
+}, 1000);
 if (room && store.getItem(joined) === room) {
   if (store.getItem('player-input') !== 'motion') playWithButtons();
   else if (window.DeviceMotionEvent?.requestPermission || window.DeviceOrientationEvent?.requestPermission || !window.isSecureContext) {

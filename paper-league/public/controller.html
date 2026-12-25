@@ -467,6 +467,56 @@
 .phone-shell .pill { border-left:6px solid var(--seat); }
 .phone-shell .swing small { color:#252639; }
 .phone-shell .ghost { background:var(--stock); }
+/* The phone doubles as a level, including while waiting in the lobby. */
+.phone-shell #play { gap:10px; }
+.phone-shell #play .pun, .phone-shell .player-card .who-more, .phone-shell .player-card .line { display:none; }
+.phone-shell[data-game=lobby] .player-card .who-more { display:inline-block; }
+.phone-shell .player-card { display:flex; align-items:center; gap:14px; padding:12px; }
+.phone-shell .player-card .handle { font-size:24px; }
+.phone-shell .player-card .tag, .phone-shell .pill { font-size:13px; }
+.phone-shell .brand { font-size:17px; }
+.phone-shell #party-status { padding:18px; }
+.phone-shell .rail-card { padding:14px; gap:12px; min-height:200px; max-height:38dvh; }
+.phone-shell .rail-label { font-size:16px; line-height:1.35; color:var(--print); }
+.phone-shell .rail {
+  min-height:84px; background-color:#fceaca;
+  background-image:linear-gradient(90deg,transparent 49.6%,#427873 49.6% 50.4%,transparent 50.4%),
+    repeating-linear-gradient(90deg,#29243b12 0 1px,transparent 1px 10%),
+    repeating-linear-gradient(0deg,#29243b0c 0 1px,transparent 1px 24px),
+    linear-gradient(150deg,#fff6de,#ffdbb9);
+}
+.phone-shell .rail .edge { font-size:16px; color:#382637; opacity:1; }
+.phone-shell .marker {
+  width:48px; height:48px; margin:-24px; clip-path:none; border-radius:50%;
+  background:radial-gradient(circle at 36% 28%,#fff8de 0 9%,#ffac69 10%,#ff6935 56%,#bd411c 58%);
+  border:3px solid #29243b; box-shadow:0 6px 0 #29243b25;
+}
+[data-game=hoops] .marker { overflow:hidden; transform:rotate(-26deg); background:linear-gradient(90deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(0deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(150deg,#ffab4b 36%,#ff7135 36% 70%,#da4826 70%); }
+[data-game=hoops] .marker::before, [data-game=hoops] .marker::after { content:''; position:absolute; inset:0 69% 0 -25%; border:3px solid #372034; border-radius:50%; }
+[data-game=hoops] .marker::after { inset:0 -25% 0 69%; }
+.phone-shell #controls { padding:10px 14px; }
+.phone-shell #controls::after { display:none; }
+.phone-shell #auth-page { order:7; color:var(--muted-print); font-size:15px; margin:4px 0 16px; }
+.phone-shell #auth-form input { min-width:0; font-size:16px; }
+.phone-shell .input-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.phone-shell .input-tools button { flex:1; border:2px solid var(--print); border-radius:14px; font:800 16px var(--sans); background:var(--stock); color:var(--print); }
+.phone-shell #input-status { font:800 16px var(--sans); }
+.phone-shell #input-status::before { content:''; display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--tangerine); margin-right:7px; }
+.phone-shell #input-status[data-live=true]::before { background:#249765; }
+.phone-shell .swing { min-height:96px !important; }
+.phone-shell .swing small { font-size:15px; text-transform:none; letter-spacing:0; }
+.phone-shell .ghost, .phone-shell .shots button { font-size:15px; }
+.phone-shell #play { touch-action:pan-y; }
+.phone-shell :is(.rail,.pad,.isle-pad) { touch-action:none; }
+.phone-shell #auth-form { order:5; }
+.phone-shell #auth-error { order:6; }
+.phone-shell:not([data-game=lobby]) :is(#auth-form,#auth-error,#auth-page,.player-card) { display:none; }
+.phone-shell[data-game=hoops] .rail-card { max-height:48dvh; }
+.phone-shell #grip progress { height:20px; accent-color:var(--seat); }
+@media(max-height:640px) {
+  .phone-shell .rail-card { min-height:166px; padding:8px; gap:6px; }
+  .phone-shell #play { gap:6px; }
+}
 </style>
 </head>
 <body class="phone-shell">
@@ -494,9 +544,9 @@
   </section>
   <section id="grip" hidden>
     <small>○ ○ ● &nbsp; Grip · 3 of 3</small>
-    <h2>Hold still for <span id="seconds">10</span>s</h2>
-    <p>Face the screen. Hold the phone upright in your playing hand with your thumb on the screen.</p>
-    <progress id="progress" max="10" value="0"></progress>
+    <h2><span id="seconds">Finding motion…</span></h2>
+    <p>Face the big screen and hold your phone still in your playing hand.</p>
+    <progress id="progress" max="100" value="0"></progress>
     <button class="btn ghost" id="skip-motion">Use buttons</button>
   </section>
 </dialog>
@@ -551,6 +601,14 @@
 
   <p class="pun" id="pun">Crease to meet you.</p>
 
+  <section class="sheet" id="controls">
+    <div class="input-tools">
+      <span id="input-status" role="status">Touch</span>
+      <button id="center-grip" hidden>Center</button>
+      <button id="switch-input">Use motion</button>
+    </div>
+    <p id="input-note" role="status" hidden></p>
+  </section>
   <section class="sheet rail-card">
     <div class="rail" id="rail">
       <span class="edge l">L</span>
