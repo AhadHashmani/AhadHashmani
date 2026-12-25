@@ -24,6 +24,7 @@ export interface Look {
   girth: number;
   /** a tennis character (arcade): this player's own paper animal (GLB slug) and its size, whatever the sport's default */
   friend?: string;
+  locker?: boolean;
   friendScale?: number;
 }
 

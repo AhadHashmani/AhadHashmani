@@ -6,7 +6,7 @@
  * refresh keeps you signed in.
  */
 import { PALETTES, SPECIES, drawAvatar, idlePose } from './avatar.js';
-import { isPlaceholderName } from '../shared/athlete-looks.js';
+import { isPlaceholderName, lookCard, FRIEND_SLUGS } from '../shared/athlete-looks.js';
 import { resetPaperMotion } from './paper-motion.js';
 import { FoldLoader, playFoldTransition } from './fold.js';
 import { startArt } from './hero.js';
@@ -636,6 +636,19 @@ function signOut() {
 
 /* ── match ──────────────────────────────────────────────────────────────── */
 
+function lockerPlayer(slot, member) {
+  // Phones can connect to an embedded game in a different order from the lobby.
+  const phone = state.phones.find(p => member ? p.member === member : p.slot === slot);
+  if (member && !phone) return;
+  const avatar = phone?.avatar ?? (slot === 0 ? state.profile?.avatar ?? defaultAvatar() : null);
+  if (!avatar) return;
+  const card = lookCard(avatar);
+  return {
+    friend: FRIEND_SLUGS[card.id], color: PALETTES[card.palette]?.accent,
+    hand: card.hand, name: phone?.handle || avatar.name || state.profile?.handle,
+  };
+}
+
 function playerAvatar() {
   const phone = state.phones.find((p) => p.avatar);
   if (phone?.avatar) {
@@ -677,7 +690,7 @@ async function playArcade(game) {
   if (!kaleydo) {
     kaleydo = module;
     kaleydo.initKaleydo({
-      show, ensureRoom,
+      show, ensureRoom, lockerPlayer,
       getParty: () => ({ room: state.room, hostToken: state.roomHostToken }),
       onSport: (sport) => announceMode(sport ? 'arcade' : 'lobby', sport ? { game: sport } : {}),
     });
@@ -1029,7 +1042,7 @@ function startGolf(meeting) {
   stopGolf();
   try {
     state.golf = new DeskGolfGame({
-      canvas: $('golf-canvas'),
+      canvas: $('golf-canvas'), lockerPlayer,
       socket: state.socket,
       avatar: playerAvatar(),
       onEnd: (summary) => finishGolf(summary),

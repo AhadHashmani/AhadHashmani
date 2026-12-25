@@ -225,6 +225,7 @@ function onFrameLoad() {
     .then((win) => {
       if (token !== state.bootToken) return;
       state.win = win;
+      win.paperLockerPlayer = state.lockerPlayer;
       state.ready = true;
       // The lobby click that opened this view is the user gesture: try to
       // start the app's audio now, and skip its title screen entirely.
@@ -432,13 +433,13 @@ async function loadPad() {
 
 /* ── wiring ────────────────────────────────────────────────────────────── */
 
-export function initKaleydo({ show, ensureRoom, getParty, onSport } = {}) {
+export function initKaleydo({ show, ensureRoom, getParty, onSport, lockerPlayer } = {}) {
   if (state.bound) {
     if (typeof show === 'function') state.show = show;
     return;
   }
   state.show = typeof show === 'function' ? show : () => {};
-  Object.assign(state, { ensureRoom, getParty, onSport });
+  Object.assign(state, { ensureRoom, getParty, onSport, lockerPlayer });
   state.frame = $('kaleydo-frame');
   state.bound = true;
   state.frame?.addEventListener('load', onFrameLoad);

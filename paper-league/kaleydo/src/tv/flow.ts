@@ -1587,6 +1587,7 @@ export class Flow {
     const theirs: CharId = S.tennisOpp === 'random' ? this.rng.pick(others) : S.tennisOpp;
     const dress = (spec: PlayerSpec, id: CharId) => {
       if (!COURT.arcade) return spec;
+      if (spec.look.locker) return { ...spec, char: id };
       const c = charDef(id);
       return { ...spec, char: id, look: { ...spec.look, friend: c.slug, friendScale: c.size } };
     };

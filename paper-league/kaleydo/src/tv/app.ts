@@ -63,6 +63,14 @@ import { NET_VERSION, isNetMsg, type NetEnd, type NetStart } from '../shared/net
 import { NetHost } from './net/host';
 import { GuestStream, shadowMatch } from './net/guest';
 
+declare global {
+  interface Window {
+    paperLockerPlayer?: (slot: number, member?: string) => {
+      friend: string; color: string; hand: string; name?: string;
+    } | undefined;
+  }
+}
+
 export class App {
   renderer: THREE.WebGLRenderer;
   stage: Stage;
@@ -453,8 +461,15 @@ export class App {
   /** Human player spec helper. */
   humanSpec(slot: number, team: 0 | 1): PlayerSpec {
     const seat = this.input.seats[slot];
-    const color = seat?.color ?? '#ff5a6e';
+    const player = this.link.role === 'local' && typeof window !== 'undefined'
+      ? window.paperLockerPlayer?.(slot, seat?.local ? undefined : seat?.pid ?? undefined) : undefined;
+    const color = player?.color ?? seat?.color ?? '#ff5a6e';
     const look: Look = playerLook(color, hashStr(seat?.pid ?? `local${slot}`));
+    if (player) {
+      look.friend = player.friend;
+      look.shirt = color;
+      look.locker = true;
+    }
     if (seat?.look) {
       const L = seat.look;
       if (L.hair) look.hair = L.hair as Look['hair'];
@@ -464,9 +479,9 @@ export class App {
     }
     return {
       team,
-      name: seat?.name ?? `Player ${slot + 1}`,
+      name: player?.name || seat?.name || `Player ${slot + 1}`,
       look,
-      handed: seat?.handed === 'L' ? -1 : 1,
+      handed: player ? (player.hand === 'left' ? -1 : 1) : seat?.handed === 'L' ? -1 : 1,
       ctrl: { kind: 'human', slot, ai: AI_LEVELS.auto },
     };
   }

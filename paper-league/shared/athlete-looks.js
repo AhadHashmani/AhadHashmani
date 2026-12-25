@@ -127,6 +127,12 @@ export function printedName(avatar = {}, fallback = 'PAPER') {
   return shirtName(source, fallback);
 }
 
+// The same locker key resolves to the same rig in every 3D sport.
+export const FRIEND_SLUGS = Object.freeze({
+  crane: 'stilts-the-crane', fox: 'pip-the-fox', frog: 'leap-the-frog',
+  rabbit: 'hops-the-rabbit', moth: 'luma-the-moth', tortoise: 'moss-the-tortoise',
+});
+
 export const LOOK_IDS = ATHLETE_LOOKS.map((look) => look.id);
 export const HEAD_SHAPES = ['crest', 'wedge', 'wide', 'round', 'square'];
 export const HEAD_FOLDS = ['crest', 'brush', 'smooth', 'tuft', 'wings', 'shell'];

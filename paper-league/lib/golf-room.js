@@ -164,6 +164,7 @@ export class GolfRooms {
       running: r.running,
       seats: r.seats.filter(Boolean).map((s) => ({
         seat: s.seat, name: s.name, key: s.key, preset: s.preset, look: s.look, ready: s.ready,
+        ...(s.partyId ? { member: s.partyId } : {}),
         connected: s.connected, input: s.input, benched: s.benched, departedAt: s.departedAt,
         overdue: Boolean(!s.connected && s.departedAt && this.now() - s.departedAt > RECONNECT_GRACE_MS),
       })),

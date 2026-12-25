@@ -13,7 +13,7 @@
 import { GLTFLoader } from '/vendor/GLTFLoader.js';
 import * as THREE from '/vendor/three.module.js';
 import { HOOPS, STATIONS } from '/shared/hoops.js';
-import { lookCard } from '/shared/athlete-looks.js';
+import { lookCard, FRIEND_SLUGS } from '/shared/athlete-looks.js';
 import { paletteOf } from './avatar.js';
 
 const INK = 0x2a2b3d;
@@ -323,10 +323,6 @@ function jerseyTexture(card, pal) {
   });
 }
 
-const friends = {
-  crane: 'stilts-the-crane', fox: 'pip-the-fox', bear: 'bruno-the-bear',
-  rabbit: 'hops-the-rabbit', frog: 'leap-the-frog', penguin: 'waddles-the-penguin',
-};
 const down = new THREE.Vector3(0, -1, 0);
 
 class Athlete {
@@ -341,13 +337,17 @@ class Athlete {
   }
 
   async loadFriend() {
-    const slug = friends[this.card.id] || friends.crane;
+    const slug = FRIEND_SLUGS[this.card.id];
     const { scene, animations } = await new GLTFLoader().loadAsync('/assets/blender/foldverse/' + slug + '.glb');
     if (!this.group.parent) return;
     scene.scale.setScalar(1.55);
     scene.traverse(o => {
       if (!o.isMesh) return;
       o.castShadow = true;
+      if (/^(Chest|Arm[LR]Sleeve)$/.test(o.name)) {
+        o.material = o.material.clone();
+        o.material.color.set(paletteOf(this.card.palette).accent);
+      }
       o.material.emissive?.copy(o.material.color).multiplyScalar(0.18);
     });
     const arms = ['ArmL', 'ArmR'].map(name => scene.getObjectByName(name));

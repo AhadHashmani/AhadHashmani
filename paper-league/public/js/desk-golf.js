@@ -83,10 +83,11 @@ function crumpledBall(radius, seed) {
 }
 
 export class DeskGolfGame {
-  constructor({ canvas, socket, avatar, onEnd, onExit, room, hostToken }) {
+  constructor({ canvas, socket, avatar, lockerPlayer, onEnd, onExit, room, hostToken }) {
     this.canvas = canvas;
     this.socket = socket;
     this.avatar = avatar;
+    this.lockerPlayer = lockerPlayer;
     this.onEnd = onEnd;
     this.onExit = onExit;
     this.roomCode = room || null;
@@ -213,7 +214,7 @@ export class DeskGolfGame {
     this.golfers = party.map((p, i) => {
       const look = SEAT_LOOKS[p.look % SEAT_LOOKS.length];
       const pal = { color: look.color, accent: look.accent, pattern: look.pattern, label: `P${p.slot + 1}`, name: p.name };
-      const g = new PaperGolfer({ kit: this.kit, palette: pal, seed: 5 + i * 17, shape: presetById(p.preset).shape });
+      const g = new PaperGolfer({ player: this.lockerPlayer?.(p.slot, p.member), kit: this.kit, palette: pal, seed: 5 + i * 17, shape: presetById(p.preset).shape });
       this.scene.add(g.root);
       return g;
     });
@@ -541,7 +542,7 @@ export class DeskGolfGame {
   /* ── lifecycle ─────────────────────────────────────────────────────────── */
 
   _partyFromSeats(seats) {
-    return seats.slice(0, MAX_SEATS).map((s) => ({ seat: s.local ? null : s.seat, localId: s.local ? s.seat : null, slot: s.slot, name: s.name, key: s.key || null, preset: s.preset || 'new-hire', look: s.look ?? s.slot, source: s.local ? 'local' : 'phone' }));
+    return seats.slice(0, MAX_SEATS).map((s) => ({ member: s.member, seat: s.local ? null : s.seat, localId: s.local ? s.seat : null, slot: s.slot, name: s.name, key: s.key || null, preset: s.preset || 'new-hire', look: s.look ?? s.slot, source: s.local ? 'local' : 'phone' }));
   }
 
   /** Start a round with everyone ready (phones) plus golfers on this screen. */

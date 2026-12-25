@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { LOOK_IDS, FRIEND_SLUGS } from '../shared/athlete-looks.js';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -34,7 +35,10 @@ test('five Foldverse friends, one per Kaleydo sport', () => {
 });
 
 test('every friend GLB is a paper animal with all four clips', () => {
-  for (const slug of SLUGS) {
+  assert.deepEqual(Object.keys(FRIEND_SLUGS).sort(), [...LOOK_IDS].sort());
+  assert.equal(new Set(Object.values(FRIEND_SLUGS)).size, LOOK_IDS.length);
+  for (const slug of new Set([...SLUGS, ...Object.values(FRIEND_SLUGS)])) {
+    assert.ok(app.includes(`slug: '${slug}'`));
     const glb = readFileSync(new URL(`../public/assets/blender/foldverse/${slug}.glb`, here));
     assert.equal(glb.toString('utf8', 0, 4), 'glTF');
     const length = glb.readUInt32LE(12);

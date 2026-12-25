@@ -11,6 +11,7 @@
  * the phones, which need a secure context). A broadcast is then just an
  * iteration, and it works identically across both transports.
  */
+import { lookById } from '../shared/athlete-looks.js';
 import * as accounts from './accounts.js';
 import { randomToken } from '../shared/golf-protocol.js';
 import { KALEYDO_SPORTS } from '../shared/kaleydo.js';
@@ -81,7 +82,7 @@ function presenceFor(room) {
     .map((s) => ({
       slot: s.data.slot,
       handle: s.data.account?.handle || null,
-      avatar: s.data.account?.avatar || null,
+      avatar: s.data.account?.avatar || s.data.guestAvatar || null,
       member: s.data.member?.id,
       ready: Boolean(s.data.member?.ready),
       connected: true,
@@ -184,6 +185,11 @@ export function attachRelay(io) {
       }
       if (socket.data.registration !== registration || !sockets.has(socket)) return;
       socket.data.account = account;
+      const choice = role === 'phone' && lookById(payload.avatar?.species);
+      socket.data.guestAvatar = choice ? {
+        species: choice.id, palette: choice.palette, hand: payload.hand === 'left' ? 'left' : 'right',
+        name: typeof payload.name === 'string' ? payload.name.trim().slice(0, 16) : '',
+      } : null;
 
       socket.emit('registered', {
         role,

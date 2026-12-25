@@ -79,6 +79,8 @@ export const FOLDVERSE_FRIENDS: Record<FoldverseSport, FoldverseFriend> = {
 
 /** Extra friends that are not a sport's default (tennis characters): slug → friend. */
 export const EXTRA_FRIENDS: FoldverseFriend[] = [
+  { slug: 'luma-the-moth', name: 'Luma the Moth', animal: 'moth', quips: ['Luma plays under the lights.'] },
+  { slug: 'moss-the-tortoise', name: 'Moss the Tortoise', animal: 'tortoise', quips: ['Moss takes the long way home.'] },
   { slug: 'leap-the-frog', name: 'Leap the Frog', animal: 'frog', quips: ['Leap the Frog: why wait for the bounce?', 'The frog takes everything out of the air.'] },
 ];
 
@@ -205,6 +207,7 @@ export function equipFoldverse(rig: Rig, sport: FoldverseSport = 'tennis') {
           let mat = mesh.material as THREE.MeshStandardMaterial;
           if (mat?.isMeshStandardMaterial) {
             mesh.material = mat = mat.clone();
+            if (rig.look.locker && /^(Chest|Arm[LR]Sleeve)$/.test(mesh.name)) mat.color.set(rig.look.shirt);
             mat.emissive.copy(mat.color).multiplyScalar(0.18);
           }
         }

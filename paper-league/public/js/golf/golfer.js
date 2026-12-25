@@ -121,7 +121,7 @@ export class PaperGolfer {
    * palette: { color, accent, pattern, label ('P3'), name }
    * shape (from the preset): { ears, tie, hat, tail, stripes } — silhouettes only, never stats.
    */
-  constructor({ kit, palette, seed = 3, detail = 3, shape = { tie: 'crooked' } }) {
+  constructor({ player, kit, palette, seed = 3, detail = 3, shape = { tie: 'crooked' } }) {
     this.palette = palette;
     this.shape = shape;
     this.root = new THREE.Group();
@@ -312,10 +312,10 @@ export class PaperGolfer {
     this.yaw = 0;
     this.bodyTurn = 0;
     const friends = ['pip-the-fox', 'hops-the-rabbit', 'bruno-the-bear', 'leap-the-frog', 'waddles-the-penguin', 'stilts-the-crane'];
-    this.loadFriend(friends[seed % friends.length]).catch(err => console.warn('Using paper golfer', err));
+    this.loadFriend(player?.friend || friends[seed % friends.length], player?.color).catch(err => console.warn('Using paper golfer', err));
   }
 
-  async loadFriend(slug) {
+  async loadFriend(slug, color) {
     const { scene, animations } = await new GLTFLoader().loadAsync('/assets/blender/foldverse/' + slug + '.glb');
     if (!this.root.parent) return;
     scene.scale.setScalar(0.8);
@@ -325,6 +325,10 @@ export class PaperGolfer {
     scene.traverse(o => { if (o.isMesh) meshes.push(o); });
     for (const mesh of meshes) {
       mesh.castShadow = true;
+      if (color && /^(Chest|Arm[LR]Sleeve)$/.test(mesh.name)) {
+        mesh.material = mesh.material.clone();
+        mesh.material.color.set(color);
+      }
       this.mats.push(mesh.material);
       const hull = new THREE.Mesh(mesh.geometry, ink);
       hull.scale.setScalar(1.055);

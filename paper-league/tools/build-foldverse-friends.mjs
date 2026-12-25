@@ -15,6 +15,9 @@
  * them with a plain AnimationMixer.
  */
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -258,6 +261,74 @@ function joint(parent, name, x = 0, y = 0, z = 0) {
 
 /* ── the friends' bodies ──────────────────────────────────────────────── */
 
+// Rebuild the two additional locker friends with Forma 0.4.6 on PATH:
+// node tools/build-foldverse-friends.mjs --locker
+const lockerFriends = [
+  { slug: 'luma-the-moth', animal: 'moth', name: 'Luma the Moth', sport: 'tennis',
+    main: '#a383df', shade: '#583c98', belly: '#fff3ca', ink: '#221735', gear: '#ef8859', accent: '#ffc855' },
+  { slug: 'moss-the-tortoise', animal: 'tortoise', name: 'Moss the Tortoise', sport: 'golf',
+    main: '#96c862', shade: '#285f55', belly: '#ffe1a4', ink: '#212936', gear: '#407781', accent: '#ffae47' },
+];
+
+function formaPart(recipe) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'league-'));
+  try {
+    const file = path.join(dir, 'part.obj');
+    execFileSync('forma', ['eval', '--strict', '--out', file], { input: recipe });
+    const mesh = new OBJLoader().parse(fs.readFileSync(file, 'utf8')).children[0];
+    mesh.geometry.computeVertexNormals();
+    return mesh.geometry;
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+}
+
+function lockerDetails(animal, body, head, mats) {
+  const part = (parent, name, geo, mat, xyz, scale = [1, 1, 1]) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = name;
+    mesh.position.set(...xyz);
+    mesh.scale.set(...scale);
+    parent.add(mesh);
+    return mesh;
+  };
+  const jewel = formaPart('box(1,1,1) | bevel(all,.26)');
+  if (animal === 'moth') {
+    const wing = formaPart('extrude2d([(0,0),(.12,.19),(.36,.3),(.42,.27),(.37,.08),(.24,-.04)],-.014,.014) | bevel(all,.005)');
+    const inset = formaPart('extrude2d([(0,0),(.21,.18),(.29,.19),(.22,.06)],-.005,.005)');
+    for (const side of [-1,1]) {
+      const fan = joint(body, side < 0 ? 'FanL' : 'FanR', side * .04,.055,-.14);
+      fan.rotation.y = side * .34;
+      fan.scale.x = side;
+      part(fan, 'Forewing', wing, mats.shade, [0,0,0]);
+      part(fan, 'Hindwing', wing, mats.gear, [0,.025,.004],[.79,-.83,1]);
+      for (const face of [-1,1]) {
+        part(fan, 'Streak', inset, mats.belly, [.055,.02,face*.016]);
+        part(fan, 'Spot', jewel, mats.accent, [.295,.108,face*.019],[.067,.069,.012]).rotation.z = .7;
+        part(fan, 'Moon', jewel, mats.belly, [.225,-.084,face*.021],[.065,.08,.014]).rotation.z = .4;
+      }
+      part(head,'Feeler',jewel,mats.ink,[side*.112,.214,0],[.021,.185,.022]).rotation.z = -side*.5;
+      part(head,'Lantern',jewel,mats.accent,[side*.158,.297,0],[.063,.076,.063]).rotation.z = -.5*side;
+    }
+    part(body,'Sash',jewel,mats.gear,[0,.03,.174],[.055,.325,.023]).rotation.z = -.63;
+  } else {
+    const dome = formaPart('revolve([(0,0),(.26,0),(.24,.066),(.16,.135),(.087,.166),(0,.17)],segs=10)');
+    const tile = formaPart('cyl(1,1,segs=6) | bevel(all,.095)');
+    part(body,'Rim',dome,mats.belly,[0,.045,-.075],[1,1.08,1]).rotation.y = Math.PI;
+    part(body,'Shell',dome,mats.shade,[0,.045,-.102],[.96,1.02,1]).rotation.y = Math.PI;
+    part(body,'Crown',tile,mats.gear,[0,.045,-.286],[.086,.09,.025]);
+    for (let i=0;i<6;i++) {
+      const a = (i+.5)*Math.PI/3, x = Math.cos(a), y = Math.sin(a);
+      const plate = part(body,'Scute'+i,tile,i%2 ? mats.main : mats.gear,[x*.144,.045+y*.144,-.247],[.078,.078,.026]);
+      plate.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(-x*.6,-y*.6,1).normalize());
+    }
+    part(head,'Knot',jewel,mats.gear,[.142,.123,-.082],[.064,.062,.071]);
+    part(head,'Ribbon',jewel,mats.gear,[.189,.079,-.127],[.052,.157,.034]).rotation.z = .68;
+    part(head,'Band',jewel,mats.gear,[0,.13,0],[.34,.047,.315]);
+    part(body,'Badge',jewel,mats.accent,[0,.08,.18],[.076,.076,.021]).rotation.z = Math.PI/4;
+  }
+}
+
 function buildFriend(friend) {
   const mats = kit(friend);
   const root = new THREE.Group();
@@ -297,7 +368,9 @@ function buildFriend(friend) {
   }
 
   // ── the animal's own folded extras ────────────────────────────────────
-  if (friend.animal === 'fox') {
+  if (friend.animal === 'moth' || friend.animal === 'tortoise') {
+    lockerDetails(friend.animal, body, head, mats);
+  } else if (friend.animal === 'fox') {
     for (const s of [-1, 1]) {
       const side = s < 0 ? 'L' : 'R';
       fold(head, `Ear${side}`, 0.1, 0.24, [s * 0.11, 0.22, -0.02], mats.main, [0, 0, s * -0.22]);
@@ -473,7 +546,7 @@ const outDir = path.join(project, 'public', 'assets', 'blender', 'foldverse');
 const exporter = new GLTFExporter();
 fs.mkdirSync(outDir, { recursive: true });
 
-for (const friend of FRIENDS) {
+for (const friend of process.argv.includes('--locker') ? lockerFriends : FRIENDS) {
   const rig = buildFriend(friend);
   const scene = new THREE.Scene();
   scene.name = `${friend.name}Scene`;

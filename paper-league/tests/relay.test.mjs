@@ -101,7 +101,11 @@ test('a lobby seat survives sign-in and reconnect, and readies up again after a 
 
   await call(screen, 'register', { role: 'screen', room, hostToken: 'screen-key' });
   await call(intruder, 'register', { role: 'screen', room });
-  await call(phone, 'register', { role: 'phone', room });
+  await call(phone, 'register', { role: 'phone', room, name: 'Sam', hand: 'left',
+    avatar: { species: 'moth', look: 'fox', palette: 9000, friend: 'invalid' } });
+  const guest = latest(screen, 'presence').phones[0];
+  assert.equal(guest.handle, null);
+  assert.deepEqual(guest.avatar, { species: 'moth', palette: 4, hand: 'left', name: 'Sam' });
   const { partySession, slot } = latest(phone, 'registered');
   assert.equal(slot, 0);
   assert.ok(partySession);
