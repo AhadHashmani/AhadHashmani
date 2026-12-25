@@ -33,6 +33,10 @@ function changeArt(button) {
   if (button.getAttribute('aria-pressed') === 'true') return;
   for (const preview of previews) preview.setAttribute('aria-pressed', String(preview === button));
 
+  const launch = document.querySelector('#play-preview');
+  launch.dataset.play = button.dataset.paperArt;
+  launch.textContent = `Play ${button.textContent} →`;
+
   const switchScene = () => {
     canvas.dataset.art = button.dataset.paperArt;
     canvas.setAttribute('aria-label', button.dataset.artLabel);

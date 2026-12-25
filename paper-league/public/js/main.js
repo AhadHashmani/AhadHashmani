@@ -1444,6 +1444,7 @@ function boot() {
       else if (play.dataset.play === 'hoops') playHoops();
       else if (play.dataset.play === 'golf') playGolf();
       else if (play.dataset.play === 'hockey') playHockey();
+      else if (play.dataset.play === 'bowling') playArcade('bowling');
       else if (play.dataset.play === 'tennis-kaleydo') playArcade('tennis');
       else playTennis();
       return;

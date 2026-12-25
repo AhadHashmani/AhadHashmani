@@ -157,44 +157,71 @@ function paperBall(ctx, x, y, r, spin, colors) {
 }
 
 function sceneTennis(ctx, w, h, t) {
-  skyWash(ctx, w, h, ['#ffe3bd', '#ffeede', '#fdf7e8']);
-  sun(ctx, w * 0.16, h * 0.2, Math.min(w, h) * 0.09, t);
-  mountains(ctx, w, h, h * 0.42, t * 6, ['#c9d6bd', '#e2ead5', '#a9b99c']);
-  // Court, in one-point perspective.
-  const horizon = h * 0.42;
-  facet(ctx, [[w * 0.5, horizon], [w, h], [0, h]], { fill: '#dce9d2', ink: null, lit: '#eaf2e2', dim: '#c6d7bd' });
-  // Court surface.
-  facet(ctx, [[w * 0.5, horizon + h * 0.04], [w * 0.94, h], [w * 0.06, h]], {
-    fill: '#eef4e4', ink: 'rgba(42,43,61,0.2)', width: 2, lit: '#f8fbef', dim: '#dbe6cf',
+  skyWash(ctx, w, h, ['#94d6ed', '#ffedcd', '#fff9ea']);
+  sun(ctx, w * .18, h * .21, h * .1, t);
+  clouds(ctx, w, h, 340, (t * 12) % (w + 220), 5);
+  mountains(ctx, w, h, h * .46, (t * 2) % (w * .34), ['#71a7a4', '#acd7b9', '#639694']);
+  // Folded firs frame the court. Work in fractions of the postcard.
+  ctx.save();
+  ctx.scale(w, h);
+  for (let i = 0; i < 18; i++) {
+    const x = i / 17, y = .37 - .1 * Math.cos(13 * i);
+    facet(ctx, [[x - .055, .5], [x, y], [x + .055, .5]], {
+      fill: '#30766c', ink: null, lit: '#589c7c', dim: '#235766',
+    });
+  }
+  ctx.fillStyle = '#19495b';
+  ctx.fillRect(0, .45, 1, .1);
+  ctx.fillStyle = '#fffbdf';
+  ctx.fillRect(0, .45, 1, .009);
+  ctx.fillStyle = '#448e87';
+  ctx.fillRect(0, .55, 1, .45);
+  // Perspective service boxes and tramlines.
+  facet(ctx, [[.22,.55],[.78,.55],[1.22,1.04],[-.22,1.04]], {
+    fill: '#ed8357', ink: null, lit: '#ffa469', dim: '#db664c',
   });
-  // Lines.
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#fff9de';
+  ctx.lineWidth = .006;
   ctx.beginPath();
-  ctx.moveTo(w * 0.5, horizon + h * 0.06);
-  ctx.lineTo(w * 0.5, h);
+  for (const x of [.22, .275, .5, .725, .78]) {
+    ctx.moveTo(x,.55);
+    ctx.lineTo(.5 + (x - .5) * 2.45,1);
+  }
+  for (const y of [.55, .64, .88]) {
+    const span = .28 + (y - .55) * .9;
+    ctx.moveTo(.5 - span,y);
+    ctx.lineTo(.5 + span,y);
+  }
   ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(w * 0.22, h * 0.8);
-  ctx.lineTo(w * 0.78, h * 0.8);
-  ctx.stroke();
-  ctx.restore();
-  // Net.
-  ctx.save();
-  ctx.strokeStyle = 'rgba(42,43,61,0.4)';
-  ctx.lineWidth = 1.4;
-  for (let i = 0; i <= 8; i += 1) {
-    const x = w * 0.2 + i * (w * 0.6 / 8);
-    ctx.beginPath();
-    ctx.moveTo(x, h * 0.66);
-    ctx.lineTo(x, h * 0.76);
-    ctx.stroke();
+  ctx.fillStyle = '#23304b55';
+  ctx.fillRect(.07,.6,.86,.12);
+  ctx.fillStyle = '#23304b99';
+  for (let i = 0; i <= 48; i++) ctx.fillRect(.07 + i * .86 / 48,.6,.002,.12);
+  for (let i = 0; i <= 5; i++) ctx.fillRect(.07,.6 + i * .024,.86,.003);
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(.06,.59,.88,.014);
+  for (const x of [.06,.93]) {
+    ctx.fillStyle = INK;
+    ctx.fillRect(x,.56,.014,.17);
+  }
+  // A short run of pennants at each top corner.
+  for (const side of [0,1]) {
+    ctx.save();
+    ctx.translate(side,0);
+    if (side) ctx.scale(-1,1);
+    for (let i = 0; i < 6; i++) {
+      const x = .057 * i, y = .097 - .018 * i;
+      ctx.fillStyle = [ACCENT, PAPER, '#206474'][i % 3];
+      ctx.beginPath();
+      ctx.moveTo(x,y);
+      ctx.lineTo(x + .054,y - .017);
+      ctx.lineTo(x + .03 + .007 * Math.sin(t * 2 + i),y + .055);
+      ctx.fill();
+    }
+    ctx.restore();
   }
   ctx.restore();
-
   const phase = Math.cos(t * 2.6);
-  paperBall(ctx, w * (.5 + .22 * phase), h * (.27 + .27 * phase ** 2), h * (.04 + .01 * phase), t * 4, ['#fffec2','#d4e951','#809d21']);
   // Two athletes, one each side.
   const scale = h / 3.1;
   const pose = idlePose(t);
@@ -208,6 +235,14 @@ function sceneTennis(ctx, w, h, t) {
   ctx.scale(scale, -scale);
   drawAvatar(ctx, { species: 'crane', palette: 0 }, { ...pose, armR: -0.2, lean: -0.1 }, scale * 0.86, true);
   ctx.restore();
+  const x = w * (.5 + .26 * phase), y = h * (.17 + .16 * phase ** 2);
+  ctx.save();
+  ctx.fillStyle = '#3924303d';
+  ctx.beginPath();
+  ctx.ellipse(x, h * .91, h * .05, h * .014, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  paperBall(ctx, x, y, h * (.04 + .009 * phase), t * 4, ['#fffec2','#d4e951','#809d21']);
 }
 
 function sceneFlight(ctx, w, h, t) {

@@ -70,6 +70,13 @@ function updateInput(live) {
   $('input-status').dataset.live = String(live);
   $('center-grip').hidden = !live;
   $('switch-input').textContent = listening ? 'Use touch' : 'Enable motion';
+  if (mode === 'isles') {
+    $('isle-hint').textContent = live ? 'Tilt to bank. Tip forward to dive.' : 'Drag the plane to steer. Slide up to climb.';
+    $('isle-launch').querySelector('small').textContent = live ? 'Hold, swing, release' : 'Hold, then release';
+  }
+  if (mode === 'flight' || mode === 'race') {
+    $('rail-note').textContent = live ? 'Tilt to steer. Swing for a boost.' : 'Drag to steer. Release to straighten.';
+  }
   if (mode === 'hoops') $('rail-note').textContent = live
     ? 'Raise your phone, then flick when the meter turns green.'
     : 'Hold Shoot, slide to aim, then lift your thumb.';
@@ -402,11 +409,11 @@ function flush() {
   // upright. Beta is the phone's angle from the table, so it is a free pitch
   // stick whenever the screen is in Paper Isles; the other games ignore it.
   let beta = Number(latest?.beta);
-  if (front.orient.have) {
+  if (sensorEvents && front.orient.have) {
     const up = front.orient.upDeviceInto([0, 0, 0]);
     beta = Math.atan2(up[1], up[2]) * 180 / Math.PI; // 0 flat, 90 upright, stable past vertical
   }
-  if (Number.isFinite(beta)) {
+  if (sensorEvents && Number.isFinite(beta)) {
     const targetPitch = Math.max(-1, Math.min(1, (60 - beta) / 55));
     islesPitch += (targetPitch - islesPitch) * 0.2;
   }
@@ -633,7 +640,7 @@ function setMode(next) {
         : hockey ? 'DESK AIR HOCKEY'
           : lobby ? 'PAPER LEAGUE'
             : mode === 'race' ? 'GRAND PRIX' : mode.toUpperCase();
-  $('hand').style.visibility = mode === 'tennis' ? 'visible' : 'hidden';
+  $('hand').hidden = mode !== 'tennis';
   $('rail-note').innerHTML = isles
     ? 'Tilt to bank <b>·</b> hold THROW, swing, release <b>·</b> BOOST flaps'
     : hoops
@@ -660,9 +667,9 @@ function setMode(next) {
   // In Paper Hoops the big button is the no-sensor fallback: hold to raise,
   // slide to aim, let go to shoot. Motion stays the main controller.
   const swingLabel = $('swing')?.querySelector('b');
-  if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : 'SWING';
+  if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
   if ($('chip')) $('chip').hidden = hockey;
-  if ($('use')) $('use').hidden = isles || hoops || golf || hockey;
+  if ($('use')) $('use').hidden = mode !== 'tennis';
   if ($('enable-buttons')) $('enable-buttons').hidden = false;
   // Golf and hockey keep the tilt rail; it is the aim/mallet axis.
   if (rail) rail.hidden = isles;
@@ -675,7 +682,7 @@ function setMode(next) {
   if ($('auth-page')) $('auth-page').hidden = fullScreen;
   if ($('isle-pad')) $('isle-pad').hidden = !isles;
   if (isles && $('isle-mode-label')) $('isle-mode-label').textContent = formLabel;
-  if (isles && $('isle-hint')) $('isle-hint').textContent = 'Hold THROW, swing, release. Tilt down to dive.';
+
   if ($('gate-title')) {
     $('gate-title').innerHTML = hoops
       ? 'Fold your phone<br /><em>into a shot.</em>'
@@ -1105,38 +1112,45 @@ function calibrate() {
   buzz('confirm');
 }
 
-/**
- * One gesture for the rail: a tap re-centres, a drag steers. Dragging only
- * drives the game on phones with no sensors, so a tilt player can still tap to
- * calibrate without fighting a finger.
- */
-$('rail').addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  const rail = $('rail');
-  const rect = rail.getBoundingClientRect();
-  const startX = e.clientX;
-  let moved = false;
-  const apply = (ev) => {
-    dragTilt = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
-    if (Math.abs(ev.clientX - startX) > 8) moved = true;
-    // In button-only mode this is the only way the screen learns the aim.
-    if (!sensorEvents) {
+// A held touch must keep feeding the TV even when the finger stops moving.
+for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
+  surface.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || mode === 'hoops') return;
+    e.preventDefault();
+    const rect = surface.getBoundingClientRect();
+    const flight = ['race', 'flight', 'isles'].includes(mode);
+    let moved = false;
+    const axis = n => Math.max(-1, Math.min(1, 2 * n - 1));
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (Math.abs(ev.clientX - e.clientX) > 8) moved = true;
+      if (sensorEvents) return;
+      dragTilt = axis((ev.clientX - rect.left) / rect.width);
+      if (mode === 'isles') islesPitch = -axis((ev.clientY - rect.top) / rect.height);
       $('marker').style.left = `${50 + dragTilt * 38}%`;
-      if (streaming && mode !== 'lobby') flush();
-    }
-  };
-  if (!sensorEvents) apply(e);
-  const move = (ev) => apply(ev);
-  const up = () => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', up);
-    if (!moved && sensorEvents) calibrate();
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', up);
-});
+      flush();
+    };
+    const keep = !sensorEvents && flight ? setInterval(flush, 33) : 0;
+    const up = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      clearInterval(keep);
+      surface.removeEventListener('pointermove', move);
+      surface.removeEventListener('lostpointercapture', up);
+      if (!moved && sensorEvents) calibrate();
+      if (!sensorEvents && flight) {
+        dragTilt = islesPitch = lastTilt = 0;
+        $('marker').style.left = '50%';
+        lastEmit = 0;
+        flush();
+      }
+    };
+    surface.setPointerCapture(e.pointerId);
+    surface.addEventListener('pointermove', move);
+    surface.addEventListener('lostpointercapture', up);
+    move(e);
+  });
+}
+
 
 const authPage = $('auth-page');
 if (authPage) {

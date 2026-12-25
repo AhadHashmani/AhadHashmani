@@ -17,13 +17,14 @@
 
 /* The first spread keeps the playing surface beside the join slip. */
 #view-lobby .paper-cover-grid {
-  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1.28fr) minmax(360px, 1fr);
+  grid-template-rows: 1fr auto 1fr;
   align-items: center; gap: 24px; perspective: 1100px;
 }
-#view-lobby .hero { grid-column: 1 / -1; text-align: center; }
+#view-lobby .hero { grid-column: 2; grid-row:1; align-self:end; text-align: left; }
 #view-lobby .hero h1 { font-size: clamp(36px,5vw,68px); margin: 0; }
-#view-lobby .hero .lede { margin: 8px auto; width: fit-content; padding: 0 8px; background: #f7edd8; border-radius: 8px; }
-#view-lobby .paper-feature { grid-column: 1; grid-row: 2; min-width: 0; transform-style: preserve-3d; }
+#view-lobby .hero .lede { margin: 10px 0 0; width: fit-content; padding: 0 4px; background: #f7edd8; border-radius: 8px; }
+#view-lobby .paper-feature { grid-column: 1; grid-row: 1 / 4; min-width: 0; transform-style: preserve-3d; }
 #view-lobby .hero-art { animation: none; transform: rotateY(4deg) rotateX(3deg); }
 #view-lobby .hero-art canvas { filter: none; }
 #view-lobby #phone-pairing { grid-column: 2; grid-row: 2; width: 100%; margin: 0; }
@@ -32,14 +33,34 @@
 #view-lobby .paper-unfolded h2 { color:var(--stock); }
 #view-lobby .card.live .tag { background:var(--stock-shade); color:var(--print); }
 #view-lobby .card.live .card-play { background:var(--orange); color:var(--print); }
-#view-lobby .upcoming { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
-#view-lobby .upcoming .card { min-height:0; padding: 16px; opacity:.9; }
-#view-lobby .upcoming :is(.card-art,.card-body p,.players,.card-play,.track-pick) { display:none; }
-#view-lobby .upcoming h3 { font-size:18px; }
+#view-lobby .paper-cover { min-block-size:0; display:block; padding:clamp(24px,4vw,60px) 0; }
+#view-lobby .hero-art { aspect-ratio: 4/3; }
+#view-lobby .paper-film { flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
+#view-lobby .paper-film button { min-height:44px; padding:8px 15px; border-radius:12px; font-size:16px; }
+#view-lobby .paper-film button[aria-pressed=true] { background:#30263d; color:#fff9ec; }
+#view-lobby .quick-start { grid-column:2; grid-row:3; display:flex; align-self:start; gap:12px; flex-wrap:wrap; }
+#view-lobby .quick-start > * { margin:0; min-height:56px; border-radius:14px; font-size:18px; }
+#view-lobby #play-preview { background:#ff7949; color:#252639; border:2px solid #252639; box-shadow:0 4px #252639; flex:1; }
+#view-lobby .quick-start .paper-unfold-link { padding:8px 16px; background:#fffaf0; }
+#view-lobby .air-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+#view-lobby .next > h2 { color:#fffaf0; font:800 clamp(26px,3vw,42px)/1 var(--display); margin:40px 0 18px; }
+#view-lobby .card.live { border-radius:20px; box-shadow:0 5px 0 #ac9576, 0 12px 24px #12102433; }
+#view-lobby .card-body p:not(.genre) { font-size:15px; line-height:1.45; }
+#view-lobby .card-play { min-height:48px; font-size:17px; }
+#view-lobby .track-pick { display:flex; flex-wrap:wrap; gap:5px; }
+#view-lobby .track { min-height:40px; font-size:14px; }
 @media (max-width: 800px) {
   #view-lobby .paper-cover-grid { grid-template-columns: minmax(0,1fr); gap:16px; }
   #view-lobby #phone-pairing { grid-column:1; grid-row:3; }
-  #view-lobby .upcoming { grid-template-columns:1fr; }
+  #view-lobby .air-games { grid-template-columns:1fr; }
+  #view-lobby .paper-cover-grid { grid-template-rows:auto; }
+  #view-lobby .hero { grid-column:1; text-align:center; }
+  #view-lobby .hero .lede { margin:8px auto; }
+  #view-lobby .paper-feature { grid-row:2; }
+  #view-lobby .quick-start { grid-column:1; grid-row:4; }
+  #view-lobby .paper-film button { padding:6px 8px; font-size:14px; }
+  #view-lobby .paper-film { gap:4px; }
+  #view-lobby .quick-start > * { font-size:16px; }
 }
 @media (prefers-reduced-motion:no-preference) {
   #presence.live > * { animation: seat-pop .28s ease-out; }
@@ -64,3 +85,18 @@
 }
 
 #view-lobby .hero .lede, #view-lobby #presence, #view-lobby .panel .pun { color: #494352; }
+
+@media (max-width: 400px) {
+  .topbar .navbtn { padding-inline:5px; }
+  .topbar .brand { font-size:13px; }
+  #view-lobby .paper-cover { padding-top:12px; }
+  #view-lobby .paper-cover-grid { gap:12px; }
+  #view-lobby .hero-art { aspect-ratio: 16/10; }
+}
+@media (min-width: 720px) and (max-width: 800px) {
+  #view-lobby .paper-cover-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  #view-lobby .paper-feature { grid-row:1 / 4; }
+  #view-lobby .hero, #view-lobby .quick-start, #view-lobby #phone-pairing { grid-column:2; }
+  #view-lobby #phone-pairing { grid-row:2; }
+  #view-lobby .quick-start { grid-row:3; }
+}

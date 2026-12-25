@@ -512,6 +512,18 @@
 .phone-shell #auth-error { order:6; }
 .phone-shell:not([data-game=lobby]) :is(#auth-form,#auth-error,#auth-page,.player-card) { display:none; }
 .phone-shell[data-game=hoops] .rail-card { max-height:48dvh; }
+.phone-shell .isle-cross {
+  height:clamp(165px,34dvh,360px); touch-action:none;
+  background:linear-gradient(155deg,transparent 68%,#428a7a 68%),linear-gradient(25deg,#87b887 30%,transparent 30%),linear-gradient(#96d5ef,#ffedcc);
+}
+.phone-shell .isle-dot, :is([data-game=flight],[data-game=race]) .marker {
+  width:44px; height:48px; margin:-24px 0 0 -22px; border:none; border-radius:0;
+  background:linear-gradient(90deg,#ff7949 35%,#ad472b 35% 49%,#fff9ea 49% 66%,#e6c18a 66%);
+  clip-path:polygon(50% 0,100% 90%,62% 73%,50% 100%,38% 73%,0 90%);
+}
+.phone-shell .isle-launch { min-height:88px !important; }
+.phone-shell .isle-launch small { font-size:14px; }
+.phone-shell .isle-pad-head .tag { font-size:14px; color:var(--print); }
 .phone-shell #grip progress { height:20px; accent-color:var(--seat); }
 @media(max-height:640px) {
   .phone-shell .rail-card { min-height:166px; padding:8px; gap:6px; }
