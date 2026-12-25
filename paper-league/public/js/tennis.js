@@ -1440,9 +1440,9 @@ export class TennisGame {
     }
 
     const wrist = this.readers.get(seat?.slot)?.racketPose;
-    if (!swinging && !serving && wrist && this.time - wrist.at < 0.22) {
+    if (!serving && wrist && this.time - wrist.at < 0.22) {
       pose.wristR += wrist.x * 0.5;
-      pose.armR += wrist.y * 0.36;
+      pose.armR += wrist.y * 0.36 + wrist.x * 0.24;
       pose.elbowR -= Math.abs(wrist.y) * 0.15;
     }
 

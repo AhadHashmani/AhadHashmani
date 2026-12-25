@@ -4,6 +4,7 @@
 import { useWideCourt, COURT } from '../../src/tv/tennis/court';
 import { buildShot } from '../../src/tv/tennis/shot';
 import { segPos, segTimeAtZ } from '../../src/tv/tennis/ball';
+import { RacketSweep } from '../../src/tv/tennis/sweep';
 import { Match } from '../../src/tv/tennis/match';
 import { AI_LEVELS } from '../../src/tv/tennis/ai';
 import { CHARACTERS, ABILITY_RECHARGE } from '../../src/tv/tennis/characters';
@@ -106,6 +107,26 @@ f.onEvent = (ev) => {
 fe.fault('out');
 fe.fault('net');
 check(!point && faults === 0 && f.score.faults === 0, 'missed serves are re-served: no faults, no double fault');
+
+const sweep = new RacketSweep();
+const rally = mk('bear', 'fox');
+const player = rally.players[0];
+player.ctrl = { kind: 'human', slot: 0, ai: AI_LEVELS.pro };
+rally.state = 'play';
+Object.assign(rally.ball, { live: true, holder: null, lastHitTeam: 1, serve: true });
+const pos = { x: player.x + 0.7, y: 1, z: player.z };
+const frame = (t: number, x: number, shaft: number, y = 0) =>
+  sweep.step(t, { x, y, z: 0 }, pos, [shaft, 0, Math.sqrt(1 - shaft*shaft)]);
+frame(0, -0.4, 0);
+check(!frame(16, 0.4, 0), 'a still phone cannot hit a passing ball');
+const left = frame(32, -0.4, -0.2);
+const right = frame(48, 0.4, 0);
+check(!!left && left.dx < 0 && !!right && right.dx > 0, 'fast crossings register in both directions without a cooldown');
+check(!frame(200, -0.4, -0.2, 0.4) && !frame(216, 0.4, 0, 0.4), 'stale frames and clear misses do not hit');
+const strike = () => rally.racketStrike(player, pos, right!.face, right!.dx, right!.dy, right!.speed);
+check(!strike(), 'the serve still has to bounce');
+rally.ball.bounces[0] = 1;
+check(strike() && rally.rally === 1 && !strike(), 'one return per incoming ball');
 
 if (failed) {
   console.log(`\n${failed} arcade check(s) failed`);

@@ -296,6 +296,7 @@ export class App {
       const m = this.match;
       if (this.demoTaken(slot)) return;
       if (!m || this.sport !== 'tennis' || this.paused || this.attract) return;
+      if (this.liveGrip(slot)) return;
       m.humanSwingStart(slot, side, m.t - age * this.timeScale + this.slippedSince(age));
     };
     this.link.onMessage = (m) => {
@@ -394,6 +395,12 @@ export class App {
     this.attract = true;
     this.begin({ doubles, gamesToWin: 2, players, attract: true }, worldId);
     this.rig.setMode('attract');
+  }
+
+  private liveGrip(slot: number, wall = performance.now()) {
+    const seat = this.input.seats[slot], pose = this.input.racket[slot];
+    return this.localArcade() && this.match?.state === 'play' && seat?.connected && !seat.local &&
+      seat.motion && pose && wall - pose.t < 160 ? pose : null;
   }
 
   private localArcade() {
@@ -589,6 +596,7 @@ export class App {
     }
     const m = this.match;
     if (!m || this.paused || this.attract) return;
+    if (e.source === 'pad' && !e.padTouch && this.liveGrip(e.slot)) return;
     if (e.source === 'mouse' && !this.input.mouseSwings) return;
     // a key (or a tap) has no swing speed: on a smash chance it's a full-blooded one
     const chance = this.smashCue && this.smashCue.p.slot === e.slot;
@@ -1854,7 +1862,9 @@ export class App {
     const poses = this.livePoses;
     for (let i = 0; i < this.anims.length; i++) {
       const a = this.anims[i];
-      a.phone = a.p.human ? this.input.oriNow(a.p.slot, wall) : null;
+      const grip = a.p.human ? this.liveGrip(a.p.slot, wall) : null;
+      a.direct = !!grip;
+      a.phone = a.p.human ? this.input.oriNow(a.p.slot, wall, grip ? 12 : 45) ?? grip : null;
       a.update(m.t, simDt || 1e-4, ball, m.state);
     }
     const view = this.tennisView();
@@ -1876,8 +1886,15 @@ export class App {
     const rigs = this.stage.current?.rigs;
     if (rigs && this.localArcade()) {
       for (const [i, a] of this.anims.entries()) {
-        const r = a.p.human && this.input.racket[a.p.slot];
-        rigs[i]?.followGrip(r && wall - r.t < 400 ? r : null);
+        const rig = rigs[i], p = a.p;
+        if (!rig || !a.direct || !a.phone || !m.ball.live || p.team === m.ball.lastHitTeam || this.paused) {
+          a.sweep.reset();
+          continue;
+        }
+        const hit = a.sweep.step(wall, rig.stringPoint(ball), ball, a.phone.s);
+        if (hit && m.racketStrike(p, hit.pos, hit.face, hit.dx, hit.dy, hit.speed)) {
+          rig.flashContact(hit.face.x, hit.face.y);
+        }
       }
     }
     const world = this.stage.current;

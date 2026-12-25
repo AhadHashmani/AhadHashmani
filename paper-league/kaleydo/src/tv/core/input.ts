@@ -39,6 +39,7 @@ export interface SwingEv {
   spin: number;
   /** estimated real-time age of the swing when it arrived, seconds (0..SWING_AGE_MAX) */
   age: number;
+  padTouch?: boolean;
   source: 'pad' | 'mouse' | 'key' | 'touch';
   side?: 'fh' | 'bh' | 'oh';
   /** racket-head direction at contact, degrees (player frame), if calibrated */
@@ -436,7 +437,7 @@ export class Input {
         {
           const age = this.ageOf(rt, m.lat, m.age, SWING_AGE_MAX, m.ts);
           const a = this.ageParts;
-          this.onSwing({ slot: seat.slot, power: m.power, spin: m.spin, age, source: 'pad', side: m.side, path: m.path, attack: m.attack, curve: m.curve, parts: { detector: a.detector, uplink: a.uplink, transit: a.transit, sum: a.sum, transport: seat.transport } });
+          this.onSwing({ slot: seat.slot, power: m.power, spin: m.spin, age, source: 'pad', padTouch: m.touch, side: m.side, path: m.path, attack: m.attack, curve: m.curve, parts: { detector: a.detector, uplink: a.uplink, transit: a.transit, sum: a.sum, transport: seat.transport } });
         }
         break;
       case 'toss':

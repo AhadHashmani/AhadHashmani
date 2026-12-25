@@ -142,37 +142,22 @@ export class Rig {
   private rippleStart = -Infinity;
   private ripple = { value: new THREE.Vector3(0, 0, 2) };
 
-  contact(pos: { x: number; y: number; z: number }) {
+  stringPoint(pos: { x: number; y: number; z: number }) {
     const point = this.racket.worldToLocal(new THREE.Vector3(pos.x, pos.y, pos.z));
-    const x = point.x / 0.133, y = (point.y - RACKET_SWEET - 0.03) / (0.133 * 1.27);
+    point.y -= RACKET_SWEET + 0.03;
+    return point;
+  }
+
+  contact(pos: { x: number; y: number; z: number }) {
+    const point = this.stringPoint(pos);
+    return this.flashContact(point.x / 0.133, point.y / (0.133 * 1.27));
+  }
+
+  flashContact(x: number, y: number) {
     const radius = Math.max(1, Math.hypot(x, y));
     this.rippleStart = performance.now();
     this.ripple.value.set(x / radius, y / radius, 0);
     return { x, y };
-  }
-
-  private gripZero: THREE.Quaternion | null = null;
-  private gripTurn = new THREE.Quaternion();
-  private gripTarget = new THREE.Quaternion();
-
-  // Hold the first phone frame as neutral. Blend against the previous hand pose
-  // so a sustained quarter turn reaches the whole angle without moving the paw.
-  followGrip(r: { s: number[]; n: number[] } | null) {
-    if (!r) {
-      this.gripZero = null;
-      this.gripTurn.identity();
-      return;
-    }
-    tmpY.set(r.s[0], r.s[2], -r.s[1]).normalize();
-    tmpZ.set(r.n[0], r.n[2], -r.n[1]);
-    tmpX.crossVectors(tmpY, tmpZ);
-    if (tmpX.lengthSq() < 1e-6) return;
-    tmpX.normalize();
-    tmpZ.crossVectors(tmpX, tmpY);
-    this.gripTarget.setFromRotationMatrix(tmpM.makeBasis(tmpX, tmpY, tmpZ));
-    this.gripZero ??= this.gripTarget.clone().invert();
-    this.gripTurn.slerp(this.gripTarget.premultiply(this.gripZero), 0.7);
-    this.racket.quaternion.multiply(this.gripTurn);
   }
 
   root = new THREE.Group();

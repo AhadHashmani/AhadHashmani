@@ -1659,12 +1659,13 @@ function moveCheck(now: number) {
 link.isActive = () => PING_MODES.has(mode) || performance.now() - movedAt < MOVED_MS;
 /** when the motion handler last sent the pose: the timers below only step in when it hasn't (no motion events) */
 let motionOriAt = -1e9;
-function motionOri(now: number, dtMs: number) {
+function motionOri(now: number, dtMs: number, speed: number) {
   if (motionOK) moveCheck(now);
   if (dtMs > 0 && dtMs < 60) oriDt += (dtMs - oriDt) * 0.05;
   const fast = oriFast();
   if (!motionOK || (!fast && !oriSlow())) return;
-  const period = oriPeriod(fast);
+  const rally = mode === 'play' && sport === 'tennis' && link.transport !== 'http';
+  const period = rally ? (speed > 0.8 ? 1000 / 60 : 33) : oriPeriod(fast);
   // (a bunch of samples delivered together doesn't send a bunch of poses)
   if (++oriCount < Math.max(1, Math.round(period / oriDt)) || now - motionOriAt < 0.5 * period) return;
   oriCount = 0;
@@ -1726,7 +1727,7 @@ function onMotion(e: DeviceMotionEvent) {
   // the duel: "towards the screen" keeps itself honest while the sword is held still facing it
   if (mode === 'sword') orient.autoCenter(m.dt);
   // (the pose goes out before the detectors think: nothing they do may hold it back)
-  motionOri(now, m.dt * 1000);
+  motionOri(now, m.dt * 1000, Math.hypot(m.rx, m.ry, m.rz));
   const inDuel = mode === 'sword';
   if (inDuel) {
     if (!swordFed) sword.reset();

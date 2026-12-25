@@ -627,7 +627,7 @@ export class Match {
       aim = aim === undefined ? faceAim : clamp(0.5 * aim + 0.5 * faceAim, -1, 1);
     }
     lj.hit = true;
-    this.scheduleHit(p, { ...plan, stroke: chosen }, { power: inp.power, spin: inp.spin, tau, aim, crossed: chosen !== plan.stroke, dtMs: Math.round(dt * 1000), smash, curve: inp.curve }, tEvent, true, tView);
+    this.scheduleHit(p, { t: plan.t, stroke: chosen }, { power: inp.power, spin: inp.spin, tau, aim, crossed: chosen !== plan.stroke, dtMs: Math.round(dt * 1000), smash, curve: inp.curve }, tEvent, true, tView);
   }
 
   /** an overhead on a ball high enough to put away: a smash chance */
@@ -804,7 +804,20 @@ export class Match {
    * meant it.) A swing that is still to happen (a CPU's own, `tEvent` ahead of the clock) needs a
    * moment to be drawn, so contact waits for it, and never sooner than 30 ms out.
    */
-  private scheduleHit(p: TPlayer, plan: HitPlan, input: SwingInput, tEvent: number, late = false, tView = tEvent) {
+  racketStrike(p: TPlayer, pos: V3, face: { x: number; y: number }, dx: number, dy: number, speed: number) {
+    const b = this.ball;
+    if (!COURT.arcade || !p.human || this.state !== 'play' || !b.live || p.team === b.lastHitTeam ||
+        (b.serve && !b.bounces[p.team]) || p.swing || this.pendingHit || this.t < p.nextSwingOK) return false;
+    const stroke = pos.y > 1.65 ? 'oh' : (pos.x - p.x) * p.fhSign >= 0 ? 'fh' : 'bh';
+    this.scheduleHit(p, { stroke, t: this.t }, {
+      power: clamp(0.28 + speed / 13, 0.3, 1), spin: clamp(dy / 9, -1, 1),
+      aim: clamp(dx / 14, -0.85, 0.85), tau: 0,
+    }, this.t, true, this.t, { pos, face });
+    return b.lastHitTeam === p.team;
+  }
+
+  private scheduleHit(p: TPlayer, plan: Pick<HitPlan, 'stroke' | 't'>, input: SwingInput, tEvent: number, late = false, tView = tEvent,
+    impact?: { pos: V3; face: { x: number; y: number } }) {
     const now = late && tEvent <= this.t;
     const tc = now ? Math.max(tEvent, this.t - SWING_BACK_MAX) : Math.max(this.t + 0.03, tEvent);
     const a = this.ballAt(now ? Math.min(tView, tc) : tc, this.sa);
@@ -815,9 +828,9 @@ export class Match {
       t0: now ? tc - SWING_WINDUP : this.t,
       tc,
       te: tc + 0.36,
-      cx: lerp(a.x, b.x, w),
-      cy: lerp(a.y, b.y, w),
-      cz: lerp(a.z, b.z, w),
+      cx: impact?.pos.x ?? lerp(a.x, b.x, w),
+      cy: impact?.pos.y ?? lerp(a.y, b.y, w),
+      cz: impact?.pos.z ?? lerp(a.z, b.z, w),
       hit: true,
       resolved: false,
       input,
@@ -828,7 +841,7 @@ export class Match {
     p.nextSwingOK = tc + 0.25;
     if (now) {
       p.swing.resolved = true;
-      this.resolveHit(p, tc);
+      this.resolveHit(p, tc, impact?.face);
     } else this.pendingHit = p;
   }
 
@@ -1447,7 +1460,7 @@ export class Match {
     }
   }
 
-  private resolveHit(p: TPlayer, tc: number) {
+  private resolveHit(p: TPlayer, tc: number, sweptFace?: { x: number; y: number }) {
     const sw = p.swing!;
     if (this.pendingHit === p) this.pendingHit = null;
     const contact: V3 = { x: sw.cx, y: sw.cy, z: sw.cz };
@@ -1542,7 +1555,7 @@ export class Match {
     }
     if (this.cfg.rush) this.setHeat(heatAfter(this.heat, { serve: sw.serve, perfect }));
 
-    const face = p.human ? this.racketContact?.(p, contact) : undefined;
+    const face = sweptFace ?? (p.human ? this.racketContact?.(p, contact) : undefined);
     const offset = face && Math.min(1, Math.hypot(face.x, face.y));
     if (face && offset !== undefined) {
       const pace = 1 - 0.25 * offset;

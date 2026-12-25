@@ -1,3 +1,4 @@
+import { RacketSweep } from '../tennis/sweep';
 // Procedural animation: turns a TPlayer's gameplay state into a Pose.
 
 import { newPose, type Pose } from './pose';
@@ -106,6 +107,8 @@ export class Animator {
   scale: number;
   /** live phone orientation (player frame) — the racket mirrors it between swings */
   phone: { s: [number, number, number]; n: [number, number, number] } | null = null;
+  readonly sweep = new RacketSweep();
+  direct = false;
   private mirror = 0;
   /** how long the phone's stream has been live without a break (s), and whether it ever has been */
   private liveFor = 0;
@@ -263,6 +266,7 @@ export class Animator {
       this.liveFor = this.phone ? this.liveFor + dt : 0;
       this.mirror = damp(this.mirror, wantMirror, this.liveFor >= MIRROR_EASE ? MIRROR_LIVE : MIRROR_STALE, dt);
     }
+    if (this.direct) this.mirror = 1;
     if (this.phone && this.mirror > 0.01) {
       // player frame (x right, y towards screen, z up) → character local (x right, y up, −z forward)
       const ps = this.phone.s;
@@ -325,7 +329,7 @@ export class Animator {
     const hv = set(T_HV, P.hands[0].x - this.prevHand.x, P.hands[0].y - this.prevHand.y, P.hands[0].z - this.prevHand.z);
     const hvl = hyp3(hv.x, hv.y, hv.z) / Math.max(dt, 1e-3);
     set(this.prevHand, P.hands[0].x, P.hands[0].y, P.hands[0].z);
-    if (hvl > 1.2 && handAbs) {
+    if (!this.direct && hvl > 1.2 && handAbs) {
       norm(hv);
       lerpV(this.face, this.face, hv, clamp(dt * 25));
     } else if (this.phone && this.mirror > 0.3) {
