@@ -30,7 +30,7 @@
 #view-lobby #phone-pairing { grid-column: 2; grid-row: 2; width: 100%; margin: 0; }
 #view-lobby .paper-unfold-link { background: var(--tangerine); color: var(--print); padding: 16px 32px; }
 #view-lobby .paper-unfolded { background: none; box-shadow:none; border:none; padding: 16px 0; }
-#view-lobby .paper-unfolded h2 { color:var(--stock); }
+#view-lobby .paper-unfolded h2 { color:var(--stock); background:#252639; width:fit-content; border-radius:12px; padding:6px 16px; }
 #view-lobby .card.live .tag { background:var(--stock-shade); color:var(--print); }
 #view-lobby .card.live .card-play { background:var(--orange); color:var(--print); }
 #view-lobby .paper-cover { min-block-size:0; display:block; padding:clamp(24px,4vw,60px) 0; }

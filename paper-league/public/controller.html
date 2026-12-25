@@ -328,6 +328,7 @@
   #party-status strong { display: block; margin-right: 20px; }
   #party-status p { margin: 3px 0 8px; }
   #party-ready { width: 100%; }
+  body:has(#party-pad:not([hidden])) > header { display:none; }
   #party-pad { border: 0; width: 100%; min-height: 0; flex: 1; background: #f8f1e2; }
   body.party-locker #play { overflow: auto; touch-action: pan-y; }
 

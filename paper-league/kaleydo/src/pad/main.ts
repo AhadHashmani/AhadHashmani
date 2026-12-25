@@ -368,7 +368,7 @@ const gripWrap = h('div', { class: 'grip-wrap' }, h('div', { class: 'grip-meter'
 const bowlShot = h('div', { class: 'shotline' }, '');
 let curveAssist = 0;
 const curveButtons = [1, 0, -1].map((direction, i) =>
-  h('button', { type: 'button', 'aria-pressed': String(direction === 0) }, ['Hook left', 'Motion curve', 'Hook right'][i]));
+  h('button', { type: 'button', 'aria-pressed': String(direction === 0) }, ['↶ Left', 'Natural', 'Right ↷'][i]));
 curveButtons.forEach((button, i) => button.addEventListener('click', () => {
   curveAssist = 1 - i;
   curveButtons.forEach((item, j) => item.setAttribute('aria-pressed', String(i === j)));
@@ -575,11 +575,17 @@ const shell = h('div', { class: 'shell' }, menuPanel, playPanel, servePanel, wai
 const needsMotionTap = () => typeof (window.DeviceMotionEvent as { requestPermission?: unknown } | undefined)?.requestPermission === 'function';
 const motionRetry = h('button', { class: 'motion-retry' }, 'Enable motion');
 motionRetry.hidden = true;
+const gyroRate = h('span', { class: 'gyro-rate' }, 'Motion on');
+const quickCenter = h('button', {}, 'Center');
+const useTouch = h('button', {}, 'Use touch');
+const gyroStrip = h('div', { class: 'gyro-strip' }, gyroRate, quickCenter, useTouch);
+gyroStrip.hidden = true;
 const remoteScreen = h(
   'section',
   { class: 'remote' },
   header,
   motionRetry,
+  gyroStrip,
   shell,
   flash,
   toast,
@@ -722,10 +728,17 @@ let slot = -1;
 let mode: PadMode = 'wait';
 let motionOK = false;
 let firstMotion: (() => void) | undefined;
+let motionTimeout = 0;
+let lastGyroAt = 0;
+let motionRate = 0;
+let lastRatePaint = 0;
 let seq = 0;
 let joined = false;
 /** which game the TV's fx lines are about (they can arrive while on 'watch') */
-let sport: 'tennis' | 'bowl' | 'duel' | 'archery' | 'baseball' = 'tennis';
+const initialSport = new URLSearchParams(location.search).get('sport');
+let sport: 'tennis' | 'bowl' | 'duel' | 'archery' | 'baseball' =
+  initialSport === 'bowling' ? 'bowl' :
+  initialSport === 'duel' || initialSport === 'archery' || initialSport === 'baseball' ? initialSport : 'tennis';
 /** bowling: the pointer holding the grip (the ball is in the hand), or null */
 let gripId: number | null = null;
 /** sword: the guard pad is held (by these pointers) */
@@ -875,7 +888,13 @@ function smashState(on: boolean | 'hit') {
   else if (on === 'hit') smashTimer = window.setTimeout(() => smashState(false), 1300);
 }
 
+let panelTitle: string | undefined;
+let panelHint: string | undefined;
+let panelStep: string | undefined;
 function setMode(m: PadMode, title?: string, hint?: string, lock = false, step?: string) {
+  panelTitle = title;
+  panelHint = hint;
+  panelStep = step;
   const prev = mode;
   if (m !== 'play') smashState(false);
   // leaving the demo: it is remembered if it ran to its end or was skipped here (the next prefs tell the TV)
@@ -1594,7 +1613,7 @@ function sendOri(): boolean {
     link.send({ type: 'ori', s, n });
     return true;
   }
-  if (!orient.have || orient.heading === null) return false;
+  if (!motionOK || !orient.have || orient.heading === null) return false;
   const r2 = (v: [number, number, number]) => v.map((x) => Math.round(x * 100) / 100) as [number, number, number];
   const msg: Extract<PadMsg, { type: 'ori' }> = { type: 'ori', s: r2(orient.devToPlayer([0, 1, 0])), n: r2(orient.devToPlayer([0, 0, 1])) };
   if (mode === 'bowl' && gripId !== null && motionOK) msg.arm = Math.round(bowl.arm * 100) / 100;
@@ -1684,7 +1703,17 @@ function onMotion(e: DeviceMotionEvent) {
   rec?.motion(e, now);
   const m = front.motionEvent(rawMotion(e, now, rawBuf));
   if (!m) return;
-  firstMotion?.();
+  const elapsed = now - lastGyroAt;
+  lastGyroAt = now;
+  if (elapsed > 3 && elapsed < 150) {
+    const hz = 1000 / elapsed;
+    motionRate = motionRate ? motionRate * 0.9 + hz * 0.1 : hz;
+  }
+  if (motionRate && now - lastRatePaint > 750) {
+    lastRatePaint = now;
+    gyroRate.textContent = `Motion · ${Math.round(motionRate)} Hz`;
+  }
+  if (firstMotion && !handBusy()) firstMotion();
   liftCheck(now, m);
   const inBowl = mode === 'bowl';
   if (inBowl) {
@@ -1721,10 +1750,16 @@ function requestMotion(): Promise<boolean> {
     window.addEventListener('deviceorientation', onOrient);
     // Offer swipe while a slow sensor warms up, but accept its first valid sample later.
     return new Promise<boolean>((resolve) => {
-      const fallback = window.setTimeout(() => setMotionReady(false), 1200);
+      clearTimeout(motionTimeout);
+      motionTimeout = window.setTimeout(() => {
+        if (!motionOK) {
+          setMotionReady(false);
+          showToast('Waiting for motion. Touch controls are ready.', 2300);
+        }
+      }, 1200);
       firstMotion = () => {
         firstMotion = undefined;
-        clearTimeout(fallback);
+        clearTimeout(motionTimeout);
         resolve(true);
       };
     });
@@ -2412,7 +2447,11 @@ joinBtn.addEventListener('click', (event) => {
   store.set('name', prefs.name);
   audio.unlock();
   // Embedded remotes can join automatically, but iOS permissions need a real tap.
-  const motion = !event.isTrusted && needsMotionTap()
+  let touchOnly = store.get('input') === 'touch';
+  if (partyName) {
+    try { touchOnly = localStorage.getItem('player-input') === 'buttons'; } catch { /* private tab */ }
+  }
+  const motion = touchOnly || (!event.isTrusted && needsMotionTap())
     ? Promise.resolve(false) : requestMotion();
   void keepAwake();
   joined = true;
@@ -2424,7 +2463,36 @@ joinBtn.addEventListener('click', (event) => {
   motion.then(setMotionReady);
 });
 
+quickCenter.addEventListener('click', () => {
+  if (handBusy()) return showToast('Release first, then center', 1400);
+  recenterBtn.click();
+});
+
+useTouch.addEventListener('click', () => {
+  if (handBusy()) return showToast('Release first, then switch', 1400);
+  window.removeEventListener('devicemotion', onMotion);
+  window.removeEventListener('deviceorientation', onOrient);
+  firstMotion = undefined;
+  clearTimeout(motionTimeout);
+  swingFed = bowlFed = swordFed = false;
+  motionRate = lastGyroAt = 0;
+  store.set('input', 'touch');
+  setMotionReady(false);
+});
+
+// Do not keep showing live readings or sending a frozen pose after a suspension.
+window.setInterval(() => {
+  if (!motionOK || document.hidden || performance.now() - lastGyroAt < 2500 || handBusy()) return;
+  if (training) trainEnd(false);
+  setMotionReady(false);
+  firstMotion = () => {
+    firstMotion = undefined;
+    queueMicrotask(() => setMotionReady(true));
+  };
+}, 1000);
+
 motionRetry.addEventListener('click', () => {
+  if (handBusy()) return showToast('Release first, then switch', 1400);
   motionRetry.disabled = true;
   motionRetry.textContent = 'Checking motion…';
   requestMotion().then(setMotionReady);
@@ -2435,8 +2503,13 @@ function setMotionReady(ok: boolean) {
   motionRetry.hidden = ok || !window.isSecureContext || !window.DeviceMotionEvent;
   motionRetry.textContent = 'Enable motion';
   motionOK = ok;
+  gyroStrip.hidden = !ok;
+  if (ok) {
+    store.set('input', 'motion');
+    gyroRate.textContent = 'Motion on';
+  }
   if (!ok && motionRetry.hidden) showToast(window.isSecureContext ? 'Swipe to play' : 'Scan the HTTPS QR code for motion', 2600);
-  setMode(mode);
+  setMode(mode, panelTitle, panelHint, locked, panelStep);
   if (link.status === 'online') {
     link.send({ type: 'hello', name: prefs.name || 'Player', handed: prefs.handed, ver: 1, motion: motionOK, ...(prefs.look ? { look: prefs.look } : {}), demo: demoSeen() });
   }
@@ -2444,7 +2517,7 @@ function setMotionReady(ok: boolean) {
   liveRaf = 0;
   wakeLive();
   startOriStream();
-  if (ok && !store.get('trained') && !PING_MODES.has(mode)) trainStart();
+  if (ok && sport === 'tennis' && !store.get('trained') && !PING_MODES.has(mode)) trainStart();
 }
 recenterBtn.addEventListener('click', () => {
   if (orient.calibrate()) {
