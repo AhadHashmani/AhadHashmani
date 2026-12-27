@@ -9,7 +9,6 @@ import { PALETTES, SPECIES, drawAvatar, idlePose } from './avatar.js';
 import { isPlaceholderName, lookCard, FRIEND_SLUGS } from '../shared/athlete-looks.js';
 import { resetPaperMotion } from './paper-motion.js';
 import { FoldLoader, playFoldTransition } from './fold.js';
-import { startArt } from './hero.js';
 import { pun, nextPun, rotatePun } from './puns.js';
 import { RIVAL_NAMES } from '/shared/rivals.js';
 import { nextLoadingMessage, rotateLoading } from '/shared/loading.js';
@@ -1427,7 +1426,6 @@ function toast(message) {
 function boot() {
   measureChrome();
   window.addEventListener('resize', measureChrome);
-  startArt();
   const loader = new FoldLoader($('boot-fold'), { cycle: 1800 }).start();
   $('boot').hidden = false;
   const stopBootPuns = rotateLoading($('boot-note'), 1600);
@@ -1491,28 +1489,6 @@ function boot() {
   $('play-golf')?.addEventListener('click', playGolf);
   $('play-hockey')?.addEventListener('click', playHockey);
   $('open-locker').onclick = () => show('locker');
-  // Leave the card canvases free for WebGL once the directory is in use.
-  const cards = document.querySelectorAll('.friend-art');
-  cards.forEach((card, i) => {
-    const poster = document.createElement('canvas');
-    paintAvatar(poster, { species: SPECIES[i % SPECIES.length].id, palette: i }, 0.4);
-    card.style.background = `center / cover url(${poster.toDataURL()})`;
-  });
-  const friends = new IntersectionObserver((entries) => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
-    friends.disconnect();
-    import('./friend-cards.js').then(({ mountFriendCards }) => {
-      cards.forEach(card => card.style.removeProperty('background'));
-      mountFriendCards();
-    });
-  });
-  const watchCards = () => {
-    window.removeEventListener('scroll', watchCards);
-    document.removeEventListener('focusin', watchCards);
-    cards.forEach(card => friends.observe(card));
-  };
-  window.addEventListener('scroll', watchCards, { passive: true });
-  document.addEventListener('focusin', watchCards);
   $('nav-lobby').onclick = () => show('lobby');
   $('nav-locker').onclick = () => show('locker');
   $('back-lobby').onclick = () => { stopAll(); show('lobby'); };

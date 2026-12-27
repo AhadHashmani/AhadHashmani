@@ -100,3 +100,80 @@
   #view-lobby #phone-pairing { grid-row:2; }
   #view-lobby .quick-start { grid-row:3; }
 }
+
+/* A printed photograph tucked into the first page. */
+body:has(#view-lobby:not([hidden]))::after {
+  background:
+    linear-gradient(144deg,#86cfbd88 0 14%,#4e908c55 14.1%,transparent 14.5%),
+    linear-gradient(322deg,#ff9a676e 0 13%,#ab4d2e36 13.1%,transparent 13.6%),
+    repeating-linear-gradient(87deg,#89582508 0 .7px,transparent .7px 4px),
+    repeating-linear-gradient(7deg,#b7894517 0 .6px,transparent .6px 5px),
+    radial-gradient(ellipse at 45% 30%,#fffaf2,#f2e7cf);
+}
+#view-lobby .paper-cover { padding-block:clamp(18px,3.5vh,48px); }
+#view-lobby .paper-cover-grid { grid-template-rows:auto auto auto; gap:20px 4%; }
+#view-lobby .hero .lede { background:transparent; }
+#view-lobby .hero-art {
+  position:relative; aspect-ratio:1.6; padding:clamp(6px,1vw,13px);
+  transform:translateY(var(--lift,0px)) rotate(-2deg);
+}
+#view-lobby .hero-art::after {
+  content:""; position:absolute; z-index:1; top:-3%; left:36%; width:27%; height:8%;
+  rotate:4deg; background:repeating-linear-gradient(95deg,#f6cf73c9 0 3px,#f4d495c9 3px 5px);
+  box-shadow:0 2px 3px #68431930; pointer-events:none;
+}
+.paper-window { position:relative; overflow:hidden; width:100%; height:100%; }
+.paper-window img { display:block; width:100%; height:100%; object-fit:cover; }
+#view-lobby img.card-art { height:auto; aspect-ratio:1.6; object-fit:cover; }
+#view-lobby .paper-film { margin-top:24px; }
+@media (prefers-reduced-motion:no-preference) {
+  .paper-window img[data-art] { animation:develop 1s cubic-bezier(.19,1,.22,1); transition:transform .45s; }
+  .paper-window img.ink-sweeping { filter:url("#paper-ink-distortion"); }
+  @keyframes develop { from { transform:scale(1.1); filter:saturate(.4); } }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .paper-window:hover img[data-art] { transform:scale(1.045); }
+}
+@media (max-width: 900px) {
+  #view-lobby .paper-cover-grid { gap:14px; }
+  #view-lobby .paper-film { display:grid; grid-template-columns:auto auto auto auto; gap:4px; margin-top:15px; }
+  #view-lobby .paper-film button { font-size:clamp(12px,3.5vw,15px); padding:4px; }
+  #view-lobby .hero-art { transform:rotate(-1deg); }
+}
+@media (max-width:719px) {
+  #view-lobby .hero h1 { font-size:clamp(36px,11vw,52px); }
+  #view-lobby .hero .lede { margin:5px auto; font-size:16px; }
+  #view-lobby .quick-start { display:grid; grid-template-columns:1.4fr 1fr; gap:8px; }
+  #view-lobby .quick-start > * { padding:8px; min-height:48px; }
+  #view-lobby .quick-start .paper-unfold-link { padding:6px; gap:5px; white-space:nowrap; }
+  #view-lobby .paper-film { grid-template-columns:1fr .8fr 1.5fr 1.15fr; }
+  #view-lobby #phone-pairing .pair-link { display:inline-block; padding:6px 0; font-size:15px; }
+  #view-lobby #phone-pairing .fine { font-size:14px; }
+  #view-lobby .hero-art::after { width:22%; left:39%; }
+}
+.paper-window .court-ball { position:absolute; inset:0; pointer-events:none; }
+.paper-window img:not([data-art="tennis"]) + .court-ball { display:none; }
+@media (prefers-reduced-motion:no-preference) {
+  .paper-window .court-ball {
+    transform-origin:83% 67%;
+    animation:serve .85s cubic-bezier(.17,.7,.23,1) both;
+    translate:0 calc(-1 * var(--lift,0px));
+    transition:scale .45s;
+  }
+  @keyframes serve {
+    from { transform:translate(-20%,-15%) rotate(-150deg) scale(.22); }
+    66% { transform:translate(-4%,8%) rotate(-26deg) scale(.87); }
+    to { transform:none; }
+  }
+  .paper-window:hover .court-ball { scale:1.13; }
+}
+#view-lobby .card.live .card-body { flex:1; }
+@media (max-width:359px) {
+  .topbar .brand { font-size:11px; gap:4px; }
+  .topbar .brand .mark { display:none; }
+  .topbar .nav { gap:2px; }
+}
+@media (max-width:400px) {
+  #view-lobby .quick-start { grid-template-columns:minmax(0,1fr) auto; }
+  #view-lobby #play-preview { white-space:normal; min-width:0; font-size:15px; }
+}

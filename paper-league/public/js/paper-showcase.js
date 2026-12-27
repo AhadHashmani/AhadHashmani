@@ -1,5 +1,5 @@
 const cover = document.querySelector('.paper-cover');
-const canvas = cover.querySelector('[data-art]');
+const poster = cover.querySelector('[data-art]');
 const displacement = document.querySelector('#paper-ink-distortion feDisplacementMap');
 const previews = [...cover.querySelectorAll('[data-paper-art]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -15,7 +15,7 @@ function alignPaper() {
   const progress = Math.min(1, Math.max(0, window.scrollY / distance));
   document.body.style.setProperty('--paper-reveal', progress.toFixed(3));
   document.body.style.setProperty('--paper-color', `${progress * 100}%`);
-  canvas.toggleAttribute('data-art-still', reducedMotion.matches);
+  cover.style.setProperty('--lift', reducedMotion.matches ? '0px' : (progress * 34) + 'px');
 }
 
 function queueAlign() {
@@ -25,8 +25,15 @@ function queueAlign() {
 function stopInk() {
   cancelAnimationFrame(inkFrame);
   inkFrame = 0;
-  canvas.classList.remove('ink-sweeping');
+  poster.classList.remove('ink-sweeping');
   displacement.setAttribute('scale', '0');
+}
+
+function setPoster(button) {
+  const sport = button.dataset.paperArt;
+  poster.dataset.art = sport;
+  poster.alt = button.dataset.artLabel;
+  poster.src = '/assets/covers/' + (sport === 'tennis' ? 'court' : sport) + '.webp';
 }
 
 function changeArt(button) {
@@ -37,29 +44,24 @@ function changeArt(button) {
   launch.dataset.play = button.dataset.paperArt;
   launch.textContent = `Play ${button.textContent} →`;
 
-  const switchScene = () => {
-    canvas.dataset.art = button.dataset.paperArt;
-    canvas.setAttribute('aria-label', button.dataset.artLabel);
-  };
-
   stopInk();
-  if (button.dataset.paperArt === canvas.dataset.art) return;
+  if (button.dataset.paperArt === poster.dataset.art) return;
   if (reducedMotion.matches) {
-    switchScene();
+    setPoster(button);
     return;
   }
 
   const start = performance.now();
   let switched = false;
-  canvas.classList.add('ink-sweeping');
+  poster.classList.add('ink-sweeping');
 
   function spread(now) {
     const progress = Math.min(1, (now - start) / 370);
     if (!switched && progress >= .42) {
       switched = true;
-      switchScene();
+      setPoster(button);
     }
-    displacement.setAttribute('scale', (Math.sin(progress * Math.PI) * 47).toFixed(1));
+    displacement.setAttribute('scale', (Math.sin(progress * Math.PI) * 16).toFixed(1));
     if (progress < 1) inkFrame = requestAnimationFrame(spread);
     else stopInk();
   }
@@ -75,8 +77,7 @@ reducedMotion.addEventListener('change', () => {
   if (reducedMotion.matches && inkFrame) {
     const pressed = previews.find((button) => button.getAttribute('aria-pressed') === 'true');
     stopInk();
-    canvas.dataset.art = pressed.dataset.paperArt;
-    canvas.setAttribute('aria-label', pressed.dataset.artLabel);
+    setPoster(pressed);
   }
 });
 new MutationObserver(queueAlign).observe(cover.closest('#view-lobby'), {
@@ -109,3 +110,16 @@ for (const card of document.querySelectorAll('.card.live')) {
     card.classList.toggle('preview');
   });
 }
+
+// Animate only cards entering the viewport. Keep keyboard navigation immediate.
+const reveal = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    reveal.unobserve(entry.target);
+    if (!reducedMotion.matches && !entry.target.matches(':focus-within')) {
+      entry.target.animate([{ opacity: .4, translate: '0 22px' }, { opacity: 1, translate: '0' }],
+        { duration: 360, easing: 'ease-out' });
+    }
+  }
+});
+document.querySelectorAll('.card.live').forEach(card => reveal.observe(card));
