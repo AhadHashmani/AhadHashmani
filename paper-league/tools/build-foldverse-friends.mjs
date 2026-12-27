@@ -409,10 +409,10 @@ function buildFriend(friend) {
     fold(head, 'BeakLong', 0.035, 0.28, [0, -0.02, 0.27], mats.accent, [Math.PI / 2, 0, 0]);
     for (const s of [-1, 1]) {
       const wing = s < 0 ? armL : armR;
-      // three layered feather cards, the last tipped in ink
-      card(wing, 'Wing', [0.05, 0.34, 0.26], [s * 0.03, -0.14, 0.0], mats, { front: 'main', side: 'shade', rot: [0, 0, s * 0.1] });
-      card(wing, 'WingMid', [0.04, 0.28, 0.2], [s * 0.05, -0.2, -0.06], mats, { front: 'shade', side: 'shade', rot: [0, 0, s * 0.16] });
-      card(wing, 'WingTip', [0.035, 0.16, 0.16], [s * 0.07, -0.3, -0.1], mats, { front: 'ink', side: 'ink', rot: [0, 0, s * 0.2] });
+      // Nested, rounded flight feathers taper before the paw, even at full reach.
+      facet(wing, 'Wing', [0.098, 0.235, 0.153], [s * 0.018, -0.091, -0.018], mats.main, { seg: [10, 7], rot: [0.28, 0, s * 0.1] });
+      facet(wing, 'WingMid', [0.061, 0.179, 0.083], [s * 0.046, -0.115, -0.059], mats.shade, { rot: [0.4, 0, s * 0.1] });
+      facet(wing, 'WingTip', [0.041, 0.126, 0.058], [s * 0.05, -0.157, -0.09], mats.ink, { rot: [0.53, 0, s * 0.1] });
       limb(s < 0 ? legL : legR, 'Stilt', 0.02, 0.018, 0.34, [0, -0.12, 0], mats.accent);
     }
     for (const t of [-1, 0, 1]) {

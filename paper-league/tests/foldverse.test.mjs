@@ -104,3 +104,13 @@ test('the Blender source mirrors the exported friends', () => {
   assert.match(blender, /export_animations=True/);
   assert.match(generator, /GLTFExporter/);
 });
+
+test('golf grip anchors and materials are present on every locker friend', () => {
+  for (const slug of new Set([...SLUGS, ...Object.values(FRIEND_SLUGS)])) {
+    const glb = readFileSync(new URL(`../public/assets/blender/foldverse/${slug}.glb`, here));
+    const { nodes } = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+    for (const name of ['Chest', 'ArmLPaw', 'ArmRPaw']) {
+      assert.ok(Number.isInteger(nodes.find(n => n.name === name)?.mesh), slug + ' ' + name);
+    }
+  }
+});

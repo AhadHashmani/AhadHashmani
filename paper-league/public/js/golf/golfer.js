@@ -116,6 +116,101 @@ function cardEdges(mesh, material) {
   return lines;
 }
 
+// The club owns the gloves. Only the links between shoulder, elbow and wrist
+// change length, so a long follow-through never stretches fingers or feathers.
+function golfGrip(body, hands, scene, jersey, trim, ink, mats) {
+  const group = new THREE.Group();
+  body.add(group);
+  const handle = new THREE.Group();
+  hands.add(handle);
+  const glove = new THREE.MeshStandardMaterial({ color: 0xfff6dc, roughness: 0.88 });
+  const seam = new THREE.MeshStandardMaterial({ color: 0xc8b797, roughness: 0.9 });
+  mats.push(glove, seam);
+  const sphere = new THREE.SphereGeometry(1, 14, 10);
+  function oval(parent, material, x, y, z, w, h, d) {
+    const m = new THREE.Mesh(sphere, material);
+    m.position.set(x, y, z);
+    m.scale.set(w, h, d);
+    m.castShadow = true;
+    parent.add(m);
+    return m;
+  }
+  // Low-profile shoes follow the animated leg bones, including during a hop.
+  for (const side of ['L', 'R']) {
+    const leg = scene.getObjectByName('Leg' + side);
+    for (const child of leg.children) {
+      if (/Foot|Toe|Stilt/.test(child.name)) child.visible = false;
+    }
+    oval(leg, ink, 0, -0.23, 0.04, 0.089, 0.03, 0.14);
+    oval(leg, glove, 0, -0.204, 0.04, 0.088, 0.05, 0.136);
+    oval(leg, jersey, 0, -0.178, 0.002, 0.082, 0.053, 0.102);
+    for (const z of [0.056, 0.078]) oval(leg, glove, 0, -0.128 - z * 0.4, z, 0.047, 0.007, 0.007);
+  }
+  const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.011, 0.186, 12), ink);
+  wrap.position.set(0, -0.014, 0.012);
+  handle.add(wrap);
+  const up = new THREE.Vector3(0, 1, 0);
+  const axis = new THREE.Vector3(), bend = new THREE.Vector3();
+  function link(material, r0, r1) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 12), material);
+    m.castShadow = true;
+    group.add(m);
+    return (a, b) => {
+      axis.subVectors(b, a);
+      m.position.lerpVectors(a, b, 0.5);
+      m.scale.y = axis.length();
+      m.quaternion.setFromUnitVectors(up, axis.normalize());
+    };
+  }
+  const sides = [-1, 1].map(side => {
+    const palm = new THREE.Group();
+    palm.name = side < 0 ? 'LeadGlove' : 'TrailGlove';
+    palm.position.set(0, -side * 0.034, 0.012);
+    handle.add(palm);
+    oval(palm, glove, side * 0.021, 0, -0.003, 0.031, 0.036, 0.036);
+    // Folded knuckles around the shaft and an opposing thumb.
+    oval(palm, seam, -side * 0.007, 0, 0.01, 0.031, 0.031, 0.023);
+    for (const n of [-1, 0, 1]) {
+      oval(palm, glove, -side * 0.007, n * 0.019, 0.014,
+        0.032 - 0.003 * Math.abs(n), 0.011, 0.022).rotation.z = side * 0.1;
+    }
+    oval(palm, glove, -side * 0.012, 0.006, -0.019, 0.018, 0.035, 0.017).rotation.z = side * 0.72;
+
+    const shoulder = oval(group, jersey, 0, 0, 0, 0.052, 0.052, 0.052).position;
+    const elbow = oval(group, trim, 0, 0, 0, 0.039, 0.039, 0.039).position;
+    const wrist = new THREE.Vector3(), cuff = new THREE.Vector3(), band = new THREE.Vector3();
+    const sleeve = link(jersey, 0.052, 0.046), hem = link(glove, 0.047, 0.046);
+    const forearm = link(trim, 0.039, 0.029), strap = link(ink, 0.033, 0.034);
+    return joint => {
+      joint.getWorldPosition(shoulder);
+      body.worldToLocal(shoulder);
+      palm.localToWorld(wrist.set(side * 0.035, 0, -0.014));
+      body.worldToLocal(wrist);
+      // Bend outwards and down, keeping each elbow on its side of the chest.
+      axis.subVectors(wrist, shoulder);
+      const distance = axis.length();
+      axis.normalize();
+      bend.set(side, -0.76, 0.24);
+      bend.addScaledVector(axis, -bend.dot(axis)).normalize();
+      const flex = THREE.MathUtils.clamp(0.182 - 0.34 * distance, 0.032, 0.132);
+      elbow.lerpVectors(shoulder, wrist, 0.5).addScaledVector(bend, flex);
+      cuff.lerpVectors(shoulder, elbow, 0.78);
+      band.lerpVectors(elbow, wrist, 0.82);
+      sleeve(shoulder, cuff);
+      hem(cuff, elbow);
+      forearm(elbow, band);
+      strap(band, wrist);
+    };
+  });
+  return (joints, holding) => {
+    group.visible = handle.visible = holding;
+    joints.forEach((joint, i) => {
+      joint.visible = !holding;
+      if (holding) sides[i](joint);
+    });
+  };
+}
+
 export class PaperGolfer {
   /**
    * palette: { color, accent, pattern, label ('P3'), name }
@@ -250,17 +345,16 @@ export class PaperGolfer {
     this.arms.position.set(0, 0.5, 0.12);
     this.body.add(this.arms);
     this.armMeshes = [-1, 1].map((sx) => {
-      const a = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.04), paper);
+      const a = new THREE.Mesh(new THREE.CapsuleGeometry(0.023, 0.19, 4, 10), paper);
       a.position.set(sx * 0.04, -0.1, 0); a.rotation.set(0, 0, -sx * 0.2);
-      cardEdges(a, edgeInk);
       this.arms.add(a);
       return a;
     });
     this.hands = new THREE.Group();
     this.hands.position.set(0, -0.2, 0);
     this.arms.add(this.hands);
-    const grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), team);
-    this.hands.add(grip);
+    this.grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), team);
+    this.hands.add(this.grip);
 
     // Every silhouette keeps the same strike point relative to the grip.
     this.clubs = {};
@@ -322,7 +416,12 @@ export class PaperGolfer {
     const ink = new THREE.MeshBasicMaterial({ color: 0x222235, side: THREE.BackSide });
     this.mats.push(ink);
     const meshes = [];
-    scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+    scene.traverse(o => {
+      // The crane also plays archery. Hide the whole strap group, including
+      // the individual faces exported for its different paper materials.
+      if (/^(Quiver|Fletch)/.test(o.name)) o.visible = false;
+      if (o.isMesh) meshes.push(o);
+    });
     for (const mesh of meshes) {
       mesh.castShadow = true;
       if (color && /^(Chest|Arm[LR]Sleeve)$/.test(mesh.name)) {
@@ -331,33 +430,51 @@ export class PaperGolfer {
       }
       this.mats.push(mesh.material);
       const hull = new THREE.Mesh(mesh.geometry, ink);
-      hull.scale.setScalar(1.055);
+      hull.scale.setScalar(1.032);
       mesh.add(hull);
     }
     for (const child of this.body.children) child.visible = child === this.arms;
     this.armMeshes.forEach(arm => { arm.visible = false; });
     this.body.add(scene);
     this.joints = ['ArmL','ArmR'].map(name => scene.getObjectByName(name));
+    this.spine = scene.getObjectByName('Body');
+    this.friendHead = scene.getObjectByName('Head');
+    this.baseSpine = this.spine.quaternion.clone();
+    this.baseHead = this.friendHead.quaternion.clone();
+    this.grip.visible = false;
+    const jersey = scene.getObjectByName('Chest').material;
+    const trim = scene.getObjectByName('ArmLPaw').material;
+    const strap = new THREE.MeshStandardMaterial({ color: 0x343141, roughness: 0.8 });
+    this.mats.push(strap);
+    if (this.club) this.poseGrip = golfGrip(this.body, this.hands, scene, jersey, trim, strap, this.mats);
     this.mixer = new THREE.AnimationMixer(scene);
     this.moves = Object.fromEntries(animations.map(clip => [clip.name, this.mixer.clipAction(clip)]));
   }
 
-  // Same local -Y axis and 0.25 rest reach as Foldverse. Both paws share
-  // the rotating grip so all stationery clubs keep their strike point.
+  // Unarmed workers retain their animated paws.
   reachForHands(dt) {
     const action = this.moves[this.hop ? 'move' : 'idle'];
     if (this.action !== action) {
       this.action?.fadeOut(0.1);
       this.action = action.reset().fadeIn(0.1).play();
     }
+    // Restore the clip pose before mixing. Three can skip writing a track
+    // on identical frames, so additive offsets must never feed back in.
+    this.spine.quaternion.copy(this.baseSpine);
+    this.friendHead.quaternion.copy(this.baseHead);
     this.mixer.update(dt);
-    const down = new THREE.Vector3(0, -1, 0), dir = new THREE.Vector3();
-    this.joints.forEach((joint, i) => {
-      this.hands.localToWorld(dir.set(0, i ? -0.035 : 0.035, 0));
-      joint.parent.worldToLocal(dir).sub(joint.position);
-      joint.scale.y = THREE.MathUtils.clamp(dir.length() / 0.25, 0.55, 1.9);
-      joint.quaternion.setFromUnitVectors(down, dir.normalize());
-    });
+    this.baseSpine.copy(this.spine.quaternion);
+    this.baseHead.copy(this.friendHead.quaternion);
+    if (this.club) {
+      // Begin with a slight forward lean. Let the shoulders turn through
+      // the swing while the eyes stay on the ball until the follow-through.
+      const coil = this.club === 'putter' ? 0 : Math.sin(this.theta);
+      this.spine.rotation.x += 0.13;
+      this.spine.rotation.y += 0.36 * coil;
+      this.friendHead.rotation.x += 0.19 - Math.max(0, this.theta) * 0.1;
+      this.friendHead.rotation.y -= 0.30 * coil + Math.min(0, this.bodyTurn);
+    }
+    this.poseGrip?.(this.joints, !!this.club);
   }
 
   setClub(id) {
@@ -555,11 +672,14 @@ export class PaperGolfer {
     this.mouth.rotation.z = mouthSmile >= 0 ? Math.PI : 0;
     this.mouth.scale.setScalar(0.8 + Math.abs(mouthSmile) * 0.25);
 
-    // Arms: a swing angle, or cheering arms up.
+    // Keep both hands in front of the chest at the top of the arc. At
+    // impact the original pivot and shaft angle are exact for every club.
+    const lift = this.club && this.club !== 'putter' ? (1 - Math.cos(this.theta)) / 2 : 0;
+    this.arms.position.z = 0.12 + 0.135 * lift;
     if (armsUp > 0 && this.mood === 'cheer') {
       this.arms.rotation.set(0, 0, Math.PI * 0.95 + Math.sin(this.moodT * 9) * 0.1);
     } else {
-      this.arms.rotation.set(-0.59, 0, this.theta);
+      this.arms.rotation.set(-0.59 + 0.79 * lift, 0, this.theta);
     }
     if (this.mixer) this.reachForHands(dt);
   }
