@@ -335,3 +335,22 @@ test('the optional timer passes a turn without a stroke, then waits for the host
   M.impact(m, committed.spec.shotId);
   assert.equal(M.expireTurn(m, m.turn).ok, false);
 });
+
+test('solo rounds finish at each selected length, including the elevator and back nine', async () => {
+  const { courseSummary } = await import('../shared/golf-course.js');
+  const { cleanOptions } = await import('../shared/golf-protocol.js');
+  for (const length of [3, 9, 18]) {
+    const holes = courseSummary(cleanOptions({ length }).length);
+    const m = M.createMatch({ holes, players: 1 });
+    for (let h = 0; h < length; h++) {
+      M.beginHole(m, h);
+      stroke(m, 0, { type: 'rest' });
+      stroke(m, 0, { type: 'holed' });
+      if (M.completeHole(m, h).scene) { M.startScene(m, h); M.endScene(m, h); }
+      M.advanceHole(m, h);
+    }
+    assert.equal(m.phase, 'matchOver');
+    assert.equal(M.playerTotals(m, 0).strokes, length * 2);
+  }
+  assert.equal(cleanOptions({ length: -1 }).length, 9);
+});

@@ -141,7 +141,7 @@ export class DeskGolfGame {
       socket, room: this.roomCode,
       onRoster: (r) => this._onRoster(r),
       onInput: (msg) => this._onRemoteInput(msg),
-      onRestore: (snap) => { this.resumeSnapshot = snap && !this.match && snap.holeList?.length === 9 && snap.party?.length >= 2 ? snap : null; this._renderMeeting(); },
+      onRestore: (snap) => { this.resumeSnapshot = snap && !this.match && snap.party?.length >= 1 && snap.holeList?.length === cleanOptions(snap.options).length && snap.holeList.every((id, i) => id === i) ? snap : null; this._renderMeeting(); },
     });
 
     this.ready = true;
@@ -481,11 +481,11 @@ export class DeskGolfGame {
     const seats = this._meetingSeats();
     const ready = this._readySeats();
     const active = document.activeElement;
-    const focusAct = el.contains(active) ? (active?.dataset?.act ? `[data-act="${active.dataset.act}"]${active.dataset.seconds ? `[data-seconds="${active.dataset.seconds}"]` : ''}` : active?.id ? `#${active.id}` : null) : null;
+    const focusAct = el.contains(active) ? (active?.dataset?.act ? `[data-act="${active.dataset.act}"]${active.dataset.length ? `[data-length="${active.dataset.length}"]` : active.dataset.seconds ? `[data-seconds="${active.dataset.seconds}"]` : ''}` : active?.id ? `#${active.id}` : null) : null;
     const typed = $('gm-local-name')?.value || '';
     renderMeeting(el, {
       room: this.roomCode, pairing: this.pairing, seats, options: this.options,
-      canStart: ready.length >= 2, readyCount: ready.length,
+      canStart: ready.length > 0 || !seats.length, readyCount: ready.length,
       resume: this.resumeSnapshot ? { hole: (this.resumeSnapshot.match?.holeIndex ?? 0) + 1, length: this.resumeSnapshot.holeList?.length || this.resumeSnapshot.options?.length } : null,
     });
     if ($('gm-local-name')) $('gm-local-name').value = typed;
@@ -497,7 +497,8 @@ export class DeskGolfGame {
       this._startMusic();
       this.audio.ui();
       const act = b.dataset.act;
-      if (act === 'timer') { this.options.timerSeconds = Number(b.dataset.seconds); this._saveOptions(); this._renderMeeting(); }
+      if (act === 'length') { this.options.length = Number(b.dataset.length); this._saveOptions(); this._renderMeeting(); }
+      else if (act === 'timer') { this.options.timerSeconds = Number(b.dataset.seconds); this._saveOptions(); this._renderMeeting(); }
       else if (act === 'perks') { this.options.perks = !this.options.perks; this._saveOptions(); this._renderMeeting(); }
       else if (act === 'add-local') {
         const input = $('gm-local-name');
@@ -548,7 +549,10 @@ export class DeskGolfGame {
   /** Start a round with everyone ready (phones) plus golfers on this screen. */
   begin() {
     const seats = this._readySeats();
-    if (seats.length < 2) return;
+    if (!seats.length && !this._meetingSeats().length) {
+      seats.push({ local: true, seat: 'solo', slot: 0, name: cleanName($('gm-local-name')?.value || '') || 'Player 1' });
+    }
+    if (!seats.length) return;
     this.audio.unlock();
     this._startMusic();
     this.audio.ui();
@@ -564,7 +568,7 @@ export class DeskGolfGame {
     if (!orientation && this.el['golf-orientation']) this.el['golf-orientation'].hidden = true;
     this._toggleCard(false);
     this.matchOptions = cleanOptions(options);
-    this.holeList = orientation ? [0] : Course.courseFor();
+    this.holeList = orientation ? [0] : Course.courseFor(this.matchOptions.length);
     const holes = this.holeList.map((i) => ({ ...Course.COURSE[i], cutscene: Course.COURSE[i]?.cutscene || null }));
     this.match = M.createMatch({ holes, players: party.length, timerSeconds: orientation ? 0 : this.matchOptions.timerSeconds });
     this.perks = K.createPerks({ seed: K.seedFrom(this.match.matchId), players: party.length, enabled: !orientation && options.perks });
@@ -603,7 +607,7 @@ export class DeskGolfGame {
     this._toggleCard(false);
     // Phones that left since are dropped; everyone else plays again with their presets.
     const live = this.party.filter((p) => p.source === 'local' || (this.roster.seats || []).some((s) => s.seat === p.seat && s.connected));
-    if (live.length < 2) {
+    if (!live.length) {
       this.match = null;
       this._buildParty([]);
       this._loadHole(0);

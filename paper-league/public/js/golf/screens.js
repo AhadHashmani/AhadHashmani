@@ -4,7 +4,7 @@
  * actions come back through `data-act` attributes. Every typed name goes
  * through escapeHtml.
  */
-import { escapeHtml as esc, SEAT_LOOKS, PRESETS, MAX_SEATS, SHOT_TIMERS } from '/shared/golf-protocol.js';
+import { escapeHtml as esc, SEAT_LOOKS, PRESETS, MAX_SEATS, LENGTHS, SHOT_TIMERS } from '/shared/golf-protocol.js';
 import { formatRelative } from '/shared/golf-match.js';
 
 const hex = (n) => `#${(n >>> 0).toString(16).padStart(6, '0')}`;
@@ -29,13 +29,14 @@ export function renderMeeting(el, s) {
       ${!p.local && !p.connected && p.overdue ? `<button type="button" class="gm-x" data-act="free-seat" data-seat="${p.seat}">Free seat</button>` : ''}
     </li>`;
   }).join('');
+  const lengths = LENGTHS.map(n => `<button type="button" class="gm-opt${s.options.length === n ? ' on' : ''}" data-act="length" data-length="${n}" aria-pressed="${s.options.length === n}">${n} holes</button>`).join('');
   const timerButtons = SHOT_TIMERS.map((seconds) => `<button type="button" class="gm-opt${s.options.timerSeconds === seconds ? ' on' : ''}" data-act="timer" data-seconds="${seconds}" aria-pressed="${s.options.timerSeconds === seconds}">${seconds ? `${seconds}s` : 'Off'}</button>`).join('');
   el.innerHTML = `
   <div class="gm-sheet" role="region" aria-labelledby="gm-title">
     <header class="gm-head">
       <p class="gm-kicker">Headquarters › Golf</p>
       <h2 id="gm-title">Meeting Room <small>local lobby</small></h2>
-      <p class="gm-sub">Scan the code or open the link on each phone, type a name, pick a look and tap Ready. 2–8 golfers.</p>
+      <p class="gm-sub">Play solo here or scan to join with a phone. Choose motion or touch and tap Ready.</p>
     </header>
     <div class="gm-grid">
       <section class="gm-join" aria-label="Join this room">
@@ -53,7 +54,8 @@ export function renderMeeting(el, s) {
         </div>
       </section>
       <section class="gm-options" aria-label="Round options">
-        <h3>Nine-hole round · Par 36</h3>
+        <h3>Round length</h3>
+        <div class="gm-opts" role="group" aria-label="Round length">${lengths}</div>
         <button type="button" class="gm-opt${s.options.perks ? ' on' : ''}" data-act="perks" aria-pressed="${s.options.perks}">Office Perks: ${s.options.perks ? 'ON — party pickups' : 'OFF — pure stroke play'}</button>
         <p class="gm-fine">Stroke play. Lowest total wins. Tied totals share the win.</p>
         <h3>Shot timer</h3>
@@ -61,7 +63,7 @@ export function renderMeeting(el, s) {
         ${s.options.timerSeconds ? '<p class="gm-fine">Time runs while aiming. A timeout passes the turn without a stroke. After two timeouts, the host can grant more time or mark the golfer DNF.</p>' : ''}
         ${s.resume ? `<button type="button" class="gm-btn alt" data-act="resume">Resume round in progress (hole ${s.resume.hole} of ${s.resume.length})</button>` : ''}
         <button type="button" class="gm-btn alt" data-act="orientation" ${s.seats.length ? '' : 'disabled'}>Employee Orientation <small>hands-on tutorial</small></button>
-        <button type="button" class="gm-btn primary" data-act="start" ${s.canStart ? '' : 'disabled'}>${s.canStart ? `Start ${s.options.length} holes with ${s.readyCount} golfer${s.readyCount === 1 ? '' : 's'}` : 'Waiting for two ready golfers'}</button>
+        <button type="button" class="gm-btn primary" data-act="start" ${s.canStart ? '' : 'disabled'}>${!s.seats.length ? 'Play solo here' : s.canStart ? `Start ${s.options.length} holes with ${s.readyCount} golfer${s.readyCount === 1 ? '' : 's'}` : 'Waiting for Ready'}</button>
         <button type="button" class="gm-btn ghost" data-act="clock-out">Clock Out <small>leave golf</small></button>
       </section>
     </div>

@@ -52,12 +52,13 @@ test('eighteen holes: the front nine keeps its ids, names and pars; the back nin
   }
 });
 
-test('competitive course always has nine holes and retains the elevator at four', () => {
-  for (const length of [undefined, 3, 9, 18]) {
-    assert.deepEqual(courseFor(length), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+test('rounds use the chosen length, default to nine and retain the elevator at four', () => {
+  for (const length of [undefined, 3, 9, 18, 200]) {
+    const n = [3, 9, 18].includes(length) ? length : 9;
+    assert.deepEqual(courseFor(length), Array.from({ length: n }, (_, i) => i));
     const summary = courseSummary(length);
-    assert.equal(summary[3].cutscene, 'elevator');
-    assert.equal(summary.reduce((par, hole) => par + hole.par, 0), 36);
+    if (n > 3) assert.equal(summary[3].cutscene, 'elevator');
+    assert.deepEqual(summary, COURSE.slice(0, n));
   }
 });
 

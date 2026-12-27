@@ -22,9 +22,9 @@ test('the course: nine competitive holes, par 36, with extra authored rooms kept
   assert.equal(COURSE[3].cutscene, 'elevator');
   assert.equal(COURSE.filter((h) => h.cutscene).length, 1);
   assert.equal(new Set(COURSE.map((h) => h.name)).size, 18);
-  assert.deepEqual(courseFor(3), courseFor());
+  assert.deepEqual(courseFor(3), [0, 1, 2]);
   assert.deepEqual(courseFor(9), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.equal(courseFor(18).length, 9);
+  assert.equal(courseFor(18).length, 18);
 });
 
 test('five office-supply clubs with sane relative tuning', () => {

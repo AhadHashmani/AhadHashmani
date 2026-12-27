@@ -366,7 +366,8 @@
 .gm-local-row { display: flex; gap: 6px; margin-top: 6px; }
 .gm-local-row input { flex: 1; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 2px solid var(--g-ink); font: 700 16px var(--sans); background: #fff; }
 .gm-options { display: grid; gap: 8px; }
-.gm-opts { display: grid; gap: 6px; }
+.gm-opts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.gm-opts .gm-opt { padding: 8px 2px; text-align: center; min-height: 44px; }
 .gm-opt, .gm-btn {
   min-height: 48px; padding: 10px 14px; border-radius: 12px; border: 2px solid var(--g-ink); background: var(--g-paper);
   font: 900 15px/1.15 var(--sans); color: var(--g-ink); cursor: pointer; text-align: left; box-shadow: 0 3px 0 rgba(42, 43, 61, 0.18);
@@ -413,8 +414,17 @@
 .golf-fine-cap { margin: 0; padding: 6px 12px; border-radius: 9px; background: var(--g-paper); border: 2px solid var(--g-ink); font: 800 14px/1.3 var(--sans); color: var(--g-ink); }
 
 @media (max-width: 980px) {
-  .gm-grid { grid-template-columns: 1fr; }
+  .gm-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .gm-options { grid-row: 1 / 3; grid-column: 1; }
+  .gm-seat.empty { display: none; }
+  .gm-qr { max-width: 190px; }
   .golf-orientation { top: auto; bottom: 80px; width: min(380px, 90vw); }
+}
+@media (max-width: 640px) {
+  .gm-grid { grid-template-columns: minmax(0, 1fr); }
+  .gm-sheet { padding: 14px; }
+  .gm-options { grid-row: 1; }
+  .gm-head h2 small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .g-sticker { animation: none; }

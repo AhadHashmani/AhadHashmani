@@ -1,3 +1,4 @@
+import { LENGTHS, ROUND_LENGTH } from './golf-protocol.js';
 /**
  * Paper League Golf — the eighteen-hole office course, as data.
  *
@@ -1186,15 +1187,12 @@ export const COURSE = HOLE_DEFS.map((d, i) => ({ index: i, number: i + 1, id: d.
 /** Par of the classic front nine (the default nine-hole round). */
 export const COURSE_PAR = HOLE_DEFS.slice(0, 9).reduce((a, d) => a + d.par, 0);
 
-const ROUND_INDICES = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8]);
-
-/** The nine rooms in competitive play order. Extra authored rooms remain as source assets. */
-export function courseFor() {
-  return [...ROUND_INDICES];
+export function courseFor(length = ROUND_LENGTH) {
+  return COURSE.slice(0, LENGTHS.includes(length) ? length : ROUND_LENGTH).map(h => h.index);
 }
 
-export function courseSummary() {
-  return ROUND_INDICES.map((i) => COURSE[i]);
+export function courseSummary(length) {
+  return courseFor(length).map(i => COURSE[i]);
 }
 
 export { R as BALL_RADIUS_UNITS };

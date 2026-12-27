@@ -146,7 +146,7 @@ export const EMOTES = [
 
 /* ── match options ────────────────────────────────────────────────────────── */
 
-// Saved profile history can still contain rounds from the previous release.
+// Supported round lengths for hosts, phones and saved cards.
 export const LENGTHS = [3, 9, 18];
 export const ROUND_LENGTH = 9;
 export const SHOT_TIMERS = [0, 25, 35, 45];
@@ -155,7 +155,7 @@ export const DEFAULT_OPTIONS = { length: ROUND_LENGTH, perks: false, timerSecond
 export function cleanOptions(o = {}) {
   const timerSeconds = Number(o.timerSeconds);
   return {
-    length: ROUND_LENGTH,
+    length: LENGTHS.includes(Number(o.length)) ? Number(o.length) : ROUND_LENGTH,
     perks: o.perks === undefined ? DEFAULT_OPTIONS.perks : Boolean(o.perks),
     timerSeconds: SHOT_TIMERS.includes(timerSeconds) ? timerSeconds : DEFAULT_OPTIONS.timerSeconds,
   };
