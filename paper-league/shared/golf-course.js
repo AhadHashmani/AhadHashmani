@@ -258,7 +258,7 @@ const HOLE_DEFS = [
       box([0, 7.3, -15.0], [11, 3.4, 0.2], 'woodLight', { surface: 'wood', fade: true, tag: 'panel' }),
       prop('sign', [0, 8.2, -14.75], { text: 'RECEPTION', sub: 'Please ring for golf', w: 9, h: 2 }),
       prop('deskBell', [3.5, 11, -18]), prop('monitor', [-4, 11, -19.5], { yaw: Math.PI }),
-      prop('keyboard', [-4, 11, -17.6]), prop('paperStack', [6.5, 11, -18.5]),
+      prop('artist', [-4, 11, -23.1], { job: 'type', scale: 0.86 }), prop('keyboard', [-4, 11, -18.8]), prop('paperStack', [6.5, 11, -18.5]),
       // Folder ramp and the manila green.
       ramp([0, -23.2, 0], [0, -27, 0.36], 12, { mat: 'sticky', surface: 'paper' }),
       stack({ x: 0, z: -33, w: 12, d: 12, h: 0.36, mat: 'manila', surface: 'paper', tag: 'green' }),
@@ -372,6 +372,7 @@ const HOLE_DEFS = [
       prop('coffeeMachine', [-10.6, 9, -3.5]), prop('donuts', [-10.6, 9, 0.5]),
       box([10.6, 9, -46.5], [1.4, 9, 2.4], 'fridge', { surface: 'metal', fade: true, tag: 'fridge' }),
       ...desk({ x: -8.4, z: -43.5, w: 4.4, d: 4.4, h: 7.4, mat: 'woodLight', legMat: 'chrome' }),
+      prop('artist', [-8.4, 7.4, -47.6], { job: 'sip', scale: 0.75 }),
       prop('poster', [-11.65, 10, -38], { yaw: Math.PI / 2, text: 'CLEAN UP', sub: 'your own spills', w: 7, h: 3 }),
       prop('stickySign', [9.2, 0, -19], { text: 'SAFE\nLINE →', color: 'yellow', yaw: -0.2 }),
       prop('wetFloor', [3.4, 0, -21.5], { yaw: -0.5 }),
@@ -1109,10 +1110,36 @@ function toCollider(p) {
 
 
 /** Everything a hole needs, in world units, ready for the renderer and the physics. */
+// One-hole party challenge. Its results stay separate from the office scorecards.
+const INK_SPILL = [[-6.9, -10, 2.1], [-4.7, -10.4, 1.4], [-3.3, -9.7, 0.65], [-2.4, -10.5, 0.24]];
+export const DOODLE = {
+  id: 'doodle', name: 'Doodle Break', floor: 1, par: 3, light: 'warm',
+  blurb: 'Bank off the eraser or chip past the coffee. Use the folded ramp to reach the mint page.',
+  landmark: 'The illustrator’s sketchbook',
+  tee: [0, 0], goal: { type: 'cup', x: 0, y: 0.48, z: -24, r: 0.23 },
+  bounds: [-15, -31, 15, 6], route: [[0, 0], [0, -11], [0, -19], [0, -24]],
+  hazards: [{ id: 'spill', label: 'Coffee spill', shape: 'circles', top: 0, circles: INK_SPILL }],
+  build: () => [
+    box([0, -1.08, -12.5], [15, 0.65, 18.5], 'woodLight', { surface: 'wood', tag: 'table' }),
+    box([0, -0.215, -12.5], [8, 0.215, 17], 'napkin', { surface: 'paper', tag: 'page' }),
+    stack({ x: 0, z: -24, w: 10, d: 10, h: 0.48, mat: 'mintPage', tag: 'green' }),
+    ramp([0, -14, 0], [0, -19, 0.48], 5, { mat: 'sticky', surface: 'paper' }),
+    prop('folds', [0, 0, -16.5], { w: 5, l: 5 }),
+    box([4.1, 0.56, -10], [1.05, 0.56, 3.2], 'eraser', { yaw: -0.32, surface: 'plastic', tag: 'eraser' }),
+    capsule([-6.9, 0.34, -1], [-6.9, 0.34, -7], 0.32, 'sticky', { surface: 'wood', tag: 'pencil' }),
+    cyl([-10.6, 1.57, -10], 2.4, 2, 'mugRed', { surface: 'plastic', tag: 'mug' }),
+    prop('spill', [0, 0.008, 0], { circles: INK_SPILL }),
+    box([10, -0.14, -24], [4.5, 0.29, 5], 'manila', { surface: 'paper', tag: 'pad' }),
+    prop('studio', [0, 0, 0]), prop('artist', [4, 0, -32], { job: 'draw' }),
+    prop('plant', [-12, -0.43, -26], { scale: 4 }),
+    prop('deskLamp', [12, -0.43, -13], { scale: 3 }),
+  ],
+};
+
 export function buildHole(index) {
-  const d = HOLE_DEFS[index];
+  const d = index === DOODLE.id ? DOODLE : HOLE_DEFS[index];
   if (!d) throw new Error(`no hole ${index}`);
-  const [ox, oz] = ORIGINS[index];
+  const [ox, oz] = d === DOODLE ? [0, 0] : ORIGINS[index];
   const local = d.build();
   const fanPosition = FAN_POSITIONS[d.id];
   let fan = null;
@@ -1151,7 +1178,7 @@ export function buildHole(index) {
   const perkEligible = d.perkEligible !== false && Boolean(d.perks?.length);
   return {
     index,
-    number: index + 1,
+    number: d === DOODLE ? 1 : index + 1,
     id: d.id,
     name: d.name,
     par: d.par,

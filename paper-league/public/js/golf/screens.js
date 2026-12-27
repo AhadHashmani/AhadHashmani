@@ -54,6 +54,7 @@ export function renderMeeting(el, s) {
         </div>
       </section>
       <section class="gm-options" aria-label="Round options">
+        <button type="button" class="gm-btn gm-doodle" data-act="doodle" ${s.canStart ? '' : 'disabled'}>Doodle Break <small>Play one hole · sketchbook par 3</small></button>
         <h3>Round length</h3>
         <div class="gm-opts" role="group" aria-label="Round length">${lengths}</div>
         <button type="button" class="gm-opt${s.options.perks ? ' on' : ''}" data-act="perks" aria-pressed="${s.options.perks}">Office Perks: ${s.options.perks ? 'ON — party pickups' : 'OFF — pure stroke play'}</button>
@@ -128,7 +129,7 @@ export function renderReview(el, s) {
   const pager = pages > 1 ? `<div class="gr-pager" role="group" aria-label="Scorecard pages">${Array.from({ length: pages }, (_, k) => `<button type="button" class="gm-opt${k === page ? ' on' : ''}" data-act="page" data-page="${k}" aria-pressed="${k === page}">${k ? 'Back nine' : 'Front nine'}</button>`).join('')}</div>` : '';
   el.innerHTML = `<div class="gc-clip gr" role="dialog" aria-modal="true" aria-labelledby="gr-title">
     <div class="gc-top"><h2 id="gr-title">${over ? 'Performance Review' : 'Scorecard'} <small>${over ? 'final' : 'live'}</small></h2>
-      <p>Stroke play · ${holes.length} holes · par ${parTotal}${s.verdict ? ` · ${esc(s.verdict)}` : ''}</p></div>
+      <p>Stroke play · ${holes.length === 1 ? '1 hole' : `${holes.length} holes`} · par ${parTotal}${s.verdict ? ` · ${esc(s.verdict)}` : ''}</p></div>
     <ol class="gr-summary">${summary}</ol>
     ${pager}
     <div class="gc-scroll"><table class="gc-table"><thead><tr><th scope="col">Hole</th>${head}</tr><tr class="par"><th scope="row">Par</th>${pars}</tr></thead><tbody>${rows}</tbody></table></div>

@@ -394,3 +394,17 @@ test('set pieces: the broken mug, the boardroom shortcut, the upstairs arrival',
   assert.ok(docRamp.params.b[2] - top >= 0 && docRamp.params.b[2] - top < 0.08, 'the ramp meets the table top with no lip');
   assert.ok(bd.colliders.some((c) => c.tag === 'laptop'));
 });
+
+test('Doodle Break has a playable ramp, coffee penalty, bank, desk edge and cup', () => {
+  const h = buildHole('doodle'), w = worldOf(h);
+  assert.equal(h.par, 3);
+  assert.ok(!COURSE.some(row => row.id === h.id));
+  for (const t of h.tees) assert.ok(Math.abs(groundHeight(w, t.x, t.z)) < 1e-5);
+  const shot = (p, v) => simulate(w, p, v).outcome;
+  assert.equal(shot([-4.7, R, -8], [0, 0, -4]).hazard, 'spill');
+  assert.equal(shot([13, R - 0.43, -4], [8, 0, 0]).type, 'oob');
+  assert.ok(shot([4.1, R, -5], [0, 0, -6]).at[0] > 4.2);
+  assert.ok(shot([0, R, -12], [0, 0, -8]).at[1] > R + 0.2);
+  assert.equal(shot([0, R, 0], launchVelocity(clubById('loft'), 0, 0.98, 0)).type, 'holed');
+  assert.equal(shot([0, 0.48 + R, -20], launchVelocity(clubById('putter'), 0, 0.58, 0)).type, 'holed');
+});

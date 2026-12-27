@@ -433,3 +433,39 @@
 /* The contextual hint sits just above the club bar, clear of the clubs, lie note and tool row. */
 .gh-hint { left: 18px; bottom: 142px; transform: none; text-align: left; max-width: min(500px, 40vw); }
 .gh-lie { max-width: min(520px, 46vw); }
+
+.gm-btn.gm-doodle {
+  background: repeating-linear-gradient(transparent 0 17px, #22637622 17px 18px), #a9e7ca;
+  color: var(--g-ink); font: 900 23px/1.08 var(--display); text-align: left;
+  border-left: 8px solid #215f61; padding: 11px 14px; margin-bottom: 5px;
+}
+.gm-doodle small { display: block; font: 700 14px/1.35 var(--sans); }
+.gm-doodle:disabled { opacity: .6; }
+
+/* Keep the target visible between the top score strip and the bottom controls. */
+.gh-hint { padding: 5px 9px; border-radius: 7px; background: #282637d9; }
+.gh-hint:empty { display: none; }
+@media (max-width: 980px) {
+  .gh-tools kbd, .gh-clubs kbd { display: none !important; }
+  .gh-tools { gap: 4px; max-width: 49vw; flex-wrap: wrap; justify-content: flex-end; }
+  .gh-tools button { padding: 7px 5px; }
+  .gh-left { bottom: 8px; }
+  .gh-lie { display: none; }
+  .gh-players { bottom: 86px; }
+  .gh-players .gh-pcard:not(.up) { display: none; }
+  .gh-clubs button { padding-inline: 4px; }
+  .gh-carry { top: 286px; right: 12px; max-width: 150px; }
+  .gh-carry small { display: none; }
+}
+@media (max-width: 640px) {
+  .gh-turn { top: 10px; right: 8px; bottom: auto; left: auto; transform: none; max-width: 38vw; white-space: normal; padding: 7px; letter-spacing: .02em; text-align: center; }
+  .gh-left { right: 8px; max-width: none; bottom: 106px; }
+  .gh-clubs button { font-size: clamp(10px, 3vw, 13px); min-height: 44px; padding-inline: 2px; }
+  .gh-lie { display: none; }
+  .gh-tools { display: grid; grid-template-columns: repeat(3, 1fr); left: 8px; max-width: none; }
+  .gh-tools button { min-height: 44px; font-size: 13px; }
+  .gh-meter { top: 64px; padding: 6px; width: 110px; }
+  .gh-bar { height: 96px; width: 22px; }
+  .gh-carry { top: 111px; right: auto; left: 8px; max-width: 45vw; }
+  .gh-warn { top: 205px; width: 90%; }
+}

@@ -512,7 +512,7 @@ export class DeskGolfGame {
         this.localSeats = this.localSeats.filter((l) => String(l.seat) !== b.dataset.seat);
         this._renderMeeting();
       } else if (act === 'free-seat') { this.room.free(Number(b.dataset.seat)); }
-      else if (act === 'start') this.begin();
+      else if (act === 'start' || act === 'doodle') this.begin(act === 'doodle');
       else if (act === 'orientation') this._startOrientation();
       else if (act === 'resume') this._resume(this.resumeSnapshot);
       else if (act === 'clock-out') this._clockOut();
@@ -547,7 +547,7 @@ export class DeskGolfGame {
   }
 
   /** Start a round with everyone ready (phones) plus golfers on this screen. */
-  begin() {
+  begin(doodle = false) {
     const seats = this._readySeats();
     if (!seats.length && !this._meetingSeats().length) {
       seats.push({ local: true, seat: 'solo', slot: 0, name: cleanName($('gm-local-name')?.value || '') || 'Player 1' });
@@ -557,10 +557,10 @@ export class DeskGolfGame {
     this._startMusic();
     this.audio.ui();
     this.startedAt = performance.now();
-    this._newMatch(this._partyFromSeats(seats), this.options);
+    this._newMatch(this._partyFromSeats(seats), this.options, { doodle });
   }
 
-  _newMatch(party, options, { orientation = false } = {}) {
+  _newMatch(party, options, { orientation = false, doodle = false } = {}) {
     this.started = true;
     this.view = orientation ? 'orientation' : 'match';
     if (this.el['golf-meeting']) this.el['golf-meeting'].hidden = true;
@@ -568,10 +568,11 @@ export class DeskGolfGame {
     if (!orientation && this.el['golf-orientation']) this.el['golf-orientation'].hidden = true;
     this._toggleCard(false);
     this.matchOptions = cleanOptions(options);
-    this.holeList = orientation ? [0] : Course.courseFor(this.matchOptions.length);
-    const holes = this.holeList.map((i) => ({ ...Course.COURSE[i], cutscene: Course.COURSE[i]?.cutscene || null }));
+    this.doodle = doodle;
+    this.holeList = doodle ? [Course.DOODLE.id] : orientation ? [0] : Course.courseFor(this.matchOptions.length);
+    const holes = doodle ? [Course.DOODLE] : this.holeList.map(i => Course.COURSE[i]);
     this.match = M.createMatch({ holes, players: party.length, timerSeconds: orientation ? 0 : this.matchOptions.timerSeconds });
-    this.perks = K.createPerks({ seed: K.seedFrom(this.match.matchId), players: party.length, enabled: !orientation && options.perks });
+    this.perks = K.createPerks({ seed: K.seedFrom(this.match.matchId), players: party.length, enabled: !orientation && !doodle && options.perks });
     this.reported = false;
     if (this.el['golf-timeout']) this.el['golf-timeout'].hidden = true;
     this.strokeAnim = null;
@@ -619,7 +620,7 @@ export class DeskGolfGame {
       return s ? { ...p, preset: s.preset || p.preset, name: s.name || p.name } : p;
     });
     this.startedAt = performance.now();
-    this._newMatch(keep, this.matchOptions || this.options);
+    this._newMatch(keep, this.matchOptions || this.options, { doodle: this.doodle });
   }
 
   setPaused(on) {
@@ -634,7 +635,7 @@ export class DeskGolfGame {
     if (!running) { this._exit(); return; }
     this._confirm('Clock Out?', 'The round in progress will end, and nobody gets credit for an unfinished round.', 'End round and leave', () => {
       this._reportResult(false);
-      this.room.snapshot(null);
+      if (!this.doodle) this.room.snapshot(null);
       this._exit();
     });
   }
@@ -743,7 +744,7 @@ export class DeskGolfGame {
     const base = groundHeight(w, t.x, t.z);
     const out = [];
     for (let i = 0; i < n; i += 1) {
-      const [side, back] = offs[i];
+      const [side, back] = n === 1 && hole.id === Course.DOODLE.id ? [0, 0] : offs[i];
       let x = t.x + rx * side + fx * back, z = t.z + rz * side + fz * back;
       let y = groundHeight(w, x, z, base + 1);
       if (!Number.isFinite(y) || insideSolid(w, [x, y + PHYS.ballRadius + 0.002, z]) || Math.abs(y - base) > 0.3) {
@@ -1684,7 +1685,7 @@ export class DeskGolfGame {
 
   /** Authoritative results to the server (idempotent there) and the shell. */
   _reportResult(completed) {
-    if (this.reported || !this.match || this.view === 'orientation') return;
+    if (this.doodle || this.reported || !this.match || this.view === 'orientation') return;
     this.reported = true;
     const m = this.match;
     const res = M.matchResult(m);
@@ -1882,7 +1883,7 @@ export class DeskGolfGame {
   /* ── snapshot / resume (display refresh) ───────────────────────────────── */
 
   _snapshot(final = false) {
-    if (!this.match || this.view !== 'match' || !this.room.available) return;
+    if (this.doodle || !this.match || this.view !== 'match' || !this.room.available) return;
     if (final) { this.room.snapshot(null); return; }
     const m = this.match;
     if (!['aim', 'holeResult', 'intro'].includes(m.phase) || this.sim) return;
@@ -2010,7 +2011,7 @@ export class DeskGolfGame {
       if (g.label?.material) g.label.material.opacity = Math.max(0, Math.min(1, (g.root.position.distanceTo(camPos) - 1.8) / 1.5));
     }
     const windTime = this.sim?.moving ? this.sim.windTime + this.sim.time : this.time;
-    if (this.art) Art.animateArt(this.art.animated, dt, this.time, windTime);
+    if (this.art) Art.animateArt(this.art.animated, dt, this.time, windTime, !!this.sim, this.settings.reducedMotion);
     if (this.oldArt) Art.animateArt(this.oldArt.animated, dt, this.time);
     this._animateDoors(dt);
     this.workers?.update(dt, this.time, Boolean(this.strokeAnim || this.sim), this.balls, this.settings.reducedMotion);
@@ -2186,7 +2187,10 @@ export class DeskGolfGame {
       const fx = Math.sin(aim), fz = -Math.cos(aim);
       const rx = Math.cos(aim), rz = Math.sin(aim);
       const putt = this.clubs[p] === 'putter';
-      const back = putt ? 1.9 : 2.8, side = putt ? 0.2 : 0.3, up = putt ? 0.85 : 1.3;
+      const deskView = this.doodle && !putt;
+      const back = putt ? 1.9 : deskView ? 3.65 : 2.8;
+      const side = putt ? 0.2 : deskView ? -0.19 : 0.3;
+      const up = putt ? 0.85 : 1.3;
       const push = c.mode === 'swing' ? 0.85 : 1;
       const dx = -fx * back * push + rx * side, dz = -fz * back * push + rz * side;
       const lift = up * push - 0.20;
@@ -2203,7 +2207,7 @@ export class DeskGolfGame {
       }
       c.tPos.set(b.p[0] + dx * room, b.p[1] + 0.20 + lift * room, b.p[2] + dz * room);
       const ahead = putt ? 2.6 : 4.0;
-      c.tLook.set(b.p[0] + fx * ahead, b.p[1] - 0.15, b.p[2] + fz * ahead);
+      c.tLook.set(b.p[0] + fx * ahead, b.p[1] + (deskView ? 0.52 : -0.15), b.p[2] + fz * ahead);
       rate = reduced ? 12 : 4;
     } else if (m && c.mode === 'overview' && this.balls[m.activePlayer]) {
       const p = m.activePlayer;

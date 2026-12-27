@@ -1067,8 +1067,9 @@ function stopGolf() {
 function finishGolf(summary) {
   // Golf profiles, Promotions and the Paper Trail are kept per typed name by the
   // golf room on the server (lib/golf-profiles.js). The classic locker still gets
-  // the round for a signed-in screen when it was completed.
-  if (!summary.completed) return;
+  // comparable nine-hole multiplayer scores. A short round cannot set a
+  // nine-hole record, and a solo finish cannot award a multiplayer win.
+  if (!summary.completed || summary.holes !== 9 || summary.players.length < 2) return;
   const best = summary.players.find((p) => p.place === 1) || summary.players[0];
   if (!best) return;
   const result = {

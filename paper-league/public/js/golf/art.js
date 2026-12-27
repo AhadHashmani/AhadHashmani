@@ -18,6 +18,7 @@
  */
 import * as THREE from '/vendor/three.module.js';
 import { buildOfficeProp, drawPaperLeagueMark } from './art-office.js';
+import { artist, studio } from './studio.js';
 import { buildFire } from './art-fire.js';
 import { fanBearing, heightAt } from '/shared/golf-physics.js';
 
@@ -146,6 +147,8 @@ export function patternTexture(kind, base) {
 
 /** name → { color, paint, tile (units per repeat), emissive, transparent, opacity } */
 const MAT_DEFS = {
+  mintPage: { paint: ['grain', '#72d5aa', '30,95,80', 1100, 0.07], tile: 4 },
+  eraser: { color: 0xff786a },
   carpetBlue: { paint: ['carpet', '#5d73a0', '20,26,40'], tile: 6 },
   carpetGrey: { paint: ['carpet', '#868a94', '30,30,36'], tile: 6 },
   carpetWarm: { paint: ['carpet', '#a78a72', '50,36,26'], tile: 6 },
@@ -583,7 +586,7 @@ export function buildHoleArt(kit, hole) {
 
   // The goal itself: a recessed cup with its flag, or the elevator's marked pocket.
   for (const k of cups) {
-    const cup = buildCup(kit, k, ownTextures);
+    const cup = buildCup(kit, k, ownTextures, hole.id === 'doodle' ? 1.7 : 1);
     group.add(cup);
     if (cup.userData.cloth) animated.push({ kind: 'flag', obj: cup.userData.cloth });
     cup.traverse((o) => { if (o.isMesh && o.userData.ink) outlined.push(o); });
@@ -649,7 +652,7 @@ function bakeStatic(obj) {
 }
 
 /** A real cup: the hole is cut in the floor, so we see an open lip, a dark wall and a bottom. */
-function buildCup(kit, g, ownTextures) {
+function buildCup(kit, g, ownTextures, flagScale) {
   const grp = new THREE.Group();
   grp.position.set(g.x, g.y, g.z);
   const depth = g.depth ?? 0.3;
@@ -705,10 +708,12 @@ function buildCup(kit, g, ownTextures) {
   grp.add(rim);
   // A rolled-paper pin and a folded-paper flag.
   const pin = new THREE.Mesh(kit.geo('cupPin', () => new THREE.CylinderGeometry(0.014, 0.014, 1.5, 8)), kit.mat('plastic'));
-  pin.position.y = 0.75 - depth * 0.3;
+  pin.scale.setScalar(flagScale);
+  pin.position.y = 0.75 * flagScale - depth * 0.3;
   grp.add(pin);
   const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26, 6, 2), kit.toon({ color: 0xff6a3d, side: THREE.DoubleSide }));
-  cloth.position.set(0.21, 1.36, 0);
+  cloth.scale.setScalar(flagScale);
+  cloth.position.set(0.21 * flagScale, 1.36 * flagScale, 0);
   cloth.material = cloth.material.clone();
   cloth.userData.wave = { value: 0 };
   cloth.material.onBeforeCompile = shader => {
@@ -760,6 +765,8 @@ function buildProp(kit, p, ctx) {
   const g = new THREE.Group();
   const s = p.scale || 1;
   switch (p.name) {
+    case 'studio': return studio(kit, ctx);
+    case 'artist': return artist(kit, ctx, o.job, s);
     case 'plant': return plant(kit, s);
     case 'sign':
     case 'poster': {
@@ -1159,9 +1166,10 @@ function buildProp(kit, p, ctx) {
 }
 
 /** Per-frame decoration: flags, streamers, copier sheets, the globe, fading ink. */
-export function animateArt(animated, dt, time, windTime = time) {
+export function animateArt(animated, dt, time, windTime = time, follow = false, reduced = false) {
   for (const a of animated) {
-    if (a.kind === 'flag' && a.obj) a.obj.userData.wave.value = time * 5;
+    if (a.kind === 'artist') a.update(reduced ? 0 : dt, follow);
+    else if (a.kind === 'flag' && a.obj) a.obj.userData.wave.value = time * 5;
     else if (a.kind === 'paperFan') {
       a.head.rotation.y = fanBearing(a.fan, windTime);
       a.blades.rotation.z = time * 20;
