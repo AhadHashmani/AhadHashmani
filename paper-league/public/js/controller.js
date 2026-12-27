@@ -1,3 +1,4 @@
+import { playtest } from './playtest.js';
 import { pulse as buzz, latency, soundToggle, soundOn } from './phone-feedback.js';
 /**
  * The phone remote.
@@ -133,6 +134,8 @@ document.addEventListener('click', e => {
 });
 const socket = window.io({ transports: ['websocket', 'polling'], reconnectionDelay: 350, reconnectionDelayMax: 1500 });
 
+const logPlay = playtest($('playtest'), () => socket, () => mode, () => listening);
+
 function registerPhone() {
   socket.emit('register', { role: 'phone', room, token, hand, partySession, name: guest.name, avatar: guest });
 }
@@ -161,6 +164,7 @@ function renderParty() {
     if (pad.getAttribute('src') !== url) pad.src = url;
     pad.title = `${sport} controls`;
   } else if (pad.hasAttribute('src')) pad.removeAttribute('src');
+  if (embedded || waiting) logPlay.stop();
   pad.hidden = !embedded;
   $('play').hidden = embedded;
   $('gate').style.display = streaming || waiting || embedded || !ready ? 'none' : '';
@@ -315,6 +319,8 @@ socket.on('feedback', (msg) => {
   const target = Number.isInteger(msg.target) ? msg.target : msg.slot;
   if (msg.type === 'death' && !Number.isInteger(target)) return;
   if (Number.isInteger(target) && target !== slot) return;
+  if (msg.release) logPlay.record('release');
+  else if (msg.type === 'hit') logPlay.record('hit');
   if (mode === 'hoops' && msg.game === 'hoops' && msg.release) {
     $('stroke').textContent = 'Your release · ' + msg.release;
   }
@@ -1250,6 +1256,7 @@ $('switch-input').onclick = async () => {
 };
 setInterval(() => {
   if (!listening || !sensorEvents || document.hidden || performance.now() - lastSample < 2400) return;
+  logPlay.record('stalled');
   sensorEvents = 0;
   latest = motion = fused = orientationSource = null;
   updateInput(false);

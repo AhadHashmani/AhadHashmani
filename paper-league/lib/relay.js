@@ -1,3 +1,4 @@
+import { collectPlaytests } from './playtest.js';
 /**
  * The relay.
  *
@@ -122,6 +123,7 @@ function sendSelection(socket, entry) {
 
 export function attachRelay(io) {
   io.on('connection', (socket) => {
+    collectPlaytests(socket);
     sockets.add(socket);
     socket.data.role = null;
     socket.data.room = null;

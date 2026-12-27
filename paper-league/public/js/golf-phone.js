@@ -1,3 +1,4 @@
+import { playtest } from './playtest.js';
 import { pulse, latency, soundOn } from './phone-feedback.js';
 /**
  * Paper League Golf — the phone controller.
@@ -147,6 +148,7 @@ function applySettings() {
 
 /* ── transport ───────────────────────────────────────────────────────────── */
 let socket = null;
+const logPlay = playtest($('playtest'), () => socket, () => 'golf', () => S.input === 'motion' && S.motionLive);
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -230,6 +232,10 @@ function screenFor() {
 
 function render() {
   const scr = screenFor();
+  const testable = !MOCK && S.joined && !S.step;
+  $('playtest').hidden = !testable;
+  document.querySelector('.topbar .brand').hidden = testable;
+  if (!S.joined) logPlay.stop();
   const prev = S.screen;
   for (const id of SCREENS) $(`scr-${id}`).hidden = id !== scr;
   document.body.classList.toggle('playing', scr === 'turn');
@@ -623,6 +629,7 @@ function createPad(wrap, opts) {
             if (performance.now() - S.lastPoseAt > 180) opts.onPose?.(this.back);
             return;
           }
+          logPlay.record('stalled');
           this.cancel('cancelled');
           chooseTouch();
           toast({ title: 'Switched to touch', text: 'Motion stopped. No shot taken. Hold and release to swing.' });
@@ -776,6 +783,7 @@ const turnPad = createPad($('turn-pad-wrap'), {
   },
   onCommit: (c) => commitSwing(c),
   onCancel: (reason) => {
+    logPlay.record('cancel');
     if (gestureStamp) sendInput('cancel', gestureStamp, { track: false });
     gestureStamp = null;
     setSwingUi('cancel', CANCEL_TEXT[reason] || CANCEL_TEXT.cancelled);
@@ -792,6 +800,7 @@ function commitSwing(c) {
   const msg = sendInput('swing', { power, accuracy, source: c.source, practice: Boolean(S.you?.practice), ...stamp });
   buzz([12, 30, 30]); audio.sfx('hit');
   if (!msg) { setSwingUi('bad', 'Not sent — the connection dropped. Swing again when reconnected.'); return; }
+  logPlay.record('swing');
   S.swingSeq = msg.seq; S.swingMsg = msg; S.swingAt = Date.now();
   setSwingUi('sent', `Sending… power ${Math.round(power * 100)}%${power > 1 ? ' (overhit)' : ''}`);
   setTimeout(() => { // one idempotent retry with the same seq
@@ -1445,6 +1454,7 @@ function onAck(a = {}) {
   if (S.seat !== null && Number.isInteger(a.seat) && a.seat !== S.seat) return;
   S.pending.delete(a.seq);
   if (a.seq === S.swingSeq) {
+    if (S.swingMsg) logPlay.record(a.ok ? 'accepted' : 'rejected');
     S.swingMsg = null;
     if (a.ok) {
       setSwingUi('ok', 'Shot accepted');
