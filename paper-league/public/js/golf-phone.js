@@ -414,17 +414,32 @@ const FAIL_TEXT = {
 };
 
 /** Must run from a tap: iOS only resolves the permission prompt inside the gesture. */
+let setupRun = 0;
 async function enableMotion({ fromSettings = false } = {}) {
+  if (activePad) activePad.cancel('mode');
   if (fromSettings) { S.step = 'setup'; S.setupFromSettings = true; }
+  const run = ++setupRun;
   setSetupStep('probe');
-  $('probe-note').textContent = 'Checking your motion sensors…';
+  $('probe-note').textContent = 'Hold upright and still, screen facing you…';
   const r = await sensors.request();
+  if (run !== setupRun) {
+    if (S.input === 'touch' && !S.step) sensors.stop();
+    return;
+  }
   if (!r.ok) return motionFailed(r.reason, fromSettings);
-  const p = await sensors.probe(1500);
+  const [p, samples] = await Promise.all([sensors.probe(1100), sensors.capture(1100)]);
+  if (run !== setupRun || S.step !== 'setup') return;
   if (!p.ok) return motionFailed(p.reason, fromSettings, p);
   S.motionLive = true;
+  const result = motion.calibrate(samples);
+  samples.length = 0;
+  if (result.ok && !result.flat) {
+    buzz(15);
+    setSetupStep('motion-options');
+    return true;
+  }
   setSetupStep('calibrate');
-  $('cal-note').textContent = '';
+  $('cal-note').textContent = result.flat ? 'Lift the top edge, then try again.' : 'Hold still and tap Calibrate.';
   $('cal-fill').style.width = '0%';
   return true;
 }
@@ -440,17 +455,27 @@ function motionFailed(reason, fromSettings, probe) {
 
 $('pick-motion').addEventListener('click', () => enableMotion());
 $('motion-retry').addEventListener('click', () => enableMotion());
-$('pick-touch').addEventListener('click', () => chooseTouch());
+$('touch-tutorial').addEventListener('click', () => setSetupStep('touch-intro'));
+$('pick-touch').addEventListener('click', chooseTouch);
+$('turn-input').addEventListener('click', () => {
+  if (S.input === 'motion') chooseTouch();
+  else enableMotion({ fromSettings: true });
+});
 for (const b of document.querySelectorAll('[data-action="use-touch"]')) b.addEventListener('click', () => chooseTouch());
 $('touch-try-motion').addEventListener('click', () => enableMotion());
 
 function chooseTouch() {
   setInputMode('touch');
-  if (S.step === 'setup') setSetupStep('touch-intro');
+  if (S.step === 'setup') finishSetup();
   else render();
 }
 
 function setInputMode(mode) {
+  if (mode === 'touch') {
+    setupRun++;
+    sensors.stop();
+    S.motionLive = false;
+  }
   const changed = S.input !== mode;
   S.input = mode;
   inputPrefs.input = mode;
@@ -464,21 +489,23 @@ function setInputMode(mode) {
 }
 
 $('cal-start').addEventListener('click', async () => {
+  const run = ++setupRun;
   const btn = $('cal-start');
   btn.disabled = true;
   $('cal-note').textContent = 'Hold still…';
   const fill = $('cal-fill');
   const t0 = performance.now();
-  const tick = () => { const u = Math.min(1, (performance.now() - t0) / 1200); fill.style.width = `${u * 100}%`; if (u < 1) requestAnimationFrame(tick); };
+  const tick = () => { if (run !== setupRun) return; const u = Math.min(1, (performance.now() - t0) / 1200); fill.style.width = `${u * 100}%`; if (u < 1) requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
   let samples = await sensors.capture(1200);
+  btn.disabled = false;
+  if (run !== setupRun) return;
   const r = motion.calibrate(samples);
   samples.length = 0; samples = null; // raw readings are discarded right away
-  btn.disabled = false;
   if (r.ok) {
     $('cal-note').textContent = r.flat ? 'Calibrated — but the phone looked flat. Hold it upright like a club grip for best results.' : 'Calibrated. Nice and still.';
     buzz(15);
-    setTimeout(() => setSetupStep('motion-options'), r.flat ? 1600 : 700);
+    setTimeout(() => { if (run === setupRun) setSetupStep('motion-options'); }, r.flat ? 1300 : 200);
   } else {
     fill.style.width = '0%';
     $('cal-note').textContent = r.reason === 'moving' ? 'That moved a little. Grip firmly, stay still, and try again.' : 'Not enough readings arrived. Try again, or use touch.';
@@ -499,7 +526,7 @@ function finishSetup() {
   saveSeat();
   render();
 }
-$('setup-done').addEventListener('click', () => { setInputMode('motion'); finishSetup(); });
+for (const id of ['setup-done', 'motion-ready']) $(id).addEventListener('click', () => { setInputMode('motion'); finishSetup(); });
 $('touch-done').addEventListener('click', () => { setInputMode('touch'); finishSetup(); });
 
 /* ── the main control (touch hold / latch, or motion hold & swing) ───────── */
@@ -585,7 +612,21 @@ function createPad(wrap, opts) {
       } else {
         motion.set({ handed: inputPrefs.handed, gentle: inputPrefs.gentle, club: opts.club?.() || 'iron' });
         this.handle(motion.arm(t));
-        this.unsub = sensors.subscribe((s) => this.handle(motion.sample(s, inputPrefs.handed)));
+        let last = performance.now();
+        this.back = 0;
+        this.unsub = sensors.subscribe((s) => {
+          if (s.rotationRate && Object.values(s.rotationRate).some(Number.isFinite)) last = performance.now();
+          this.handle(motion.sample(s, inputPrefs.handed));
+        });
+        this.watch = setInterval(() => {
+          if (performance.now() - last < 650) {
+            if (performance.now() - S.lastPoseAt > 180) opts.onPose?.(this.back);
+            return;
+          }
+          this.cancel('cancelled');
+          chooseTouch();
+          toast({ title: 'Switched to touch', text: 'Motion stopped. No shot taken. Hold and release to swing.' });
+        }, 200);
         label.textContent = 'Swing!';
         small.textContent = 'Take the phone back, then swing through · Cancel above';
       }
@@ -597,6 +638,7 @@ function createPad(wrap, opts) {
       for (const e of events) {
         if (!this.active) return;
         if (e.type === 'backswing') {
+          this.back = e.backswing;
           this.setMeter(e.backswing, e.backswing > 1);
           if (e.backswing > 0.02) label.textContent = `${Math.round(e.backswing * 100)}%`;
           opts.onPose?.(e.backswing);
@@ -630,6 +672,7 @@ function createPad(wrap, opts) {
     },
     finish() {
       this.active = false;
+      clearInterval(this.watch);
       cancelAnimationFrame(this.raf);
       this.unsub?.(); this.unsub = null;
       this.pointerId = null; this.overCancel = false; this.keyHeld = false;
@@ -687,8 +730,14 @@ function createPad(wrap, opts) {
 }
 
 async function resumeMotion() {
+  const run = ++setupRun;
   const r = await sensors.request();
+  if (run !== setupRun) {
+    if (S.input === 'touch' && !S.step) sensors.stop();
+    return;
+  }
   const p = r.ok ? await sensors.probe(1500) : { ok: false, reason: r.reason };
+  if (run !== setupRun) return;
   S.motionLive = Boolean(p.ok);
   if (!p.ok) toast({ title: 'Motion unavailable', text: `${FAIL_TEXT[p.reason] || FAIL_TEXT.none}`, action: { label: 'Switch to touch', fn: () => setInputMode('touch') } });
   turnPad.refresh(); practicePad.refresh();
@@ -717,10 +766,10 @@ const turnPad = createPad($('turn-pad-wrap'), {
   club: () => S.you?.club || 'iron',
   disabledLabel: () => (S.swingSeq !== null ? 'Sent' : !S.online ? 'Offline' : 'Wait'),
   disabledText: () => (S.swingSeq !== null ? 'Waiting for the big screen…' : S.sheet ? 'Close the sheet to swing' : isMyTurn() ? 'The big screen is getting ready' : 'Not your turn yet'),
-  onArm: () => { gestureStamp = turnStamp(); if (!sendInput('arm', gestureStamp, { track: false })) gestureStamp = null; setSwingUi('armed', S.input === 'motion' ? 'Armed — take it back, then swing through.' : 'Building power…'); },
+  onArm: () => { S.lastPoseAt = -Infinity; gestureStamp = turnStamp(); if (!sendInput('arm', gestureStamp, { track: false })) gestureStamp = null; setSwingUi('armed', S.input === 'motion' ? 'Armed — take it back, then swing through.' : 'Building power…'); },
   onPose: (v) => {
     const now = performance.now();
-    if (now - S.lastPoseAt < 125) return; // ≤ 8 Hz
+    if (now - S.lastPoseAt < 32) return; // roughly 30 Hz
     S.lastPoseAt = now;
     if (!gestureStamp) return;
     sendInput('pose', { ...gestureStamp, backswing: Math.max(0, Math.min(1.3, Math.round(v * 1000) / 1000)) }, { track: false });
@@ -764,6 +813,7 @@ function renderTurn() {
   const hole = st.hole || {};
   const holeTxt = `Hole ${hole.number ?? (Number.isInteger(st.holeIndex) ? st.holeIndex + 1 : '—')}${st.holeCount ? ` of ${st.holeCount}` : ''}${hole.par ? ` · Par ${hole.par}` : ''}`;
   $('turn-hole').textContent = holeTxt;
+  $('turn-input').textContent = S.input === 'motion' ? 'Use touch' : 'Use motion';
   $('turn-status').textContent = st.status || 'Ready to swing';
 
   // clubs

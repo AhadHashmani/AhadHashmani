@@ -2047,8 +2047,9 @@ export class DeskGolfGame {
       if (this.swing.source === 'space') S.spaceTick(this.swing, performance.now());
       g.setSwing(-Math.min(1.3, this.swing.backswing) * THETA_MAX[this.clubs[p]]);
     } else if (this.remotePose && this.time - this.remotePose.at < 0.6) {
-      // Mirror the phone's backswing (limited-rate preview; the physics never reads it).
-      g.setSwing(-Math.min(1.3, this.remotePose.backswing) * THETA_MAX[this.clubs[p]]);
+      // Smooth network steps on the display only. The phone still owns impact.
+      const target = -this.remotePose.backswing * THETA_MAX[this.clubs[p]];
+      g.setSwing(g.theta + (target - g.theta) * (1 - Math.exp(-50 * dt)));
     } else {
       g.setSwing(Math.sin(this.time * 2.2) * 0.04);
     }

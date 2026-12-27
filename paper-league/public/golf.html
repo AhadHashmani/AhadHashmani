@@ -70,7 +70,7 @@
           <button type="button" class="choice" id="pick-motion">
             <span class="choice-art" data-icon="phone"></span>
             <b>Use motion</b>
-            <small>Swing the phone like a club</small>
+            <small>Hold upright and still for one second</small>
           </button>
           <button type="button" class="choice" id="pick-touch">
             <span class="choice-art" data-icon="finger"></span>
@@ -78,7 +78,8 @@
             <small>Hold a button to build power</small>
           </button>
         </div>
-        <p class="help">You can switch at any time in the <b>IT Department</b> (settings). Motion readings stay on this phone; only the finished shot is sent.</p>
+        <button type="button" class="btn ghost" id="touch-tutorial">Practice touch controls</button>
+        <p class="help">Grip firmly with room to swing. Raw readings stay on your phone. The TV receives club position and shot data.</p>
       </div>
       <div class="setup-step" data-step="probe" hidden>
         <p class="big-note" role="status" id="probe-note">Checking your motion sensors…</p>
@@ -115,7 +116,8 @@
           <input type="checkbox" id="gentle-toggle" />
           <span><b>Seated / small gesture</b><small>Smaller swings count as full ones. Good for sitting down or limited reach.</small></span>
         </label>
-        <button type="button" class="btn primary big" id="to-practice">Next: one practice swing</button>
+        <button type="button" class="btn primary big" id="motion-ready">Ready to play</button>
+        <button type="button" class="btn ghost" id="to-practice">Try a practice swing</button>
       </div>
       <div class="setup-step" data-step="practice" hidden>
         <p class="lede" id="practice-intro">Hold the button, take the phone back, then swing forward through your starting position. Let go before swinging forward to cancel. Nothing is sent to the big screen.</p>
@@ -175,6 +177,7 @@
       <button type="button" class="tog" id="tog-overview" aria-pressed="false">Overview</button>
       <button type="button" class="tog" id="tog-grid" aria-pressed="false">Slope grid</button>
     </div>
+    <button type="button" class="tog" id="turn-input">Use touch</button>
     <p class="swing-state caption-text" id="swing-state" role="status" aria-live="polite"></p>
     <div class="pad-wrap" id="turn-pad-wrap"></div>
     <p class="caption-text" id="turn-last-hit" role="status"></p>
