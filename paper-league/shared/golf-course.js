@@ -1079,7 +1079,7 @@ const ORIGINS = layoutOrigins(HOLE_DEFS);
 // putt line so timing a chip and staying low are both viable.
 const FAN_POSITIONS = {
   reception: [-2.3, -11.5, 1.85],
-  cubicles: [-2.8, -10.7, 1.90],
+  cubicles: [-2.8, -13.4, 1.90],
   breakroom: [9.5, -15, -1.22],
   'going-up': [2.45, -15.4, -1.24],
   'copy-room': [-3.3, -32.2, 1.92],
@@ -1146,12 +1146,16 @@ export function buildHole(index) {
   if (fanPosition) {
     const [x, z, yaw] = fanPosition;
     const y = surfaceY(local, x, z, 1);
-    fan = { id: 'paper-fan', shape: 'fan', c: [x + ox, y + 0.8, z + oz], yaw, sweep: 0.45, phase: index * 0.73, range: 6.5, label: 'Oscillating fan' };
+    // The grille towers over a 0.8-unit player. Keep the low stand narrow
+    // so players can still putt past it and under the sweeping head.
+    const scale = 2.8, hub = 0.8 * scale, radius = 0.555 * scale;
+    fan = { id: 'paper-fan', shape: 'fan', c: [x + ox, y + hub, z + oz], scale, yaw, sweep: 0.45, phase: index * 0.73, range: 6.5, label: 'Oscillating fan' };
     local.push(
-      cyl([x, y + 0.09, z], 0.55, 0.13, 'fanBase', { surface: 'plastic', tag: 'fan' }),
-      cyl([x, y + 0.42, z], 0.19, 0.33, 'chrome', { surface: 'metal', tag: 'fan' }),
-      cyl([x, y + 0.8, z], 0.36, 0.43, 'chrome', { surface: 'metal', tag: 'fan', hidden: true }),
-      prop('paperFan', [x, y + 0.8, z], fan),
+      cyl([x, y + 0.13, z], 0.89, 0.18, 'fanBase', { surface: 'plastic', tag: 'fan' }),
+      cyl([x, y + hub / 2, z], 0.22, hub / 2, 'chrome', { surface: 'metal', tag: 'fan' }),
+      // Static collision envelope includes the head's full oscillation.
+      box([x, y + hub, z], [radius, radius, 0.28 * scale + radius * Math.sin(fan.sweep)], 'chrome', { yaw, surface: 'metal', tag: 'fan', hidden: true }),
+      prop('paperFan', [x, y + hub, z], fan),
     );
   }
   const prims = local.map((p) => shiftPrim(p, ox, oz));

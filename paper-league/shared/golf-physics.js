@@ -497,15 +497,17 @@ function applyDraft(draft, ball, dt) {
   }
   const dx = p[0] - draft.c[0], dz = p[2] - draft.c[2];
   const dy = p[1] - draft.c[1];
-  if (Math.abs(dx) > draft.range || Math.abs(dz) > draft.range || dy < -0.62 || dy > 4.0) return;
+  // Expand the plume with the grille, keeping the original ground clearance.
+  const extra = ((draft.scale || 1) - 1) * 0.8;
+  if (Math.abs(dx) > draft.range || Math.abs(dz) > draft.range || dy < -0.62 - extra || dy > 4.0) return;
   const bearing = fanBearing(draft, ball.windTime + ball.time);
   const ux = Math.sin(bearing), uz = Math.cos(bearing);
   const distance = dx * ux + dz * uz;
   if (distance < 0.25 || distance >= draft.range) return;
   const side = Math.abs(dx * uz - dz * ux);
-  const width = 0.45 + distance * 0.38;
+  const width = 0.45 * (draft.scale || 1) + distance * 0.38;
   const lift = Math.abs(dy - distance * 0.16);
-  const height = 1.0 + distance * 0.27;
+  const height = 1.0 + extra + distance * 0.27;
   const edge = Math.max(side / width, lift / height);
   if (edge >= 1) return;
   const profile = (1 - edge * edge) * Math.min(1, (draft.range - distance) / 2);

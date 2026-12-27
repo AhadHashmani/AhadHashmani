@@ -842,10 +842,12 @@ function buildProp(kit, p, ctx) {
       return g;
     }
     case 'paperStack': {
+      g.scale.setScalar(1.45);
       for (let i = 0; i < 6; i += 1) { const sh = mesh(kit.geo('sheet', () => new THREE.BoxGeometry(2.1, 0.05, 2.9)), kit.mat('paperWhite')); sh.position.y = 0.03 + i * 0.05; sh.rotation.y = (rnd() - 0.5) * 0.2; g.add(sh); }
       return g;
     }
     case 'mugDecor': {
+      g.scale.setScalar(1.7);
       const m = mesh(new THREE.CylinderGeometry(0.45, 0.42, 0.95, 20), kit.mat('mugRed')); m.position.y = 0.475; g.add(m);
       return g;
     }
@@ -1045,6 +1047,7 @@ function buildProp(kit, p, ctx) {
       return g;
     }
     case 'paperFan': {
+      g.scale.setScalar(s);
       const head = new THREE.Group();
       head.rotation.y = fanBearing(o, 0);
       g.userData.keepRotation = true;
@@ -1073,6 +1076,12 @@ function buildProp(kit, p, ctx) {
         joint.add(blade);
         blades.add(joint);
       }
+      const badge = mesh(new THREE.CylinderGeometry(0.113, 0.113, 0.045, 24), kit.mat('mugRed'));
+      badge.rotation.x = Math.PI / 2;
+      badge.position.z = 0.244;
+      const pin = mesh(new THREE.SphereGeometry(0.046, 12, 6), kit.mat('brass'));
+      pin.position.z = 0.25;
+      head.add(badge, pin);
       const grille = mesh(new THREE.TorusGeometry(0.27, 0.014, 5, 24), guard);
       grille.position.z = 0.24;
       head.add(grille);
@@ -1084,7 +1093,7 @@ function buildProp(kit, p, ctx) {
       }
       const ribbons = [];
       for (let i = 0; i < 5; i += 1) {
-        const length = 2.2 + (i % 3) * 0.43;
+        const length = o.range * (0.6 + (i % 3) * 0.13) / s;
         const ribbon = mesh(new THREE.PlaneGeometry(0.12, length, 1, 12), kit.toon({ color: [0xf85f69, 0xffcb58, 0x77d8db][i % 3], side: THREE.DoubleSide }));
         ribbon.position.set((i - 2) * 0.17, 0.28 - Math.abs(i - 2) * 0.12, 0.25);
         ribbon.userData.noShadow = true;
@@ -1146,6 +1155,7 @@ function buildProp(kit, p, ctx) {
       return g;
     }
     case 'deskLamp': {
+      g.scale.setScalar(s);
       const base = mesh(new THREE.CylinderGeometry(0.7, 0.8, 0.2, 16), kit.mat('brass')); base.position.y = 0.1; g.add(base);
       const arm = mesh(new THREE.CylinderGeometry(0.08, 0.08, 3, 8), kit.mat('brass')); arm.position.y = 1.6; g.add(arm);
       const shade = mesh(new THREE.ConeGeometry(0.9, 1.0, 16, 1, true), kit.toon({ color: 0x2f6a4a, side: THREE.DoubleSide })); shade.position.y = 3.1; g.add(shade);
@@ -1180,7 +1190,7 @@ export function animateArt(animated, dt, time, windTime = time, follow = false, 
           const u = Math.floor(j / 2) / 12;
           const wave = time * 11 - u * 10 + i;
           const x = (j % 2 ? 0.06 : -0.06) * (1 - 0.20 * u);
-          vertices.setXYZ(j, x + u * ((i - 2) * 0.12 + Math.sin(wave * 0.8) * 0.12), u * (0.37 + Math.sin(wave) * 0.24), u * length);
+          vertices.setXYZ(j, x + u * ((i - 2) * 0.12 + Math.sin(wave * 0.8) * 0.12), u * (length * 0.16 + Math.sin(wave) * 0.14), u * length);
         }
         vertices.needsUpdate = true;
         ribbon.geometry.computeVertexNormals();

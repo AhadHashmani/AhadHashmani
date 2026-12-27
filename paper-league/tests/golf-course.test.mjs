@@ -250,7 +250,12 @@ test('each front-nine fairway has real dips and a fan that can block a ball', ()
     assert.ok(fan, `${h.name} has moving airflow`);
     const art = h.prims.find((p) => p.name === 'paperFan');
     assert.deepEqual(art.at, fan.c, 'fan grille sits at the source of its airflow');
-    assert.ok(h.colliders.some((p) => p.tag === 'fan' && p.c[0] === fan.c[0] && p.c[2] === fan.c[2]));
+    const head = h.colliders.find(p => p.tag === 'fan' && p.type === 'box');
+    assert.deepEqual(head.c, fan.c);
+    assert.equal(head.yaw, fan.yaw);
+    assert.equal(art.scale, fan.scale);
+    assert.equal(head.h[0], 0.555 * art.scale);
+    assert.ok(head.h[1] > 1.4 && head.h[1] < 0.8 * art.scale - 2 * R, 'large grille clears rolling balls');
   }
 });
 
