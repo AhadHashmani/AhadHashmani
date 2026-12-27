@@ -164,36 +164,40 @@ function golfGrip(body, hands, scene, jersey, trim, ink, mats) {
   }
   const sides = [-1, 1].map(side => {
     const palm = new THREE.Group();
-    palm.name = side < 0 ? 'LeadGlove' : 'TrailGlove';
-    palm.position.set(0, -side * 0.034, 0.012);
+    // +X points down the target line. The lead hand sits at the butt of
+    // the club and the trail palm wraps over its thumb, below it.
+    const lead = side > 0;
+    palm.name = lead ? 'LeadGlove' : 'TrailGlove';
+    palm.position.set(0, side * 0.029, 0.012);
+    palm.rotation.y = lead ? 0.32 : -0.22;
     handle.add(palm);
     oval(palm, glove, side * 0.021, 0, -0.003, 0.031, 0.036, 0.036);
     // Folded knuckles around the shaft and an opposing thumb.
     oval(palm, seam, -side * 0.007, 0, 0.01, 0.031, 0.031, 0.023);
     for (const n of [-1, 0, 1]) {
-      oval(palm, glove, -side * 0.007, n * 0.019, 0.014,
-        0.032 - 0.003 * Math.abs(n), 0.011, 0.022).rotation.z = side * 0.1;
+      oval(palm, glove, -side * 0.007, n * 0.017, 0.014,
+        0.032 - 0.003 * Math.abs(n), 0.011, 0.022).rotation.z = side * 0.17;
     }
-    oval(palm, glove, -side * 0.012, 0.006, -0.019, 0.018, 0.035, 0.017).rotation.z = side * 0.72;
+    oval(palm, glove, -side * 0.009, -0.014, -0.019, 0.015, 0.035, 0.016).rotation.z = -side * 0.37;
 
     const shoulder = oval(group, jersey, 0, 0, 0, 0.052, 0.052, 0.052).position;
     const elbow = oval(group, trim, 0, 0, 0, 0.039, 0.039, 0.039).position;
     const wrist = new THREE.Vector3(), cuff = new THREE.Vector3(), band = new THREE.Vector3();
     const sleeve = link(jersey, 0.052, 0.046), hem = link(glove, 0.047, 0.046);
     const forearm = link(trim, 0.039, 0.029), strap = link(ink, 0.033, 0.034);
-    return joint => {
+    return (joint, swing) => {
       joint.getWorldPosition(shoulder);
       body.worldToLocal(shoulder);
-      palm.localToWorld(wrist.set(side * 0.035, 0, -0.014));
+      palm.localToWorld(wrist.set(side * 0.031, 0.012, -0.009));
       body.worldToLocal(wrist);
-      // Bend outwards and down, keeping each elbow on its side of the chest.
-      axis.subVectors(wrist, shoulder);
-      const distance = axis.length();
-      axis.normalize();
-      bend.set(side, -0.76, 0.24);
+      // The trail elbow folds on the way back. The lead elbow folds after
+      // release. At address both arms hang under the shoulders.
+      axis.subVectors(wrist, shoulder).normalize();
+      const fold = THREE.MathUtils.clamp(side * swing, 0, 1);
+      bend.set(side * 0.36, -1, -0.31);
       bend.addScaledVector(axis, -bend.dot(axis)).normalize();
-      const flex = THREE.MathUtils.clamp(0.182 - 0.34 * distance, 0.032, 0.132);
-      elbow.lerpVectors(shoulder, wrist, 0.5).addScaledVector(bend, flex);
+      const flex = (lead ? 0.014 : 0.03) + 0.079 * fold;
+      elbow.lerpVectors(shoulder, wrist, 0.51).addScaledVector(bend, flex);
       cuff.lerpVectors(shoulder, elbow, 0.78);
       band.lerpVectors(elbow, wrist, 0.82);
       sleeve(shoulder, cuff);
@@ -202,11 +206,11 @@ function golfGrip(body, hands, scene, jersey, trim, ink, mats) {
       strap(band, wrist);
     };
   });
-  return (joints, holding) => {
+  return (joints, holding, swing) => {
     group.visible = handle.visible = holding;
     joints.forEach((joint, i) => {
       joint.visible = !holding;
-      if (holding) sides[i](joint);
+      if (holding) sides[i](joint, swing);
     });
   };
 }
@@ -353,6 +357,8 @@ export class PaperGolfer {
     this.hands = new THREE.Group();
     this.hands.position.set(0, -0.2, 0);
     this.arms.add(this.hands);
+    this.headOffset = new THREE.Vector3(0.018, -0.32, 0.02);
+    this.gripOffset = new THREE.Vector3();
     this.grip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), team);
     this.hands.add(this.grip);
 
@@ -371,7 +377,7 @@ export class PaperGolfer {
       const material = new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: id === 'iron' ? 0.65 : 0.15 });
       this.mats.push(material);
       const head = stationeryHead(id, material, wire);
-      head.position.set(0.018, -0.32, 0.02);
+      head.position.copy(this.headOffset);
       club.add(head);
       club.visible = false;
       this.hands.add(club);
@@ -468,13 +474,14 @@ export class PaperGolfer {
     if (this.club) {
       // Begin with a slight forward lean. Let the shoulders turn through
       // the swing while the eyes stay on the ball until the follow-through.
-      const coil = this.club === 'putter' ? 0 : Math.sin(this.theta);
-      this.spine.rotation.x += 0.13;
+      const coil = this.club === 'putter' ? 0 : Math.sin(this.theta * 0.64);
+      this.spine.rotation.x += 0.24;
+      this.spine.rotation.z += 0.065 + 0.14 * coil;
       this.spine.rotation.y += 0.36 * coil;
-      this.friendHead.rotation.x += 0.19 - Math.max(0, this.theta) * 0.1;
+      this.friendHead.rotation.x += 0.16 - Math.max(0, this.theta) * 0.1;
       this.friendHead.rotation.y -= 0.30 * coil + Math.min(0, this.bodyTurn);
     }
-    this.poseGrip?.(this.joints, !!this.club);
+    this.poseGrip?.(this.joints, !!this.club, this.club === 'putter' ? 0 : this.theta * 0.67);
   }
 
   setClub(id) {
@@ -672,14 +679,25 @@ export class PaperGolfer {
     this.mouth.rotation.z = mouthSmile >= 0 ? Math.PI : 0;
     this.mouth.scale.setScalar(0.8 + Math.abs(mouthSmile) * 0.25);
 
-    // Keep both hands in front of the chest at the top of the arc. At
-    // impact the original pivot and shaft angle are exact for every club.
-    const lift = this.club && this.club !== 'putter' ? (1 - Math.cos(this.theta)) / 2 : 0;
-    this.arms.position.z = 0.12 + 0.135 * lift;
+    // Pivot the address grip about the club head to keep impact fixed.
+    // Irons have a little forward shaft lean, putts stay a pendulum.
+    const putt = this.club === 'putter';
+    const leanAngle = putt ? 0 : this.club === 'driver' ? -0.025 : -0.085;
+    this.hands.rotation.set(-0.13, 0, leanAngle);
+    this.gripOffset.copy(this.headOffset).applyQuaternion(this.hands.quaternion);
+    this.hands.position.subVectors(this.headOffset, this.gripOffset);
+    this.hands.position.y -= 0.2;
+
+    // Let the wrists cock progressively while the hands travel a shorter arc.
+    // Unhinge through the ball and rehinge over the opposite shoulder.
+    const lift = putt ? 0 : (1 - Math.cos(this.theta)) / 2;
+    const hinge = this.theta * lift * 0.43;
+    this.hands.rotation.z += hinge;
+    this.arms.position.z = 0.12 + 0.20 * lift;
     if (armsUp > 0 && this.mood === 'cheer') {
       this.arms.rotation.set(0, 0, Math.PI * 0.95 + Math.sin(this.moodT * 9) * 0.1);
     } else {
-      this.arms.rotation.set(-0.59 + 0.79 * lift, 0, this.theta);
+      this.arms.rotation.set(-0.59 + 0.79 * lift, 0, this.theta - hinge);
     }
     if (this.mixer) this.reachForHands(dt);
   }
