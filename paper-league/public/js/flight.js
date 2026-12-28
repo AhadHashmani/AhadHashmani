@@ -13,7 +13,7 @@
  * a speedometer that swings when a pad lands. Steering is the phone's tilt,
  * swinging is the boost, and the fold button changes what the paper is.
  */
-import { FlightRun, FLIGHT, SECTORS, PICKUPS, GATES_PER_SECTOR, MODES, FORMS, FORM_ORDER, MORPH_HANDOFF } from '/shared/flight.js';
+import { FlightRun, FLIGHT, SECTORS, PICKUPS, GATES_PER_SECTOR, MODES, MORPH_HANDOFF } from '/shared/flight.js';
 import { MotionReader } from '/shared/motion.js';
 import { deathQuip } from '/shared/quips.js';
 import { Floaters } from './juice.js';
@@ -161,20 +161,29 @@ export class FlightGame {
       if (k === 'arrowleft' || k === 'a') this.keys.left = true;
       else if (k === 'arrowright' || k === 'd') this.keys.right = true;
       else if (k === ' ' || k === 'enter') { e.preventDefault(); this.boost(); }
-      else if (k === 'f') { e.preventDefault(); this.fold(); }
+      else if (k === 'f') { e.preventDefault(); this.cycleForm(); }
       else if (k === 'e') { e.preventDefault(); this.useItem(); }
     };
     this.onKeyUp = (e) => {
       const k = e.key.toLowerCase();
+      if (['arrowleft', 'a', 'arrowright', 'd'].includes(k)) this.mouseTilt = 0;
       if (k === 'arrowleft' || k === 'a') this.keys.left = false;
       else if (k === 'arrowright' || k === 'd') this.keys.right = false;
     };
-    this.onMouseMove = (e) => {
+    // Touch steers while held. Release to centre instead of keeping the
+    // last synthetic mouse position, which used to send the plane off-course.
+    this.previousTouchAction = this.canvas.style.touchAction;
+    this.canvas.style.touchAction = 'none';
+    this.releaseTouch = (e) => {
+      if (e.pointerType === 'touch' && e.isPrimary) this.mouseTilt = 0;
+    };
+    this.onPointerMove = (e) => {
+      if (!e.isPrimary || e.target !== this.canvas) return;
       const rect = this.canvas.getBoundingClientRect();
       this.mouseTilt = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     };
-    this.onMouseDown = (e) => {
-      if (e.target !== this.canvas) return;
+    this.onPointerDown = (e) => {
+      if (!e.isPrimary || e.target !== this.canvas) return;
       const rect = this.canvas.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
@@ -183,15 +192,17 @@ export class FlightGame {
         window.dispatchEvent(new Event('paper:pause'));
         return;
       }
-      this.onMouseMove(e);
+      if (e.pointerType === 'touch') this.canvas.setPointerCapture(e.pointerId);
+      this.onPointerMove(e);
       this.boost();
     };
     this.onResize = () => this.resize();
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('mousemove', this.onMouseMove);
-    window.addEventListener('mousedown', this.onMouseDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('lostpointercapture', this.releaseTouch);
     window.addEventListener('resize', this.onResize);
 
     this.onMotion = (sample) => {
@@ -206,9 +217,9 @@ export class FlightGame {
     this.onCommand = (cmd) => {
       if (!cmd) return;
       if (cmd.type === 'button' && cmd.button === 'A') this.boost();
-      else if (cmd.type === 'button' && cmd.button === 'B') this.fold();
+      else if (cmd.type === 'button' && cmd.button === 'B') this.cycleForm();
       else if (cmd.type === 'swing') this.boost();
-      else if (cmd.type === 'fold') this.fold();
+      else if (cmd.type === 'fold') this.cycleForm();
       else if (cmd.type === 'use' || cmd.button === 'C') this.useItem();
     };
     this.socket?.on('motion', this.onMotion);
@@ -253,7 +264,7 @@ export class FlightGame {
    * Re-fold mid-run. The shape changes what the run costs and what it pays, so
    * the phone gets told which fold is in the air.
    */
-  fold() {
+  cycleForm() {
     if (this.ended) return null;
     this.unlockAudio();
     const form = this.run.fold();
@@ -338,7 +349,12 @@ export class FlightGame {
       }
       this.flash = Math.max(this.flash, e.boosting ? 0.4 : 0.22);
       this.sound('ring', e.combo);
-      this.feedback(e.boosting ? 'perfect' : 'hit');
+      if (e.skim === 2) {
+        this.wakeKick = 1;
+        this.toast = { text: 'DOUBLE SKIM · BOOST!', color: GOLD, until: this.time + FLIGHT.skimBoost };
+        this.sound('boost');
+      }
+      this.feedback(e.boosting || e.skim === 2 ? 'perfect' : 'hit');
       if (e.combo > 1) this.comboPop = { value: e.combo, until: this.time + 1.1 };
     } else if (e.type === 'miss') {
       this.shake = 12;
@@ -372,7 +388,7 @@ export class FlightGame {
       // A small cue beside the HUD, not a card over the middle of the fold.
       this.foldCue = {
         text: `FOLDING TO ${label.toUpperCase()}`,
-        sub: e.to === 'water' ? 'WINGS → HULL' : e.to === 'land' ? 'WINGS → WHEELS' : 'HULL → WINGS',
+        sub: MODES[e.from].label.toUpperCase() + ' → ' + label.toUpperCase(),
         until: this.time + 1.5,
       };
       this.touchdown = { from: e.from, to: e.to, done: false };
@@ -482,7 +498,7 @@ export class FlightGame {
         });
       }
       this.fold.burst('confetti', x, y - 20, { scale: 0.9, amount: 0.8, tint: '#dff6ff' });
-      this.toast = { text: 'HULL DOWN · WAKE ON', color: '#bff4f6', until: this.time + 1.2 };
+      this.toast.until = 0;
     } else {
       this.shake = Math.max(this.shake, 4);
       this.toast = { text: `${MODES[this.touchdown.to]?.label.toUpperCase() || 'FOLD'} READY`, color: GOLD, until: this.time + 1.1 };
@@ -1297,6 +1313,17 @@ export class FlightGame {
       // floating over it like a HUD rule.
       ctx.fillStyle = 'rgba(22,64,82,0.24)';
       ctx.fillRect(innerLeft, waterY + stripeH * 0.45, innerRight - innerLeft, Math.max(0.8, stripeH * 0.55));
+      // Each tip spans the actual centre-pass window at this depth.
+      const tip = FLIGHT.skimRadius * centre.s;
+      for (let i = 0; i < 2; i++) {
+        const y = waterY + tip * (.06 + i * .35);
+        const x = centre.x;
+        facet(ctx, [[x-tip,y], [x,y-tip*.24], [x+tip,y], [x+tip,y+tip*.2],
+          [x,y-tip*.04], [x-tip,y+tip*.2]], {
+          fill: this.run.skim ? GOLD : '#74fff9', ink: '#12556b', width: 1.5,
+          lit: '#fffdf2', dim: this.run.skim ? '#e28c25' : '#1abebc',
+        });
+      }
       // Two short ticks mark the inside edge of each buoy without closing the
       // gap into a ring.
       ctx.strokeStyle = 'rgba(255,250,238,0.42)';
@@ -2207,56 +2234,28 @@ export class FlightGame {
     const cx = w / 2;
     const cy = h * 0.63 + bob;
     const smooth = (v) => v * v * (3 - 2 * v);
-    const toAir = mode === 'air';
     const foldIn = 0.38;
     const foldOut = MORPH_HANDOFF;
 
-    if (!toAir) {
-      if (p < foldIn) {
-        const k = smooth(p / foldIn);
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(tilt * 0.55);
-        ctx.scale(s, s);
-        this.drawPaperJet(ctx, 1, k);
-        ctx.restore();
-      } else if (p < foldOut) {
-        this.drawFoldSheet(p, cx, cy, s);
-      } else {
-        // The sheet stays under the growing hull for a few frames, so the
-        // hull visibly presses out of it instead of popping into a blank.
-        this.drawFoldSheet(p, cx, cy, s);
-        const k = smooth((p - foldOut) / (1 - foldOut));
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.scale(0.78 + 0.22 * k, 0.42 + 0.58 * k);
-        ctx.translate(-cx, -cy);
-        this.drawCraftModel(mode, s, bob, tilt, 1);
-        ctx.restore();
-      }
-      return;
-    }
+    const opening = p >= foldOut;
+    if (p >= foldIn) this.drawFoldSheet(p, cx, cy, s);
+    if (p >= foldIn && !opening) return;
 
-    if (p < foldIn) {
-      const k = smooth(p / foldIn);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(1 - 0.22 * k, 1 - 0.5 * k);
-      ctx.translate(-cx, -cy);
-      this.drawCraftModel(modeFrom, s, bob, tilt, 1);
-      ctx.restore();
-    } else if (p < foldOut) {
-      this.drawFoldSheet(p, cx, cy, s);
-    } else {
-      this.drawFoldSheet(p, cx, cy, s);
-      const k = smooth((p - foldOut) / (1 - foldOut));
-      ctx.save();
-      ctx.translate(cx, cy);
+    const shape = opening ? mode : modeFrom;
+    const folded = opening ? 1 - smooth((p - foldOut) / (1 - foldOut)) : smooth(p / foldIn);
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (shape === 'air') {
       ctx.rotate(tilt * 0.55);
-      ctx.scale(s * (0.9 + 0.1 * k), s * (0.9 + 0.1 * k));
-      this.drawPaperJet(ctx, 1, 1 - k);
-      ctx.restore();
+      const size = opening ? s * (1 - 0.1 * folded) : s;
+      ctx.scale(size, size);
+      this.drawPaperJet(ctx, 1, folded);
+    } else {
+      ctx.scale(1 - 0.22 * folded, 1 - 0.58 * folded);
+      ctx.translate(-cx, -cy);
+      this.drawCraftModel(shape, s, bob, tilt, 1);
     }
+    ctx.restore();
   }
 
   /**
@@ -2378,6 +2377,16 @@ export class FlightGame {
     creaseLine(ctx, 0, noseTip, 0, 50 * s, { alpha: 0.65, width: 1.4 * s });
     ctx.restore();
 
+    // A glint travels along the pressure line as the nose locks.
+    if (this.run.mode === 'water') {
+      const y = (-100 + fold * 230) * s;
+      const shine = ctx.createLinearGradient(0, y - 22 * s, 0, y + 22 * s);
+      shine.addColorStop(0, '#fffdf000');
+      shine.addColorStop(.5, '#fffdf0dc');
+      shine.addColorStop(1, '#fffdf000');
+      ctx.fillStyle = shine;
+      ctx.fillRect(-52 * s, y - 22 * s, 104 * s, 44 * s);
+    }
     // The main crease graph: stem, keel, chine and both wing roots.
     ctx.strokeStyle = `rgba(255,106,61,${0.4 + lock * 0.28})`;
     ctx.lineWidth = 2.4 * s;
@@ -3053,7 +3062,7 @@ export class FlightGame {
   drawFlightHud() {
     const { ctx, w, h } = this;
     const run = this.run;
-    const u = clamp(Math.min(w, h) / 900, 0.62, 1.5);
+    const u = Math.min(w / 510, clamp(h / 635, .74, 1.5));
     const pad = 16 * u;
     const sector = run.sector();
     const form = run.currentForm();
@@ -3086,8 +3095,8 @@ export class FlightGame {
     }
 
     /* header: identity, score, lives */
-    const leftW = 192 * u;
-    const rightW = 156 * u;
+    const leftW = 196 * u;
+    const rightW = 104 * u;
     panel(ctx, pad, pad, leftW, 74 * u, {
       fill: 'rgba(24,30,44,0.78)', ink: 'rgba(255,250,238,0.22)', radius: 15 * u, shadowY: 4 * u,
     });
@@ -3100,30 +3109,22 @@ export class FlightGame {
     ctx.restore();
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255,250,238,0.58)';
-    ctx.font = `800 ${8.5 * u}px ${FONT}`;
-    ctx.fillText('PAPER LEAGUE', pad + 34 * u, pad + 18 * u);
+    ctx.font = `800 ${11 * u}px ${FONT}`;
+    ctx.fillText('FLIGHT', pad + 34 * u, pad + 24 * u);
     ctx.fillStyle = '#fffaf0';
-    ctx.font = `900 ${17 * u}px ${FONT}`;
-    ctx.fillText('FLIGHT', pad + 16 * u, pad + 39 * u);
-    ctx.fillStyle = GOLD;
-    ctx.font = `800 ${8 * u}px ${FONT}`;
-    ctx.fillText(`${sector.name.toUpperCase()} · LAP ${sector.lap + 1}`, pad + 16 * u, pad + 55 * u);
-    // The active form is the surface the player is on, which is Boat on the
-    // water leg even while the loadout is still the Dart. Naming both stops
-    // the corner card's LOADOUT · DART from reading like the active form.
-    ctx.fillStyle = 'rgba(255,250,238,0.45)';
-    ctx.fillText(`FORM · ${surface.label.toUpperCase()}`, pad + 16 * u, pad + 67 * u);
+    ctx.font = `900 ${14 * u}px ${FONT}`;
+    ctx.fillText(`LAP ${sector.lap + 1}`, pad + 16 * u, pad + 50 * u);
 
     const scoreW = 84 * u;
     panel(ctx, pad + leftW - scoreW - 8 * u, pad + 10 * u, scoreW, 54 * u, {
       fill: 'rgba(255,250,238,0.08)', ink: 'rgba(255,250,238,0.12)', radius: 10 * u, shadowY: 0,
     });
     ctx.fillStyle = 'rgba(255,250,238,0.5)';
-    ctx.font = `800 ${7 * u}px ${FONT}`;
+    ctx.font = `800 ${11 * u}px ${FONT}`;
     ctx.fillText('SCORE', pad + leftW - scoreW, pad + 25 * u);
     ctx.fillStyle = GOLD;
     ctx.font = `900 ${24 * u}px ${FONT}`;
-    ctx.fillText(String(run.score), pad + leftW - scoreW, pad + 52 * u);
+    ctx.fillText(String(run.score), pad + leftW - scoreW, pad + 52 * u, scoreW - 16*u);
 
     /* centre: sector progress */
     const centreX = pad + leftW + 8 * u;
@@ -3133,8 +3134,10 @@ export class FlightGame {
     });
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,250,238,0.68)';
-    ctx.font = `800 ${8.5 * u}px ${FONT}`;
-    ctx.fillText(`GATE ${run.ringsPassed + 1} · SECTOR ${sector.index + 1}/${SECTORS.length}`, centreX + centreW / 2, pad + 17 * u);
+    ctx.font = `900 ${13 * u}px ${FONT}`;
+    const gateText = `GATE ${run.ringsPassed + 1}`;
+    ctx.fillText(centreW < 265*u ? gateText : `${sector.name.toUpperCase()} · ${gateText}`,
+      centreX + centreW / 2, pad + 20 * u, centreW - 12*u);
     const pipY = pad + 32 * u;
     for (let i = 0; i < GATES_PER_SECTOR; i += 1) {
       const done = i < run.ringsPassed % GATES_PER_SECTOR;
@@ -3175,10 +3178,9 @@ export class FlightGame {
     }
     ctx.fillStyle = handoff ? 'rgba(255,250,238,0.68)' : GOLD;
     ctx.font = `800 ${8.5 * u}px ${FONT}`;
-    ctx.fillText(handoff ? 'SURFACE' : 'FOLDING', w - pad - 12 * u, pad + 53 * u);
     ctx.fillStyle = '#fffaf0';
-    ctx.font = `900 ${10 * u}px ${FONT}`;
-    ctx.fillText(`${surface.label.toUpperCase()}`, w - pad - 12 * u, pad + 67 * u);
+    ctx.font = `900 ${15 * u}px ${FONT}`;
+    ctx.fillText(surface.label.toUpperCase(), w - pad - 12 * u, pad + 61 * u);
 
     /* course ribbon, right side */
     this.drawCourseRibbon(w - pad - 36 * u, pad + 84 * u, 30 * u, Math.min(h * 0.29, 230 * u), u);
@@ -3187,7 +3189,7 @@ export class FlightGame {
     this.drawSpeedo(pad + 48 * u, h - pad - 52 * u, 43 * u, u);
     const boostX = pad + 102 * u;
     const boostY = h - pad - 20 * u;
-    const boostW = Math.min(w * 0.3, 178 * u);
+    const boostW = Math.min(w / 2 - boostX - 48 * u, 178 * u);
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(255,250,238,0.65)';
     ctx.font = `800 ${8 * u}px ${FONT}`;
@@ -3261,7 +3263,7 @@ export class FlightGame {
     }
 
     /* fold card, bottom right */
-    const fw = 186 * u;
+    const fw = Math.min(w / 2 - pad - 50 * u, 220 * u);
     const fh = 68 * u;
     const fx = w - pad - fw;
     const fy = h - pad - fh;
@@ -3276,20 +3278,25 @@ export class FlightGame {
     ctx.font = `900 ${16 * u}px ${FONT}`;
     ctx.fillText(form.label.toUpperCase(), fx + 14 * u, fy + 40 * u);
     ctx.fillStyle = 'rgba(255,250,238,0.55)';
-    ctx.font = `600 ${8.5 * u}px ${FONT}`;
-    const control = surface.id === 'water'
+    ctx.font = `800 ${10.5 * u}px ${FONT}`;
+    const control = !this.phoneLive() && navigator.maxTouchPoints ? 'DRAG TO STEER · TAP TO BOOST' : surface.id === 'water'
       ? 'TILT STEERS · SWING BOOSTS'
       : surface.id === 'land'
         ? 'TILT DRIVES · SWING BOOSTS'
         : 'TILT BANKS · SWING BOOSTS';
-    ctx.fillText(control, fx + 14 * u, fy + 55 * u);
-    // The next form, so the trade is readable before you take it.
-    const formIndex = FORM_ORDER.indexOf(run.form);
-    const nextForm = FORMS[FORM_ORDER[(formIndex + 1) % FORM_ORDER.length]];
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255,250,238,0.32)';
-    ctx.font = `700 ${7.5 * u}px ${FONT}`;
-    ctx.fillText(`NEXT ${nextForm.label.toUpperCase()}`, fx + fw - 12 * u, fy + 55 * u);
+    ctx.fillText(control, fx + 14 * u, fy + 55 * u, fw - 28 * u);
+    if (surface.id === 'water' && run.state === 'flying') {
+      const ready = run.skim === 1;
+      const y = h - pad - 109 * u;
+      const width = Math.min(w - 34, 274 * u);
+      panel(ctx, (w-width)/2, y-20*u, width, 32*u, {
+        fill: '#10394bef', ink: ready ? GOLD : '#74fff9', radius: 9*u, shadowY: 3*u,
+      });
+      ctx.textAlign = 'center';
+      ctx.fillStyle = ready ? GOLD : '#affff5';
+      ctx.font = `900 ${14*u}px ${FONT}`;
+      ctx.fillText(ready ? '1 / 2   •   ONE MORE FOR BOOST' : 'CENTER 2 GATES FOR BOOST', w/2, y+u, width - 14*u);
+    }
 
     /* small fold cue, parked just under the progress panel */
     if (this.foldCue.until > this.time) {
@@ -3324,7 +3331,7 @@ export class FlightGame {
     ctx.fillRect(this.pauseRect.x + 18 * u, this.pauseRect.y + 9 * u, 3.5 * u, 14 * u);
 
     /* toast, parked under the HUD so it never covers the splash or the hull */
-    if (this.toast.until > this.time) {
+    if (this.toast.until > this.time && this.foldCue.until <= this.time) {
       const k = clamp((this.toast.until - this.time) / 0.42, 0, 1);
       ctx.save();
       ctx.globalAlpha = k;
@@ -3334,7 +3341,7 @@ export class FlightGame {
       const textW = Math.max(...lines.map((line) => ctx.measureText(line).width));
       const lineH = 18 * u;
       const boxH = lines.length * lineH + 12 * u;
-      const ty = h * 0.165;
+      const ty = Math.max(h * 0.165, pad + 89 * u);
       panel(ctx, w / 2 - textW / 2 - 13 * u, ty - 17 * u, textW + 26 * u, boxH, {
         fill: 'rgba(24,30,44,0.8)', ink: 'rgba(255,250,238,0.28)', radius: 10 * u, shadowY: 2 * u,
       });
@@ -3483,6 +3490,7 @@ export class FlightGame {
       combo: run.combo,
       lives: run.lives,
       mode: run.mode,
+      skim: run.skim,
       items: [...run.inventory],
       bumps: run.bumps,
       live: this.phoneLive(),
@@ -3493,9 +3501,11 @@ export class FlightGame {
     if (this.raf) cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('mousemove', this.onMouseMove);
-    window.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('lostpointercapture', this.releaseTouch);
     window.removeEventListener('resize', this.onResize);
+    this.canvas.style.touchAction = this.previousTouchAction;
     this.socket?.off('motion', this.onMotion);
     this.socket?.off('command', this.onCommand);
     this.observer?.disconnect();

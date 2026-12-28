@@ -419,3 +419,59 @@ test('kills inside five seconds build the Sheet Disturber multi', () => {
   assert.equal(run.summary(0).eliminations, 3);
   assert.equal(run.summary(0).bestMulti, 3);
 });
+
+test('a three-gate run pays one turbo per seat and a miss only resets that seat', () => {
+  const events = [];
+  const run = new RaceRun({ rng: seeded(), players: [{human:true}, {human:true}], onEvent: e => events.push(e) });
+  run.state = 'racing';
+  run.t = 5;
+  const [a,b] = run.racers;
+  for (const gate of run.gates.slice(0, 3)) {
+    for (const r of [a,b]) Object.assign(r, { s: gate.s - 0.1, x: gate.x, v: 35 });
+    run.step(1/60);
+    run.step(1/60);
+  }
+  assert.equal(events.filter(e => e.type === 'gate').length, 6);
+  assert.equal(events.filter(e => e.turbo).length, 2);
+  assert.ok(a.gateUntil > run.t && b.gateUntil > run.t);
+  const gate = run.gates[3];
+  Object.assign(a, { s: gate.s - 0.1, x: gate.x + gate.radius + 0.1 });
+  run.step(1/60);
+  assert.equal(a.chain, 0);
+  assert.equal(b.chain, 3);
+  assert.ok(a.v > 35);
+});
+
+test('water gates work on the second lap and cannot give a stunned boat a turbo', () => {
+  const run = new RaceRun({ rng: seeded(), players: roster(1) });
+  run.state = 'racing';
+  const r = run.racers[0];
+  const gates = run.gates.filter(g => g.s > RACE.length && g.leg === 'water');
+  assert.ok(gates.length >= 3);
+  assert.ok(gates.every(g => legAt(g.s).id === 'water' && Math.abs(g.x) + g.radius < RACE.halfWidth));
+  for (const gate of gates.slice(0,3)) {
+    Object.assign(r, { s: gate.s - 0.1, x: gate.x, v: 26 });
+    if (gate === gates[2]) r.stunUntil = 1;
+    run.step(1/60);
+    assert.equal(r.chain, gate === gates[2] ? 0 : gates.indexOf(gate) + 1);
+  }
+  assert.ok(r.gateUntil < run.t);
+});
+
+test('a held water turn charges a single release boost and leaves a usable racer event', () => {
+  const drifts = [];
+  const run = new RaceRun({ rng: seeded(), players: roster(1), onEvent: e => { if (e.type === 'drift') drifts.push(e); } });
+  run.state = 'racing';
+  const r = run.racers[0];
+  Object.assign(r, { s: LEGS[1].from + 10, v: 26, x: -2 });
+  run.setSteer(0, 1);
+  for (let i=0; i<38; i++) run.step(1/60);
+  const v = r.v;
+  run.setSteer(0, 0);
+  run.step(1/60);
+  assert.ok(r.v > v && r.drift === 0);
+  for (let i=0; i<32; i++) run.step(1/60);
+  assert.equal(drifts.length, 1);
+  assert.equal(drifts[0].racer, r);
+  assert.equal(drifts[0].tier, 3);
+});

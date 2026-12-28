@@ -90,6 +90,8 @@ export const FLIGHT = {
   // one hull half-width, so a boat that visibly fits is never scored a miss.
   buoyClearance: 4.4,
   hullHalfWidth: 2.05,
+  skimRadius: 1.05,    // half-width of the chevrons midway between the buoys
+  skimBoost: 1.1,      // seconds for two consecutive skims
   alignRange: 26,     // distance at which the plane lines up on a gate
   steer: 6.8,
   gateAhead: 3,
@@ -131,6 +133,7 @@ export class FlightRun {
     this.ringsPassed = 0;
     this.misses = 0;
     this.waterFalls = 0;
+    this.skim = 0;
     this.closest = Infinity;
     this.state = countdown > 0 ? 'countdown' : 'flying';
     this.countdown = countdown;
@@ -206,6 +209,7 @@ export class FlightRun {
     if (want === this.mode) return;
     this.modeFrom = this.mode;
     this.mode = want;
+    this.skim = 0;
     this.morph = 0;
     this.morphs += 1;
     this.onEvent({ type: 'morph', from: this.modeFrom, to: want, label: this.currentMode().label });
@@ -461,6 +465,12 @@ export class FlightRun {
       this.closest = Math.min(this.closest, offset);
       const mouth = this.mode === 'water' ? this.gateMouth(form) : FLIGHT.ringRadius * form.mouth;
 
+      // Keep the broad channel safe. Two precise passes in a row earn a
+      // tailwind, effective after the crossing so this gate keeps its value.
+      const skim = this.mode === 'water' && offset <= FLIGHT.skimRadius ? this.skim + 1 : 0;
+      this.skim = skim % 2;
+      if (skim === 2) this.boostUntil = Math.max(this.boostUntil, this.t + FLIGHT.skimBoost);
+
       if (offset <= mouth) {
         ring.hit = true;
         this.ringsPassed += 1;
@@ -480,6 +490,7 @@ export class FlightRun {
 
         this.onEvent({
           type: 'ring',
+          skim,
           ring,
           offset,
           combo: this.combo,

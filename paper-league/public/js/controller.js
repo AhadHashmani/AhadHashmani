@@ -37,6 +37,8 @@ const guest = { name: store.getItem('player-name'), species: store.getItem('play
 let token = store.getItem(TOKEN_KEY) || null;
 let hand = store.getItem(HAND_KEY) === 'left' ? 'left' : 'right';
 let mode = 'tennis';
+const driving = () => mode === 'flight' || mode === 'race';
+let cancelSteer = null;
 let slot = null;
 let streaming = false;
 let latest = null;
@@ -66,6 +68,16 @@ function sampleReceived() {
   lastSample = now;
 }
 
+function steeringHint(live) {
+  const water = $('rail').dataset.terrain === 'water';
+  const tip = !water ? 'Release to center.' : mode === 'race'
+    ? 'Turn hard, then center to boost.'
+    : 'Center two gates to boost.';
+  $('rail-note').textContent = (live ? 'Tilt to steer. ' : 'Drag to steer. ') +
+    (live && !water ? 'Tap the track to center.' : tip);
+  $('stroke').textContent = live ? 'Tap or swing' : 'Tap to surge';
+}
+
 function updateInput(live) {
   $('input-status').textContent = live ? 'Motion' : listening ? 'Waiting…' : 'Touch';
   $('input-status').dataset.live = String(live);
@@ -75,9 +87,7 @@ function updateInput(live) {
     $('isle-hint').textContent = live ? 'Tilt to bank. Tip forward to dive.' : 'Drag the plane to steer. Slide up to climb.';
     $('isle-launch').querySelector('small').textContent = live ? 'Hold, swing, release' : 'Hold, then release';
   }
-  if (mode === 'flight' || mode === 'race') {
-    $('rail-note').textContent = live ? 'Tilt to steer. Swing for a boost.' : 'Drag to steer. Release to straighten.';
-  }
+  if (driving()) steeringHint(live);
   if (mode === 'hoops') $('rail-note').textContent = live
     ? 'Raise your phone, then flick when the meter turns green.'
     : 'Hold Shoot, slide to aim, then lift your thumb.';
@@ -93,6 +103,7 @@ function stopSensors() {
   sensorEvents = lastTilt = steadySince = 0;
   lastSample = -Infinity;
   $('marker').style.left = '50%';
+  $('marker').style.removeProperty('rotate');
   updateInput(false);
 }
 let orientationSource = null;
@@ -285,6 +296,25 @@ socket.on('hud', (h) => {
   if (!h) return;
   if (partyState && (partyState.mode === 'lobby' || !partyState.ready)) return;
   hudAt = performance.now();
+  if (driving()) {
+    if (mode === 'flight') {
+      const item = h.items?.[0];
+      $('use').textContent = item ? 'USE · ' + String(item).toUpperCase() : 'NO ITEM';
+      $('use').classList.toggle('armed', Boolean(item));
+    }
+    if (mode === 'race' && h.seats?.[slot]) {
+      h = { ...h, ...h.seats[slot] };
+      if (heldItem !== h.item) {
+        heldItem = h.item;
+        paintAction();
+      }
+    }
+    const terrain = (mode === 'race' ? h.terrain : h.mode) || 'air';
+    if ($('rail').dataset.terrain !== terrain) {
+      $('rail').dataset.terrain = terrain;
+      steeringHint(sensorEvents > 0);
+    }
+  }
   $('live').hidden = false;
   $('live-label').textContent = String(h.game || 'live').toUpperCase();
   $('live-big').textContent = h.big ?? '—';
@@ -458,6 +488,7 @@ function flush() {
     : dragTilt;
   const tilt = Math.max(-1, Math.min(1, raw - (sensorEvents ? calOffset : 0)));
   lastTilt += (tilt - lastTilt) * 0.2;
+  if (driving()) $('marker').style.rotate = (sensorEvents ? lastTilt : dragTilt) * 28 + 'deg';
   if (!hoopsHold && sensorEvents) $('marker').style.left = `${50 + lastTilt * 38}%`;
   if (mode === 'isles') {
     const dot = $('isle-dot');
@@ -481,6 +512,10 @@ function playWithButtons() {
   // emits the drag tilt on the same motion channel as a real gyro.
   streaming = true;
   dragTilt = 0;
+  if (driving()) {
+    lastEmit = 0;
+    flush();
+  }
   $('gate').style.display = 'none';
   $('play').classList.add('live');
   if (partyState) renderParty();
@@ -526,6 +561,12 @@ async function enableSensors() {
 
   setTimeout(() => {
     if (!listening || sensorEvents > 0) return;
+    if (driving()) {
+      playWithButtons();
+      $('input-note').textContent = 'No motion signal. Drag to steer or try enabling motion again.';
+      $('input-note').hidden = false;
+      return;
+    }
     showDiag(
       rawEvents > 0 ? 'Sensors report nothing' : 'No sensor data yet',
       rawEvents > 0
@@ -596,19 +637,16 @@ function paintHand() {
   $('hand').textContent = hand === 'right' ? 'HAND: R' : 'HAND: L';
   $('hand').classList.toggle('armed', hand === 'left');
   const which = hand === 'right' ? 'right' : 'left';
-  $('stroke').textContent = mode === 'flight'
-    ? `${which} hand · swing to boost`
-    : mode === 'race'
-      ? `${which} hand · swing to boost`
-      : mode === 'isles'
-        ? `${which} hand · swing to flap`
-        : mode === 'hoops'
-          ? 'hold SHOOT · slide to aim · let go'
-          : mode === 'golf'
-            ? `${which} hand · swing to hit when you are up`
-            : mode === 'hockey'
-              ? 'tilt to slide your mallet'
-              : `${which} hand · swing across`;
+  if (driving()) return;
+  $('stroke').textContent = mode === 'isles'
+    ? `${which} hand · swing to flap`
+    : mode === 'hoops'
+      ? 'hold SHOOT · slide to aim · let go'
+      : mode === 'golf'
+        ? `${which} hand · swing to hit when you are up`
+        : mode === 'hockey'
+          ? 'tilt to slide your mallet'
+          : `${which} hand · swing across`;
 }
 
 /** The second button is the mode's own verb: chip, club, fold or throw. */
@@ -616,7 +654,7 @@ function paintAction() {
   if (mode === 'flight') {
     $('chip').textContent = `FOLD · ${formLabel}`;
   } else if (mode === 'race') {
-    $('chip').textContent = heldItem ? `ITEM · ${heldItem.toUpperCase()}` : 'ITEM';
+    $('chip').textContent = heldItem ? `USE · ${heldItem.toUpperCase()}` : 'NO ITEM';
   } else if (mode === 'isles') {
     $('chip').textContent = 'BOOST';
   } else if (mode === 'hoops') {
@@ -632,6 +670,14 @@ function paintAction() {
 }
 
 function setMode(next) {
+  if (next !== mode) {
+    cancelSteer?.();
+    $('use').textContent = next === 'flight' ? 'NO ITEM' : 'USE';
+    $('use').classList.remove('armed');
+    formLabel = 'DART';
+    delete $('rail').dataset.terrain;
+    $('marker').style.removeProperty('rotate');
+  }
   mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
   const isles = mode === 'isles';
   const hoops = mode === 'hoops';
@@ -657,11 +703,7 @@ function setMode(next) {
           ? 'Tilt to slide your mallet <b>·</b> move it fast into the puck for pace <b>·</b> no button needed'
           : lobby
             ? 'Pick a game on the big screen to pick up its controls.'
-            : mode === 'flight'
-              ? 'Tilt to bank <b>·</b> swing to boost <b>·</b> FOLD changes the paper'
-              : mode === 'race'
-                ? 'Tilt to steer <b>·</b> hold a turn to drift <b>·</b> ITEM throws the powerup'
-                : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
+            : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
   const shots = document.querySelector('.shots-card');
   const pad = document.querySelector('.pad');
   const rail = document.querySelector('.rail-card');
@@ -675,7 +717,7 @@ function setMode(next) {
   const swingLabel = $('swing')?.querySelector('b');
   if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
   if ($('chip')) $('chip').hidden = hockey;
-  if ($('use')) $('use').hidden = mode !== 'tennis';
+  if ($('use')) $('use').hidden = mode !== 'tennis' && mode !== 'flight';
   if ($('enable-buttons')) $('enable-buttons').hidden = false;
   // Golf and hockey keep the tilt rail; it is the aim/mallet axis.
   if (rail) rail.hidden = isles;
@@ -706,6 +748,10 @@ function setMode(next) {
         : hockey
           ? 'Tilt the phone to slide your mallet. Move it fast into the puck — the pace comes from the mallet, not a button.'
           : 'Motion needs permission and a secure page. Tap once, then swing like you mean it.';
+  }
+  if (driving()) {
+    $('gate-title').textContent = 'Steer your paper racer';
+    $('gate-copy').textContent = 'Tilt your phone to turn, or use the touch track. Tap Boost for a burst of speed.';
   }
   paintHand();
   paintAction();
@@ -1121,7 +1167,8 @@ function calibrate() {
 // A held touch must keep feeding the TV even when the finger stops moving.
 for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
   surface.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || mode === 'hoops') return;
+    // A second thumb can start steering while the first holds Boost.
+    if (mode === 'hoops' || (driving() ? cancelSteer : !e.isPrimary)) return;
     e.preventDefault();
     const rect = surface.getBoundingClientRect();
     const flight = ['race', 'flight', 'isles'].includes(mode);
@@ -1131,18 +1178,25 @@ for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
       if (ev.pointerId !== e.pointerId) return;
       if (Math.abs(ev.clientX - e.clientX) > 8) moved = true;
       if (sensorEvents) return;
-      dragTilt = axis((ev.clientX - rect.left) / rect.width);
+      const x = (ev.clientX - rect.left) / rect.width;
+      // Match the marker's 12–88% range and keep a small neutral zone.
+      const turn = (x - 0.5) / 0.38;
+      dragTilt = driving() ? Math.sign(turn) * Math.min(1, Math.max(0, (Math.abs(turn) - .06) / .94)) : axis(x);
       if (mode === 'isles') islesPitch = -axis((ev.clientY - rect.top) / rect.height);
       $('marker').style.left = `${50 + dragTilt * 38}%`;
       flush();
     };
     const keep = !sensorEvents && flight ? setInterval(flush, 33) : 0;
-    const up = ev => {
+    const up = (ev, cancelled = false) => {
       if (ev.pointerId !== e.pointerId) return;
       clearInterval(keep);
       surface.removeEventListener('pointermove', move);
       surface.removeEventListener('lostpointercapture', up);
-      if (!moved && sensorEvents) calibrate();
+      if (cancelSteer === cancel) {
+        cancelSteer = null;
+        window.removeEventListener('blur', cancel);
+      }
+      if (!moved && sensorEvents && !cancelled) calibrate();
       if (!sensorEvents && flight) {
         dragTilt = islesPitch = lastTilt = 0;
         $('marker').style.left = '50%';
@@ -1150,6 +1204,11 @@ for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
         flush();
       }
     };
+    const cancel = () => up(e, true);
+    if (driving()) {
+      cancelSteer = cancel;
+      window.addEventListener('blur', cancel);
+    }
     surface.setPointerCapture(e.pointerId);
     surface.addEventListener('pointermove', move);
     surface.addEventListener('lostpointercapture', up);
@@ -1259,6 +1318,7 @@ setInterval(() => {
   logPlay.record('stalled');
   sensorEvents = 0;
   latest = motion = fused = orientationSource = null;
+  if (driving()) playWithButtons();
   updateInput(false);
 }, 1000);
 if (room && store.getItem(joined) === room) {

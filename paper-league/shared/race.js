@@ -53,7 +53,7 @@ export const RACE = {
 export const DRIVE = {
   road: { base: 26, max: 46, accel: 2.8, brake: 4.6, grip: 1, lean: 1, lane: 1, offRoad: 11, drift: 1 },
   air: { base: 34, max: 58, accel: 1.8, brake: 3.1, grip: 0.78, lean: 0.55, lane: 1.65, offRoad: 0, drift: 0 },
-  water: { base: 23, max: 36, accel: 1.7, brake: 3.4, grip: 0.64, lean: 0.85, lane: 1.3, offRoad: 9, drift: 0 },
+  water: { base: 23, max: 36, accel: 1.7, brake: 3.4, grip: 0.76, lean: 0.85, lane: 1.3, offRoad: 9, drift: 1 },
 };
 
 /** A drift charge breaks into three mini-turbo tiers. */
@@ -203,6 +203,8 @@ function makeRacer(player, i, rng) {
     smackAt: -99,
     burnTick: -99,
     padAt: -99,
+    chain: 0,
+    gateUntil: -99,
     // Three sheets of health. A weapon takes one; the last one is a death,
     // a quip and a short trip to the recycling bin.
     hp: RACE.maxHp,
@@ -280,6 +282,21 @@ export class RaceRun {
     for (let rampS = 208; rampS < CIRCUIT.length - 60; rampS += 236) {
       if (legAt(rampS).id !== 'road') continue;
       this.ramps.push({ id: rampId++, s: rampS, x: (rampId % 2 ? -1.5 : 1.5) });
+    }
+
+    // One shared racing line. Each seat earns its own chain, including on
+    // later laps. Keep the first target clear of the fold and the last clear
+    // of the finish. The water targets sit between the channel markers.
+    this.gates = [];
+    for (let lap = 0; lap < this.laps; lap++) {
+      for (const leg of LEGS) {
+        const water = leg.id === 'water';
+        const lanes = water ? [0, 2.6, -2.6, 0, -2.6, 2.6] : [-2.4, 0, 2.4, -2.4, 2.4, 0];
+        for (let i = 0, s = leg.from + (water ? 72 : 86); s < leg.to - 40; i++, s += water ? 78 : 92) {
+          this.gates.push({ s: lap * RACE.length + s, leg: leg.id,
+            x: lanes[i % lanes.length] * (lap % 2 ? -1 : 1), radius: water ? 1.95 : 2.2 });
+        }
+      }
     }
 
     this.boxes = [];
@@ -491,6 +508,7 @@ export class RaceRun {
       // matters: a draft must never slow a boosting kart or lift a burned or
       // off-road one out of its penalty.
       if (r.draft > 0.25) target = Math.min(drive.max * 1.12, target + 2.4 * r.draft);
+      if (this.t < r.gateUntil) target = Math.max(target, drive.max * 1.12);
       if (this.t < r.jetUntil) target = Math.max(target, drive.max * 1.16);
       if (this.t - (r.boostAt || -99) < 0.9) target = Math.max(target, drive.max * 1.18);
       if (this.t < r.burnUntil) target *= 0.5;
@@ -501,22 +519,26 @@ export class RaceRun {
       // Drift: hold a hard lock through a corner and the tyres load up. Let go
       // on the exit and the paper snaps straight with a mini-turbo behind it.
       const wasDrift = r.drift || 0;
-      const locking = drive.drift > 0 && Math.abs(steer) > 0.55 && r.v > 19 && this.t > r.stunUntil;
+      const onLine = Math.abs(r.x) <= RACE.halfWidth - 0.35;
+      const locking = drive.drift > 0 && onLine && Math.abs(steer) > 0.55 && r.v > 19 && this.t > r.stunUntil;
       r.drift = clamp(wasDrift + (locking ? step * 1.35 : -step * 2.4), 0, 1);
       r.driftTier = locking ? driftTierOf(r.drift) : 0;
-      if (!locking && wasDrift > 0.4 && Math.abs(steer) < 0.35 && this.t - r.boostAt > 0.4) {
+      if (!locking && onLine && this.t > r.stunUntil && wasDrift >= DRIFT_TIERS[0]
+          && Math.abs(steer) < 0.35 && this.t - r.boostAt > 0.4) {
         // Three tiers: a short scrub pays a small shove, a full lock pays a
         // long one. The tier is what the sparks and the HUD read.
         const tier = driftTierOf(wasDrift);
         r.v = Math.min(drive.max * (1.2 + tier * 0.04), r.v + 3.2 + tier * 1.35);
         r.boostAt = this.t;
         r.driftAt = this.t;
+        r.drift = 0;
         r.driftTier = 0;
-        this.onEvent({ type: 'drift', slot: r.slot, power: wasDrift, tier });
+        this.onEvent({ type: 'drift', racer: r, slot: r.slot, power: wasDrift, tier });
       }
 
       r.v = lerp(r.v, target, clamp(step * (target > r.v ? drive.accel : drive.brake), 0, 1));
       const prevS = r.s;
+      const prevX = r.x;
       r.s += r.v * step;
 
       // Steering authority fades at a crawl so a stunned kart cannot spin.
@@ -529,6 +551,21 @@ export class RaceRun {
       r.x += curveAt(r.s) * r.v * step * 0.16 * drive.lean;
       const limit = RACE.halfWidth * drive.lane + 2.2;
       r.x = clamp(r.x, -limit, limit);
+
+      // Interpolate across the gate plane so a fast diagonal crossing
+      // gives the same result as a slow one. Missing costs only the chain.
+      const gate = this.nextGate(prevS);
+      if (gate && gate.s <= r.s) {
+        const x = lerp(prevX, r.x, (gate.s - prevS) / (r.s - prevS));
+        const hit = Math.abs(x - gate.x) <= gate.radius && this.t >= r.stunUntil;
+        r.chain = hit ? r.chain + 1 : 0;
+        const turbo = hit && r.chain % 3 === 0;
+        if (hit && this.t >= r.burnUntil) {
+          r.v = Math.max(r.v, Math.min(drive.max * 1.22, r.v + (turbo ? 9 : 3.5)));
+          if (turbo) r.gateUntil = this.t + 1.25;
+        }
+        this.onEvent({ type: 'gate', slot: r.slot, racer: r, hit, turbo, chain: r.chain });
+      }
 
       // Ramps. A ramp is taken automatically at racing speed: the on-screen
       // fold is the reward, not a button check.
@@ -640,6 +677,8 @@ export class RaceRun {
     target.flameUntil = -99;
     target.jetUntil = -99;
     target.boostAt = -99;
+    target.chain = 0;
+    target.gateUntil = -99;
     target.draft = 0;
     target.drift = 0;
     target.driftTier = 0;
@@ -701,6 +740,10 @@ export class RaceRun {
     const drive = DRIVE[legAt(r.s).id];
     const counter = -curveAt(r.s) * (r.v * 0.16 * drive.lean) / (RACE.steer * drive.grip);
     return clamp((want - r.x) * 0.55 + counter * 1.4, -1, 1) * power;
+  }
+
+  nextGate(s) {
+    return this.gates.find(gate => gate.s > s);
   }
 
   pickups() {

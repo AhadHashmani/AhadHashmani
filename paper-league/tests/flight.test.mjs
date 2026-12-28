@@ -331,3 +331,55 @@ test('the run card now reports the element changes and the two traps', () => {
   assert.equal(card.clips, 1);
   assert.ok('itemsUsed' in card);
 });
+
+function crossGate(run, offset = 0) {
+  const gate = run.nextRing();
+  gate.x = 0;
+  gate.z = 0.05;
+  run.plane.x = offset;
+  run.step(DT);
+}
+
+test('two precise water passes boost the next stretch without changing either gate award', () => {
+  const { run, events } = make();
+  run.ringsPassed = 20;
+  crossGate(run, FLIGHT.skimRadius);
+  assert.equal(run.skim, 1);
+  assert.equal(run.boosting, false);
+  const firstScore = run.score;
+  crossGate(run);
+  assert.equal(run.skim, 0);
+  assert.equal(run.boosting, true);
+  assert.equal(run.boostUntil, run.t + FLIGHT.skimBoost);
+  assert.equal(run.score - firstScore, 192);
+  assert.deepEqual(events.filter(e => e.type === 'ring').map(e => e.skim), [1, 2]);
+});
+
+test('skims are specific to water and reset on a wide pass, miss or sector change', () => {
+  const { run } = make();
+  crossGate(run);
+  assert.equal(run.skim, 0);
+  run.ringsPassed = 20;
+  crossGate(run);
+  crossGate(run, 2);
+  assert.equal(run.misses, 0);
+  assert.equal(run.skim, 0);
+  crossGate(run);
+  crossGate(run, FLIGHT.trackHalf);
+  assert.equal(run.misses, 1);
+  assert.equal(run.skim, 0);
+  run.ringsPassed = 29;
+  crossGate(run);
+  assert.equal(run.mode, 'land');
+  assert.equal(run.skim, 0);
+  assert.equal(run.boosting, false);
+});
+
+test('a skim boost never cuts an active pad boost short', () => {
+  const { run } = make();
+  run.ringsPassed = 20;
+  run.boostUntil = FLIGHT.padSpeed;
+  crossGate(run);
+  crossGate(run);
+  assert.equal(run.boostUntil, FLIGHT.padSpeed);
+});
