@@ -6,6 +6,7 @@
  * seating, HUD and renderer. The game's own collision code, mallet physics,
  * scoring, AI and stall rule are untouched.
  */
+import { Raycaster, Plane, Vector3 } from '/vendor/three.module.js';
 import { AirHockeyGame } from './party/airhockey.js';
 import { makeRenderer, fitCamera } from './party/arena.js';
 import { sfx } from './party/audio.js';
@@ -40,7 +41,7 @@ export class DeskHockeyGame {
       toast: (big, small, ms) => this.toast(big, small, ms),
       prompt: (text) => {
         if (!this.el?.prompt) return;
-        this.el.prompt.textContent = text || '';
+        this.el.prompt.textContent = text === 'Tilt to move your mallet' ? 'Drag, tilt or use arrows' : text || '';
         this.el.prompt.classList.toggle('show', Boolean(text));
       },
     };
@@ -96,7 +97,7 @@ export class DeskHockeyGame {
   }
 
   phoneLive(slot) {
-    return performance.now() - (this.phoneAt.get(slot) || 0) < 900;
+    return performance.now() - (this.phoneAt.get(slot) ?? -Infinity) < 900;
   }
 
   _reader(slot) {
@@ -129,7 +130,16 @@ export class DeskHockeyGame {
       const slot = Number.isInteger(sample.slot) ? sample.slot : 0;
       const now = performance.now();
       const reader = this._reader(slot);
-      reader.update(sample, now);
+      // Touch uses the same two mallet axes, without sensor calibration.
+      const touch = sample.mallet;
+      if (Number.isFinite(touch?.aim) && Number.isFinite(touch?.lean)) {
+        reader.aimX = clamp(touch.aim, -1, 1);
+        reader.aimY = clamp(touch.lean, -1, 1);
+        if (this._seatOf(slot) === 0) {
+          this.keyboard.aim = reader.aimX;
+          this.keyboard.lean = reader.aimY;
+        }
+      } else reader.update(sample, now);
       this.phoneAt.set(slot, now);
       this.lastPacket = now;
     };
@@ -153,7 +163,31 @@ export class DeskHockeyGame {
     this.onKeyUp = (e) => this.onKey(e, false);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    this.onPointerDown = () => sfx.resume();
+    // Project a drag onto the inclined table, so the mallet follows a
+    // finger even when the table is narrower than the display.
+    const ray = new Raycaster();
+    const table = new Plane(new Vector3(0, 1, 0), 0);
+    const point = new Vector3();
+    this.originalTouchAction = this.canvas.style.touchAction;
+    this.canvas.style.touchAction = 'none';
+    this.onPointerMove = (e) => {
+      if (!this.canvas.hasPointerCapture(e.pointerId) || this.paused) return;
+      const rect = this.canvas.getBoundingClientRect();
+      ray.setFromCamera({
+        x: 2 * (e.clientX - rect.left) / rect.width - 1,
+        y: 1 - 2 * (e.clientY - rect.top) / rect.height,
+      }, this.inner.camera);
+      if (!ray.ray.intersectPlane(table, point)) return;
+      this.keyboard.aim = clamp(point.x / (0.5 - 0.062), -1, 1);
+      this.keyboard.lean = clamp((0.5 - point.z) * 2 / (1 - 0.062), -1, 1);
+    };
+    this.onPointerDown = (e) => {
+      if (!e.isPrimary) return;
+      sfx.resume();
+      this.canvas.setPointerCapture(e.pointerId);
+      this.onPointerMove(e);
+    };
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas?.addEventListener('pointerdown', this.onPointerDown);
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize);
@@ -164,7 +198,8 @@ export class DeskHockeyGame {
     const w = Math.max(320, Math.round(rect.width || window.innerWidth));
     const h = Math.max(240, Math.round(rect.height || window.innerHeight));
     this.renderer.setSize(w, h, false);
-    fitCamera(this.inner.camera, w / h);
+    // The upright table only needs its own width, even on narrow screens.
+    fitCamera(this.inner.camera, w / h, .84);
     this.w = w;
     this.h = h;
   }
@@ -184,8 +219,8 @@ export class DeskHockeyGame {
       const step = 3.2 * dt;
       if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) this.keyboard.aim = clamp(this.keyboard.aim - step, -1, 1);
       if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) this.keyboard.aim = clamp(this.keyboard.aim + step, -1, 1);
-      if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) this.keyboard.lean = clamp(this.keyboard.lean - step, -1, 1);
-      if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) this.keyboard.lean = clamp(this.keyboard.lean + step, -1, 1);
+      if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) this.keyboard.lean = clamp(this.keyboard.lean + step, -1, 1);
+      if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) this.keyboard.lean = clamp(this.keyboard.lean - step, -1, 1);
       this.inner.update(dt, this.time);
       // The copied game auto-restarts after its victory toast. Report the
       // finished match once, before that reset, so the locker gets the score.
@@ -211,7 +246,7 @@ export class DeskHockeyGame {
       game: 'air hockey',
       big: `${score[0]} – ${score[1]}`,
       small: `first to ${7}`,
-      detail: 'tilt your phone · arrows on the big screen',
+      detail: 'Defend the near goal',
       progress: clamp(score[0] / 7, 0, 1),
     };
   }
@@ -222,6 +257,8 @@ export class DeskHockeyGame {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.onResize);
+    this.canvas.style.touchAction = this.originalTouchAction;
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas?.removeEventListener('pointerdown', this.onPointerDown);
     this.socket?.off('motion', this.onMotion);
     this.socket?.off('command', this.onCommand);

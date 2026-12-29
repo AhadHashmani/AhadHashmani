@@ -88,6 +88,11 @@ function updateInput(live) {
     $('isle-launch').querySelector('small').textContent = live ? 'Hold, swing, release' : 'Hold, then release';
   }
   if (driving()) steeringHint(live);
+  if (mode === 'hockey') {
+    $('rail-note').textContent = live ? 'Tilt to move. Swipe the mallet into the puck to hit harder.'
+      : 'Drag in any direction. Slide up to attack or down to defend.';
+    if (live) $('marker').style.removeProperty('top');
+  }
   if (mode === 'hoops') $('rail-note').textContent = live
     ? 'Raise your phone, then flick when the meter turns green.'
     : 'Hold Shoot, slide to aim, then lift your thumb.';
@@ -117,6 +122,7 @@ try { partySession = sessionStorage.getItem(PARTY_KEY); } catch { /* private mod
 let formLabel = 'DART';
 let heldItem = null;
 let dragTilt = null;
+let malletLean = 0;
 let shot = store.getItem('paper-league-shot') || 'auto';
 let precision = Number(store.getItem('paper-league-gyro')) || 1;
 let islesLaunch = null;
@@ -472,6 +478,7 @@ function flush() {
   // No working sensors (or a refused permission) still gets a controller: the
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
   if (!sensorEvents && dragTilt !== null) packet.gamma = dragTilt * 34;
+  if (mode === 'hockey' && !sensorEvents && dragTilt !== null) packet.mallet = { aim: dragTilt, lean: malletLean };
   socket.emit('motion', packet);
 
   const r = motion?.r;
@@ -677,6 +684,7 @@ function setMode(next) {
     formLabel = 'DART';
     delete $('rail').dataset.terrain;
     $('marker').style.removeProperty('rotate');
+    $('marker').style.removeProperty('top');
   }
   mode = ['flight', 'race', 'isles', 'hoops', 'golf', 'hockey', 'lobby'].includes(next) ? next : 'tennis';
   const isles = mode === 'isles';
@@ -700,7 +708,7 @@ function setMode(next) {
       : golf
         ? 'When you are up: tilt to aim <b>·</b> swing to hit <b>·</b> CLUB cycles driver, iron, wedge, putter <b>·</b> A is a gentle putt'
         : hockey
-          ? 'Tilt to slide your mallet <b>·</b> move it fast into the puck for pace <b>·</b> no button needed'
+          ? ''
           : lobby
             ? 'Pick a game on the big screen to pick up its controls.'
             : 'Tilt to run <b>·</b> swing across for a forehand, back for a backhand';
@@ -1172,6 +1180,7 @@ for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
     e.preventDefault();
     const rect = surface.getBoundingClientRect();
     const flight = ['race', 'flight', 'isles'].includes(mode);
+    const hockey = mode === 'hockey';
     let moved = false;
     const axis = n => Math.max(-1, Math.min(1, 2 * n - 1));
     const move = ev => {
@@ -1182,11 +1191,15 @@ for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
       // Match the marker's 12–88% range and keep a small neutral zone.
       const turn = (x - 0.5) / 0.38;
       dragTilt = driving() ? Math.sign(turn) * Math.min(1, Math.max(0, (Math.abs(turn) - .06) / .94)) : axis(x);
+      if (hockey) {
+        malletLean = -axis((ev.clientY - rect.top - 24) / Math.max(1, rect.height - 48));
+        $('marker').style.top = `calc(${50 - malletLean * 50}% + ${malletLean * 24}px)`;
+      }
       if (mode === 'isles') islesPitch = -axis((ev.clientY - rect.top) / rect.height);
       $('marker').style.left = `${50 + dragTilt * 38}%`;
       flush();
     };
-    const keep = !sensorEvents && flight ? setInterval(flush, 33) : 0;
+    const keep = !sensorEvents && (flight || hockey) ? setInterval(flush, 33) : 0;
     const up = (ev, cancelled = false) => {
       if (ev.pointerId !== e.pointerId) return;
       clearInterval(keep);
@@ -1205,7 +1218,7 @@ for (const surface of [$('rail'), document.querySelector('.isle-cross')]) {
       }
     };
     const cancel = () => up(e, true);
-    if (driving()) {
+    if (driving() || hockey) {
       cancelSteer = cancel;
       window.addEventListener('blur', cancel);
     }

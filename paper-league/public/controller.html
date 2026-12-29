@@ -512,6 +512,7 @@
 .phone-shell #auth-form { order:5; }
 .phone-shell #auth-error { order:6; }
 .phone-shell:not([data-game=lobby]) :is(#auth-form,#auth-error,#auth-page,.player-card) { display:none; }
+.phone-shell[data-game=hockey] #play #live:not([hidden]) ~ .rail-card { min-height:clamp(170px,50dvh,460px); max-height:none; }
 .phone-shell[data-game=hoops] .rail-card { max-height:48dvh; }
 .phone-shell .isle-cross {
   height:clamp(165px,34dvh,360px); touch-action:none;
