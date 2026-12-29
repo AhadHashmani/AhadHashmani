@@ -22,6 +22,8 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
+    "peerjs": "1.5.5",
     "playwright-core": "^1.65.2"
   }
 }
