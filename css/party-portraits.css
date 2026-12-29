@@ -1,0 +1,25 @@
+.party-portraits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  grid-column: 1 / -1;
+}
+
+.party-portraits[hidden] { display: none; }
+
+.party-portraits figure {
+  display: grid;
+  grid-template-rows: 62px auto;
+  width: 76px;
+  margin: 0;
+  padding: 3px 4px 5px;
+  border: 1px solid #7466576b;
+  border-radius: 2px;
+  background: #f9f2e5;
+  box-shadow: 1px 3px 0 #392c2824;
+  color: #2f2634;
+  text-align: center;
+}
+
+.party-portraits canvas { height: 62px; width: 100%; object-fit: contain; }
+.party-portraits figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }

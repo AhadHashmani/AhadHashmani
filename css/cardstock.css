@@ -1,0 +1,179 @@
+:is(.btn, .card-play, .card-alt, .choice, .icon-btn, .shots button, .paper-film button, .paper-unfold-link, .join-btn, .hit-btn, .seg-btn, .toss, .pb, .bowl-curve button) {
+  transition: transform 110ms ease, box-shadow 110ms ease, background-color 110ms ease;
+  transform-origin: center 65%;
+}
+:is(.btn, .card-play, .card-alt, .choice, .icon-btn, .shots button, .paper-film button, .paper-unfold-link, .join-btn, .hit-btn, .seg-btn, .toss, .pb, .bowl-curve button):active:not(:disabled) {
+  transform: translateY(3px) scale(.98, .94);
+  box-shadow: 0 1px 0 #3d241c70, inset 0 2px 1px #30211813;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn, .card-play, .card-alt, .choice, .icon-btn, .shots button, .paper-film button, .paper-unfold-link, .join-btn, .hit-btn, .seg-btn, .toss, .pb, .bowl-curve button) {
+    transition: none;
+  }
+  :is(.btn, .card-play, .card-alt, .choice, .icon-btn, .shots button, .paper-film button, .paper-unfold-link, .join-btn, .hit-btn, .seg-btn, .toss, .pb, .bowl-curve button):active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* The first spread keeps the playing surface beside the join slip. */
+#view-lobby .paper-cover-grid {
+  grid-template-columns: minmax(0, 1.28fr) minmax(360px, 1fr);
+  grid-template-rows: 1fr auto 1fr;
+  align-items: center; gap: 24px; perspective: 1100px;
+}
+#view-lobby .hero { grid-column: 2; grid-row:1; align-self:end; text-align: left; }
+#view-lobby .hero h1 { font-size: clamp(36px,5vw,68px); margin: 0; }
+#view-lobby .hero .lede { margin: 10px 0 0; width: fit-content; padding: 0 4px; background: #f7edd8; border-radius: 8px; }
+#view-lobby .paper-feature { grid-column: 1; grid-row: 1 / 4; min-width: 0; transform-style: preserve-3d; }
+#view-lobby .hero-art { animation: none; transform: rotateY(4deg) rotateX(3deg); }
+#view-lobby .hero-art canvas { filter: none; }
+#view-lobby #phone-pairing { grid-column: 2; grid-row: 2; width: 100%; margin: 0; }
+#view-lobby .paper-unfold-link { background: var(--tangerine); color: var(--print); padding: 16px 32px; }
+#view-lobby .paper-unfolded { background: none; box-shadow:none; border:none; padding: 16px 0; }
+#view-lobby .paper-unfolded h2 { color:var(--stock); background:#252639; width:fit-content; border-radius:12px; padding:6px 16px; }
+#view-lobby .card.live .tag { background:var(--stock-shade); color:var(--print); }
+#view-lobby .card.live .card-play { background:var(--orange); color:var(--print); }
+#view-lobby .paper-cover { min-block-size:0; display:block; padding:clamp(24px,4vw,60px) 0; }
+#view-lobby .hero-art { aspect-ratio: 4/3; }
+#view-lobby .paper-film { flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; }
+#view-lobby .paper-film button { min-height:44px; padding:8px 15px; border-radius:12px; font-size:16px; }
+#view-lobby .paper-film button[aria-pressed=true] { background:#30263d; color:#fff9ec; }
+#view-lobby .quick-start { grid-column:2; grid-row:3; display:flex; align-self:start; gap:12px; flex-wrap:wrap; }
+#view-lobby .quick-start > * { margin:0; min-height:56px; border-radius:14px; font-size:18px; }
+#view-lobby #play-preview { background:#ff7949; color:#252639; border:2px solid #252639; box-shadow:0 4px #252639; flex:1; }
+#view-lobby .quick-start .paper-unfold-link { padding:8px 16px; background:#fffaf0; }
+#view-lobby .air-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+#view-lobby .next > h2 { color:#fffaf0; font:800 clamp(26px,3vw,42px)/1 var(--display); margin:40px 0 18px; }
+#view-lobby .card.live { border-radius:20px; box-shadow:0 5px 0 #ac9576, 0 12px 24px #12102433; }
+#view-lobby .card-body p:not(.genre) { font-size:15px; line-height:1.45; }
+#view-lobby .card-play { min-height:48px; font-size:17px; }
+#view-lobby .track-pick { display:flex; flex-wrap:wrap; gap:5px; }
+#view-lobby .track { min-height:40px; font-size:14px; }
+@media (max-width: 800px) {
+  #view-lobby .paper-cover-grid { grid-template-columns: minmax(0,1fr); gap:16px; }
+  #view-lobby #phone-pairing { grid-column:1; grid-row:3; }
+  #view-lobby .air-games { grid-template-columns:1fr; }
+  #view-lobby .paper-cover-grid { grid-template-rows:auto; }
+  #view-lobby .hero { grid-column:1; text-align:center; }
+  #view-lobby .hero .lede { margin:8px auto; }
+  #view-lobby .paper-feature { grid-row:2; }
+  #view-lobby .quick-start { grid-column:1; grid-row:4; }
+  #view-lobby .paper-film button { padding:6px 8px; font-size:14px; }
+  #view-lobby .paper-film { gap:4px; }
+  #view-lobby .quick-start > * { font-size:16px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #presence.live > * { animation: seat-pop .28s ease-out; }
+  .card.live:is(:hover,:focus-within,.preview) .card-art { animation: preview-turn 2.6s ease-in-out infinite alternate; }
+  @keyframes seat-pop { from { opacity:0; transform:translateY(8px) scale(.9); } }
+  @keyframes preview-turn { to { transform: perspective(600px) rotateY(8deg) scale(1.05); } }
+}
+
+:focus-visible { outline: 3px solid var(--print); outline-offset: 3px; box-shadow: 0 0 0 6px var(--stock); }
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root) { animation: close-sheet 180ms ease-in forwards; transform-origin: left; }
+  ::view-transition-new(root) { animation: close-sheet 220ms ease-out reverse both; transform-origin: right; }
+  @keyframes close-sheet { from { opacity:1; transform: perspective(1200px) rotateY(0); } to { opacity:0; transform: perspective(1200px) rotateY(-25deg); } }
+  #view-lobby .card.live { transition: rotate .2s; }
+  #view-lobby .card.live:hover { rotate: -1.5deg; }
+  button:not(:disabled):hover { translate: 0 -2px; }
+  button:not(:disabled):active { translate: 0 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior:auto !important; transition:none !important; animation:none !important; }
+}
+
+#view-lobby .hero .lede, #view-lobby #presence, #view-lobby .panel .pun { color: #494352; }
+
+@media (max-width: 400px) {
+  .topbar .navbtn { padding-inline:5px; }
+  .topbar .brand { font-size:13px; }
+  #view-lobby .paper-cover { padding-top:12px; }
+  #view-lobby .paper-cover-grid { gap:12px; }
+  #view-lobby .hero-art { aspect-ratio: 16/10; }
+}
+@media (min-width: 720px) and (max-width: 800px) {
+  #view-lobby .paper-cover-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  #view-lobby .paper-feature { grid-row:1 / 4; }
+  #view-lobby .hero, #view-lobby .quick-start, #view-lobby #phone-pairing { grid-column:2; }
+  #view-lobby #phone-pairing { grid-row:2; }
+  #view-lobby .quick-start { grid-row:3; }
+}
+
+/* A printed photograph tucked into the first page. */
+body:has(#view-lobby:not([hidden]))::after {
+  background:
+    linear-gradient(144deg,#86cfbd88 0 14%,#4e908c55 14.1%,transparent 14.5%),
+    linear-gradient(322deg,#ff9a676e 0 13%,#ab4d2e36 13.1%,transparent 13.6%),
+    repeating-linear-gradient(87deg,#89582508 0 .7px,transparent .7px 4px),
+    repeating-linear-gradient(7deg,#b7894517 0 .6px,transparent .6px 5px),
+    radial-gradient(ellipse at 45% 30%,#fffaf2,#f2e7cf);
+}
+#view-lobby .paper-cover { padding-block:clamp(18px,3.5vh,48px); }
+#view-lobby .paper-cover-grid { grid-template-rows:auto auto auto; gap:20px 4%; }
+#view-lobby .hero .lede { background:transparent; }
+#view-lobby .hero-art {
+  position:relative; aspect-ratio:1.6; padding:clamp(6px,1vw,13px);
+  transform:translateY(var(--lift,0px)) rotate(-2deg);
+}
+#view-lobby .hero-art::after {
+  content:""; position:absolute; z-index:1; top:-3%; left:36%; width:27%; height:8%;
+  rotate:4deg; background:repeating-linear-gradient(95deg,#f6cf73c9 0 3px,#f4d495c9 3px 5px);
+  box-shadow:0 2px 3px #68431930; pointer-events:none;
+}
+.paper-window { position:relative; overflow:hidden; width:100%; height:100%; }
+.paper-window img { display:block; width:100%; height:100%; object-fit:cover; }
+#view-lobby img.card-art { height:auto; aspect-ratio:1.6; object-fit:cover; }
+#view-lobby .paper-film { margin-top:24px; }
+@media (prefers-reduced-motion:no-preference) {
+  .paper-window img[data-art] { animation:develop 1s cubic-bezier(.19,1,.22,1); transition:transform .45s; }
+  .paper-window img.ink-sweeping { filter:url("#paper-ink-distortion"); }
+  @keyframes develop { from { transform:scale(1.1); filter:saturate(.4); } }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .paper-window:hover img[data-art] { transform:scale(1.045); }
+}
+@media (max-width: 900px) {
+  #view-lobby .paper-cover-grid { gap:14px; }
+  #view-lobby .paper-film { display:grid; grid-template-columns:auto auto auto auto; gap:4px; margin-top:15px; }
+  #view-lobby .paper-film button { font-size:clamp(12px,3.5vw,15px); padding:4px; }
+  #view-lobby .hero-art { transform:rotate(-1deg); }
+}
+@media (max-width:719px) {
+  #view-lobby .hero h1 { font-size:clamp(36px,11vw,52px); }
+  #view-lobby .hero .lede { margin:5px auto; font-size:16px; }
+  #view-lobby .quick-start { display:grid; grid-template-columns:1.4fr 1fr; gap:8px; }
+  #view-lobby .quick-start > * { padding:8px; min-height:48px; }
+  #view-lobby .quick-start .paper-unfold-link { padding:6px; gap:5px; white-space:nowrap; }
+  #view-lobby .paper-film { grid-template-columns:1fr .8fr 1.5fr 1.15fr; }
+  #view-lobby #phone-pairing .pair-link { display:inline-block; padding:6px 0; font-size:15px; }
+  #view-lobby #phone-pairing .fine { font-size:14px; }
+  #view-lobby .hero-art::after { width:22%; left:39%; }
+}
+.paper-window .court-ball { position:absolute; inset:0; pointer-events:none; }
+.paper-window img:not([data-art="tennis"]) + .court-ball { display:none; }
+@media (prefers-reduced-motion:no-preference) {
+  .paper-window .court-ball {
+    transform-origin:83% 67%;
+    animation:serve .85s cubic-bezier(.17,.7,.23,1) both;
+    translate:0 calc(-1 * var(--lift,0px));
+    transition:scale .45s;
+  }
+  @keyframes serve {
+    from { transform:translate(-20%,-15%) rotate(-150deg) scale(.22); }
+    66% { transform:translate(-4%,8%) rotate(-26deg) scale(.87); }
+    to { transform:none; }
+  }
+  .paper-window:hover .court-ball { scale:1.13; }
+}
+#view-lobby .card.live .card-body { flex:1; }
+@media (max-width:359px) {
+  .topbar .brand { font-size:11px; gap:4px; }
+  .topbar .brand .mark { display:none; }
+  .topbar .nav { gap:2px; }
+}
+@media (max-width:400px) {
+  #view-lobby .quick-start { grid-template-columns:minmax(0,1fr) auto; }
+  #view-lobby #play-preview { white-space:normal; min-width:0; font-size:15px; }
+}
