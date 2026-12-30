@@ -671,9 +671,7 @@ function rivalAvatar() {
 }
 
 async function playTennis() {
-  // The front door is the shared-athlete court: the look selected in the
-  // locker is the player on the court, in the result card and on the phone.
-  // Kaleydo's own Rush build stays one click away as the arcade variant.
+  // Alternate court and rematches use the player's locker avatar.
   resetPaperMotion();
   TennisGame ??= (await import('./tennis.js')).TennisGame;
   await ensureRoom();
@@ -1457,8 +1455,8 @@ function boot() {
       else if (play.dataset.play === 'golf') playGolf();
       else if (play.dataset.play === 'hockey') playHockey();
       else if (play.dataset.play === 'bowling') playArcade('bowling');
-      else if (play.dataset.play === 'tennis-kaleydo') playArcade('tennis');
-      else playTennis();
+      else if (play.dataset.play === 'tennis' || play.dataset.play === 'tennis-kaleydo') playArcade('tennis');
+      else if (play.dataset.play === 'paper-tennis') playTennis();
       return;
     }
     const target = e.target.closest('[data-species],[data-palette],[data-hand]');
