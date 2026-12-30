@@ -789,7 +789,7 @@ async function playHoops() {
   $('result').hidden = true;
   announceMode('hoops');
   if (!state.phones.length && $('presence')) {
-    $('presence').textContent = 'No phones connected — connect a phone to shoot.';
+    $('presence').textContent = 'Hold Space to shoot or connect a phone.';
   }
   startHoops();
 }
@@ -1167,8 +1167,8 @@ function finishHoops(summary) {
     : 'Three-point contest over';
   const headline = two
     ? (summary.tie ? 'A draw on the paper' : 'The net found a winner')
-    : summary.score >= 40
-      ? 'One sheet. Forty points.'
+    : summary.score >= summary.maxPoints
+      ? 'Perfect round. All five racks!'
       : summary.score >= 24 ? 'A hot sheet from deep'
         : summary.score > 0 ? 'Some shots found paper' : 'The iron stayed cold';
   const expired = summary.endReason === 'time'
@@ -1176,7 +1176,7 @@ function finishHoops(summary) {
   const clockLeft = Number(summary.timeLeft ?? 0);
   const maxAttempts = summary.maxShots * (two ? players.length : 1);
   // A two-phone contest is a head-to-head: the headline tallies belong to the
-  // winner's own 27-ball card, not a misleading /54 team total. The scorecards
+  // winner's own 25-ball card, not a misleading /50 team total. The scorecards
   // below still show both players.
   const focus = two ? (winner || players[0]) : null;
   const focusLabel = two ? (summary.tie ? 'Leader ' : 'Winner ') : '';

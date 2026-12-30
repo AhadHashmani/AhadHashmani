@@ -27,8 +27,8 @@ const KRAFT = 0xd2ab73;
 /** The board the shared physics flies against (shared/hoops.js BOARD). */
 const BOARD = { half: 0.92, bottom: 2.73, top: 3.94, z: HOOPS.backboardZ };
 const BASELINE_Z = -1.4;
-const ARC_R = 6.28;
-const CORNER_X = 3.86;
+const ARC_R = HOOPS.arcRadius;
+const CORNER_X = HOOPS.cornerX;
 const KEY_HALF = 2.45;
 const FT_Z = BASELINE_Z + 5.8;
 const SIDELINE_X = 7.5;
@@ -841,11 +841,11 @@ export class HoopsWorld {
       }
       for (const sx of [-1, 1]) {
         const side = box(0.8, y, 18, row % 2 ? navy : navyLight, { shadow: false, receive: true });
-        side.position.set(sx * (9.2 + row * 0.8), y / 2, 5.5);
+        side.position.set(sx * (11.6 + row * 0.8), y / 2, 5.5);
         s.add(side);
         for (let i = 0; i < 31; i += 1) {
           const z = -3 + i * 0.55 + (row % 2) * 0.27;
-          this.seats.push({ x: sx * (9.2 + row * 0.8 + 0.1), y, z, row, face: sx });
+          this.seats.push({ x: sx * (11.6 + row * 0.8 + 0.1), y, z, row, face: sx });
         }
       }
     }
@@ -1272,7 +1272,8 @@ export class HoopsWorld {
   resize(w, h, dpr) {
     this.w = w;
     this.h = h;
-    this.renderer.setPixelRatio(dpr);
+    // Keep the text HUD sharp while limiting MSAA work on high-DPI screens.
+    this.renderer.setPixelRatio(Math.min(dpr, Math.sqrt(2073600 / (w * h))));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

@@ -2,15 +2,8 @@
  * Paper Hoops — a paper three-point contest.
  *
  * Five physical racks around the arc (left corner, left wing, top of the key,
- * right wing, right corner), plus two deep Splash Shots between the wings and
- * the top. A rack is four orange balls worth one and a striped Money Ball worth
- * two; one rack is chosen before the round as the five-ball Money Rack (every
- * ball worth two). Each Splash Shot is one ball worth three.
- *
- * That is 27 attempts and a maximum of 40 points:
- *   4 standard racks × 6 = 24
- *   1 Money Rack × 10   = 10
- *   2 Splash Shots × 3  =  6
+ * right wing, right corner). Each rack ends with a two-point striped ball.
+ * Players choose one all-gold double rack for a possible 34 points in 25 shots.
  *
  * A shot is three normalized release errors read from the phone — arc (how
  * high the phone was set when the flick started), power (how fast the flick
@@ -43,6 +36,8 @@ export function snapAim(aim, assist = ASSISTS.Normal) {
 export const HOOPS = {
   physics: 'jolt',
   duration: 60,
+  arcRadius: 6.75,
+  cornerX: 6.6,
   gravity: 9.81,
   rim: 3.05,
   rimRadius: 0.34,
@@ -50,8 +45,8 @@ export const HOOPS = {
   get ballRadius() { return this.physics === 'jolt' ? JOLT_RADIUS : 0.145; },
   backboardZ: -0.52,
   floor: 0,
-  maxShots: 27,
-  maxPoints: 40,
+  maxShots: 25,
+  maxPoints: 34,
   practiceShots: 3,
   /** a perfect release (kept as the old name for the timing alias) */
   cleanWindow: 0.26,
@@ -69,12 +64,15 @@ export const HOOPS = {
 };
 
 /** Five physical racks. `rack` is the index used by the Money Rack picker. */
+const radius = HOOPS.arcRadius + 0.4;
+const wing = radius / Math.SQRT2;
+const corner = HOOPS.cornerX + 0.4;
 export const RACKS = [
-  { id: 'left-corner', label: 'LEFT CORNER', short: 'LC', x: -4.2, z: 3.8 },
-  { id: 'left-wing', label: 'LEFT WING', short: 'LW', x: -3.8, z: 5.8 },
-  { id: 'top', label: 'TOP OF KEY', short: 'TOP', x: 0, z: 6.6 },
-  { id: 'right-wing', label: 'RIGHT WING', short: 'RW', x: 3.8, z: 5.8 },
-  { id: 'right-corner', label: 'RIGHT CORNER', short: 'RC', x: 4.2, z: 3.8 },
+  { id: 'left-corner', label: 'LEFT CORNER', short: 'LC', x: -corner, z: 0.6 },
+  { id: 'left-wing', label: 'LEFT WING', short: 'LW', x: -wing, z: wing },
+  { id: 'top', label: 'TOP OF KEY', short: 'TOP', x: 0, z: radius },
+  { id: 'right-wing', label: 'RIGHT WING', short: 'RW', x: wing, z: wing },
+  { id: 'right-corner', label: 'RIGHT CORNER', short: 'RC', x: corner, z: 0.6 },
 ];
 
 /** Two deep stations between the racks, worth three. */
@@ -83,19 +81,7 @@ export const SPLASHES = [
   { id: 'right-splash', label: 'RIGHT SPLASH', short: 'R3', x: 2.15, z: 7.15, kind: 'splash' },
 ];
 
-/**
- * Walking order: rack, rack, deep Splash, top rack, deep Splash, rack, rack.
- * The two deep stations sit between the adjacent racks they belong to.
- */
-export const STATIONS = [
-  { ...RACKS[0], kind: 'rack', rack: 0 },
-  { ...RACKS[1], kind: 'rack', rack: 1 },
-  { ...SPLASHES[0], kind: 'splash', rack: null },
-  { ...RACKS[2], kind: 'rack', rack: 2 },
-  { ...SPLASHES[1], kind: 'splash', rack: null },
-  { ...RACKS[3], kind: 'rack', rack: 3 },
-  { ...RACKS[4], kind: 'rack', rack: 4 },
-];
+export const STATIONS = RACKS.map((mark, rack) => ({ ...mark, kind: 'rack', rack }));
 
 export const BALL_TYPES = {
   orange: {
@@ -756,7 +742,7 @@ export function calloutsFor(entry = {}, { heat = 0, fireStarted = false, fireEnd
  * A round is one 60-second clock. Releasing a ball resolves its result, but
  * the ball can still be in the air when the next one is grabbed; only the
  * scorecard waits for every eligible ball to settle. That is what makes a
- * 27-shot round possible at a practiced rhythm.
+ * 25-shot round possible at a practiced rhythm.
  */
 export class HoopsSession {
   constructor({
@@ -1195,7 +1181,7 @@ export class HoopsSession {
       p.stationGestureAt = null;
       // A rack is finished when its fifth ball is released. Move the avatar at
       // once: the old ball keeps flying while the next rack is already underfoot.
-      if (this.shotsAtStation >= this.stationTotal) this.advanceStation();
+      if (this.shotsAtStation >= this.stationTotal && this.station + 1 < STATIONS.length) this.advanceStation();
     }
 
     const event = {

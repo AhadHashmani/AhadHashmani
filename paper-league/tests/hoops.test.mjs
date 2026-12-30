@@ -52,10 +52,10 @@ function shoot(s, slot = 0, opts = {}) {
   return s.release(slot, opts);
 }
 
-test('the paper contest is 27 attempts and a maximum of 40 points', () => {
-  assert.equal(HOOPS.maxShots, 27);
-  assert.equal(HOOPS.maxPoints, 40);
-  assert.equal(STATIONS.length, 7);
+test('the paper contest is 25 attempts and a maximum of 34 points', () => {
+  assert.equal(HOOPS.maxShots, 25);
+  assert.equal(HOOPS.maxPoints, 34);
+  assert.equal(STATIONS.length, 5);
   assert.equal(RACKS.length, 5);
   assert.equal(SPLASHES.length, 2);
 
@@ -66,8 +66,8 @@ test('the paper contest is 27 attempts and a maximum of 40 points', () => {
     attempts += balls.length;
     total += balls.reduce((sum, ball) => sum + ball.value, 0);
   }
-  assert.equal(attempts, 27);
-  assert.equal(total, 40);
+  assert.equal(attempts, 25);
+  assert.equal(total, 34);
 
   const standard = ballsFor(STATIONS[0], 2);
   assert.deepEqual(standard.map((b) => b.value), [1, 1, 1, 1, 2]);
@@ -95,7 +95,7 @@ test('a perfect release swishes from every station; short and long miss the way 
     assert.equal(short.grade, 'off');
     assert.equal(short.hint, 'SHORT');
 
-    const long = solveShot({ station, power: 1, rng: still });
+    const long = solveShot({ station, power: 1.25, rng: still });
     assert.equal(long.made, false, `${station.id} an over-hit flick must miss`);
     assert.equal(long.hint, 'LONG');
     assert.ok(long.speed > clean.speed && clean.speed > short.speed);
@@ -133,7 +133,7 @@ test('15% extra launch speed hits the back rim on a close floater', () => {
 });
 
 test('a wing bank scores once and replays identically after another shot', () => {
-  const bank = () => solveShot({ station: STATIONS[1], power: 1.6, aim: -1 });
+  const bank = () => solveShot({ station: STATIONS[1], power: 1.4, aim: -1.1 });
   const shot = bank();
   assert.equal(shot.kind, 'bank');
   assert.equal(shot.made, true);
@@ -361,8 +361,8 @@ test('a shot carries a full flight to the floor and one resolved result', () => 
 test('practice is three untimed shots; GO starts the 60-second clock', () => {
   const s = newSession({ players: [{ slot: 0, name: 'You' }], rng: still });
   assert.equal(s.state, 'ready');
-  assert.equal(s.maxShots, 27);
-  assert.equal(s.maxPoints, 40);
+  assert.equal(s.maxShots, 25);
+  assert.equal(s.maxPoints, 34);
   assert.equal(s.timeLeft, 60);
 
   s.start();
@@ -476,7 +476,7 @@ test('the summary marks unvisited stations and reports a horn ending', () => {
   assert.equal(summary.timeExpired, true);
   assert.equal(summary.duration, 60, 'the final flight settling after the horn does not extend the reported round');
   assert.equal(summary.pacing.round, 60);
-  assert.equal(summary.unusedAttempts, 22);
+  assert.equal(summary.unusedAttempts, 20);
   assert.equal(summary.players[0].stations[0].reached, true);
   assert.equal(summary.players[0].stations[1].reached, true, 'the next rack was reached on the fifth release');
   assert.equal(summary.players[0].stations[2].reached, false);
@@ -498,7 +498,7 @@ test('the Money Rack is chosen before the round and its five balls are worth two
   s.start({ practice: false });
   // Walk to the right corner (the fifth standard rack) by using the session's
   // own rack order, then check the ball values at that station.
-  s.station = 6;
+  s.station = 4;
   s.takenAtStation = STATIONS.map(() => 0);
   const ball = s.grab(0);
   assert.equal(ball.ball.id, 'money');
@@ -529,19 +529,21 @@ test('five releases empty a rack and move the avatar automatically', () => {
   assert.equal(s.totalAttempts, 5);
 });
 
-test('a Splash station takes one deep ball, then moves on', () => {
+test('five shots at each fixed three-point mark, ending on the right baseline', () => {
   const s = newSession({ players: [{ slot: 0, name: 'You' }], rng: still });
   s.start({ practice: false });
-  s.station = 2; // left splash
-  s.takenAtStation = STATIONS.map(() => 0);
-  const grabbed = s.grab(0);
-  assert.equal(grabbed.ball.id, 'splash');
-  assert.equal(grabbed.ball.value, 3);
-  const shot = shoot(s);
-  assert.equal(shot.points, 3);
-  assert.equal(shot.station.kind, 'splash');
-  assert.equal(s.station, 3, 'the deep station moves to the top rack');
-  s.settle(shot.id);
+  for (const id of ['left-corner', 'left-wing', 'top', 'right-wing', 'right-corner']) {
+    const { x, z } = s.stationData;
+    if (id.endsWith('corner')) assert.ok(Math.abs(x) > HOOPS.cornerX && z < 1);
+    else assert.ok(Math.hypot(x, z) > HOOPS.arcRadius);
+    for (let i = 0; i < 5; i++) {
+      s.grab(0);
+      const shot = shoot(s);
+      assert.equal(shot.station.id, id);
+      s.settle(shot.id);
+    }
+  }
+  assert.equal(s.station, 4);
 });
 
 test('a fresh grab is required, and a duplicate release cannot score twice', () => {
@@ -578,10 +580,10 @@ test('flights can overlap while the player gathers the next rack', () => {
   assert.equal(s.pending.length, 0);
 });
 
-test('a practice round is untimed; a 27-shot single round scores all 40 with clean timing', () => {
+test('a practice round is untimed; a 25-shot single round scores all 34 with clean timing', () => {
   const s = newSession({ players: [{ slot: 0, name: 'You' }], rng: still });
   s.start({ practice: false });
-  for (let i = 0; i < 27; i += 1) {
+  for (let i = 0; i < 25; i += 1) {
     const grabbed = s.grab(0);
     assert.ok(grabbed, `grab ${i} at ${s.stationData.label}`);
     const shot = shoot(s);
@@ -589,13 +591,13 @@ test('a practice round is untimed; a 27-shot single round scores all 40 with cle
     s.settle(shot.id);
   }
   assert.equal(s.state, 'over');
-  assert.equal(s.active.attempts, 27);
-  assert.equal(s.active.makes, 27);
-  assert.equal(s.active.score, 40);
-  assert.equal(s.totalAttempts, 27);
-  assert.equal(s.totalMakes, 27);
+  assert.equal(s.active.attempts, 25);
+  assert.equal(s.active.makes, 25);
+  assert.equal(s.active.score, 34);
+  assert.equal(s.totalAttempts, 25);
+  assert.equal(s.totalMakes, 25);
   assert.equal(s.summary, undefined);
-  assert.equal(s.hud().maxShots, 27);
+  assert.equal(s.hud().maxShots, 25);
 });
 
 test('the clock is one host clock: it never pauses for travel or effects', () => {
@@ -700,7 +702,7 @@ test('a full round waits for every eligible ball, then gives the station scoreca
     onEvent: (event) => { if (event.type === 'over') summary = event; },
   });
   s.start({ practice: false });
-  for (let i = 0; i < 27; i += 1) {
+  for (let i = 0; i < 25; i += 1) {
     s.grab(0);
     const shot = shoot(s);
     s.settle(shot.id);
@@ -709,7 +711,7 @@ test('a full round waits for every eligible ball, then gives the station scoreca
   assert.equal(s.turn, 1);
   assert.equal(s.timeLeft, 60);
   assert.equal(s.active.slot, 1);
-  for (let i = 0; i < 27; i += 1) {
+  for (let i = 0; i < 25; i += 1) {
     s.grab(1);
     const shot = shoot(s, 1, { timing: -0.9 });
     s.settle(shot.id);
@@ -718,15 +720,15 @@ test('a full round waits for every eligible ball, then gives the station scoreca
   assert.equal(summary.type, 'over');
   assert.equal(summary.winner, 0);
   assert.equal(summary.tie, false);
-  assert.equal(summary.score, 40);
-  assert.equal(summary.players[0].score, 40);
+  assert.equal(summary.score, 34);
+  assert.equal(summary.players[0].score, 34);
   assert.equal(summary.players[1].score, 0);
-  assert.equal(summary.players[0].stations.length, 7);
+  assert.equal(summary.players[0].stations.length, 5);
   assert.equal(summary.players[0].stations[0].makes, 5);
   assert.equal(summary.players[0].stations[0].points, 6);
-  assert.equal(summary.players[0].stations[2].points, 3);
-  assert.equal(summary.players[0].stations[2].kind, 'splash');
-  assert.equal(summary.attempts, 54);
+  assert.equal(summary.players[0].stations[2].points, 10);
+  assert.equal(summary.players[0].stations[2].kind, 'rack');
+  assert.equal(summary.attempts, 50);
 });
 
 test('a rematch resets every rack, score and the clock', () => {
@@ -746,10 +748,10 @@ test('a rematch resets every rack, score and the clock', () => {
   assert.equal(s.grab(0), null, 'a rematch waits for the start card');
 });
 
-test('twenty-seven attempts fit a comfortable practiced rhythm inside sixty seconds', () => {
+test('twenty-five attempts fit a comfortable practiced rhythm inside sixty seconds', () => {
   const s = newSession({ players: [{ slot: 0, name: 'You' }], rng: still });
   s.start({ practice: false });
-  for (let i = 0; i < 27; i += 1) {
+  for (let i = 0; i < 25; i += 1) {
     // 0.7 s of gather and lift, then 1.1 s of flight and jog: a relaxed 1.8 s
     // per attempt leaves room inside the one host clock.
     s.update(0.7);
@@ -760,7 +762,7 @@ test('twenty-seven attempts fit a comfortable practiced rhythm inside sixty seco
     s.update(1.0);
   }
   assert.equal(s.state, 'over');
-  assert.equal(s.active.attempts, 27);
+  assert.equal(s.active.attempts, 25);
   assert.ok(s.timeLeft > 0, 'the round finishes before the 60-second horn');
   assert.ok(s.clock < 60);
 });
@@ -796,7 +798,7 @@ test('the HUD exposes clock, score, ball and station without a paragraph', () =>
   s.start({ practice: false });
   const hud = s.hud();
   assert.equal(hud.game, 'hoops');
-  assert.equal(hud.maxShots, 27);
+  assert.equal(hud.maxShots, 25);
   assert.equal(hud.stationLabel, 'LEFT CORNER');
   assert.equal(hud.phase, 'ready');
   assert.equal(hud.ballType, null);

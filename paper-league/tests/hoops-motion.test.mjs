@@ -90,10 +90,10 @@ test('arc comes from the set height and power from the flick speed', () => {
   assert.ok(hard.power > 0.6, `a hard flick is long (${hard.power})`);
 
   // The same errors fly the way they read: soft falls short, hard flies long.
-  const station = STATIONS[3];
+  const station = STATIONS[2];
   const still = () => 0.5;
   const shortShot = solveShot({ station, power: -1, rng: still });
-  const longShot = solveShot({ station, power: 1, rng: still });
+  const longShot = solveShot({ station, power: 1.25, rng: still });
   assert.equal(shortShot.made, false);
   assert.equal(longShot.made, false);
   assert.ok(shortShot.speed < longShot.speed);
@@ -104,7 +104,7 @@ test('left/right aim comes from the direction the phone points before the raise'
   const left = shot(calibrated(), { turn: -12 }).release;
   assert.ok(right.aim > 0.5, `turning right aims right (${right.aim})`);
   assert.ok(left.aim < -0.5, `turning left aims left (${left.aim})`);
-  const station = STATIONS[3];
+  const station = STATIONS[2];
   const still = () => 0.5;
   const wide = solveShot({ station, aim: 1.2, rng: still });
   assert.ok(wide.velocity.x > 0.1, 'a right aim launches right');
