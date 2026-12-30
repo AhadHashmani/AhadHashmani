@@ -124,11 +124,13 @@ export function kindFromSwing(swing) {
 export function tiltFromSample(sample) {
   if (!sample) return 0;
 
-  const a = sample.a;
+  const a = sample.hasGravity === false ? null : sample.a;
   if (a && Number.isFinite(a.x) && Number.isFinite(a.y)) {
     const magnitude = Math.hypot(a.x, a.y, a.z || 0);
     if (magnitude > 4 && magnitude < 20 && Math.abs(a.y) > 2.5) {
-      const roll = Math.atan2(a.x, -a.y);
+      // Portrait browsers can report opposite gravity conventions. Normalize
+      // both axes so crossing zero never wraps from +180 to -180 degrees.
+      const roll = Math.atan2(a.y > 0 ? -a.x : a.x, Math.abs(a.y));
       return clamp(roll / (34 * RAD), -1, 1);
     }
   }

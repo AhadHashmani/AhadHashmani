@@ -161,3 +161,17 @@ test('air hockey aim: full range from a natural grip, zeroed to how the phone is
   feed(75, 0);
   assert.ok(Math.abs(r.aimY) < 0.05, 'recentre re-zeroes the grip');
 });
+
+test('portrait steering stays centered and symmetric with either gravity convention', () => {
+  for (const sign of [-1, 1]) {
+    const read = x => tiltFromSample({ a: { x: sign * x, y: -9 * sign, z: 0 } });
+    assert.ok(Math.abs(read(0)) < 0.001);
+    assert.ok(Math.abs(read(0.01)) < 0.01);
+    assert.ok(read(2) > 0.3 && read(2) < 0.5);
+    assert.equal(read(-2), -read(2));
+  }
+});
+
+test('linear acceleration alone cannot steer against the orientation reading', () => {
+  assert.ok(tiltFromSample({ a: { x: -6, y: -7 }, hasGravity: false, gamma: 20 }) > 0.5);
+});
