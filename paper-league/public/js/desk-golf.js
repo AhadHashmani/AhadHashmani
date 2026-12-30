@@ -1433,18 +1433,14 @@ export class DeskGolfGame {
     const speed = (Math.hypot(...velocity) * 0.36).toFixed(1); // 10 cm per simulation unit
     this.hitStats[a.player] = `${speed} km/h launch · ${Math.round(a.spec.power * 100)}% input · ${Math.abs(deviation) < 0.5
       ? 'on line' : `${Math.abs(deviation).toFixed(1)}° ${deviation < 0 ? 'left' : 'right'}`}`;
-    if (club.id === 'putter' && !this.settings.reducedMotion) {
-      const roll = simulate(this.world, b.p, velocity.slice(), {
-        radius: b.radius, bounce: mods.bounce, bite: club.bite || 1, windTime: this.time,
-      });
-      this.sim.holeCam = roll.outcome?.type === 'holed';
-    }
+    this.sim.putt = club.id === 'putter' && !this.settings.reducedMotion;
     strike(this.sim, velocity, { bite: club.bite || 1, windTime: this.time });
     this.outcome = null;
     this.audio.contact(a.spec.power, club.id);
     this.shotStartedAt = this.time;
     this.cam.heading.set(Math.sin(a.spec.aim), -Math.cos(a.spec.aim));
-    this.after(club.id === 'putter' ? 0.15 : 0.32, () => { if (this.sim) this.cam.mode = 'follow'; }, 'follow');
+    if (this.sim.putt) this.cam.mode = 'follow';
+    else this.after(club.id === 'putter' ? 0.15 : 0.32, () => { if (this.sim) this.cam.mode = 'follow'; }, 'follow');
     if (Math.abs(a.spec.accuracy) > 0.05) this.mishit = { side: a.spec.accuracy > 0 ? 'right' : 'left', amount: Math.abs(a.spec.accuracy), t: 2.2 };
     if (this.view === 'orientation' && a.spec.club === 'putter' && a.spec.power < 0.6) this._orientStep('putt');
     this._syncHud(true);
@@ -1558,7 +1554,7 @@ export class DeskGolfGame {
       if (this.hole.cutscene === 'elevator') this.events[player].elevatorFinish = true;
       const others = m.scores.filter((row, i) => !row[m.holeIndex].done && !m.dnf[i]).length;
       this._toast(`${p.name.toUpperCase()} · ${name}`, `${total} on a par ${this.hole.par}${others ? ` · ${others} still playing` : ''}`);
-      this.cam.mode = 'result';
+      this.cam.mode = sim.putt && this.hole.goal.type === 'cup' ? 'cup' : 'result';
     } else if (o.type === 'hazard' || o.type === 'oob') {
       g.setMood('oops');
       this.audio.penalty();
@@ -2219,11 +2215,20 @@ export class DeskGolfGame {
       c.tPos.set(mx - fx * d * 0.35, d * 0.85 + 4, mz - fz * d * 0.35);
       c.tLook.set(mx, 0, mz);
       rate = reduced ? 10 : 2.6;
-    } else if (c.mode === 'follow' && this.sim?.holeCam && this.hole.goal.type === 'cup') {
-      const { x, y = 0, z } = this.hole.goal;
-      c.tLook.set(x, y, z);
-      c.tPos.set(x + c.heading.x * 1.3, y + 0.88, z + c.heading.y * 1.3);
-      rate = 9;
+    } else if (c.mode === 'cup' || (c.mode === 'follow' && this.sim?.putt)) {
+      // Track the roll from turf level, arcing sideways as the cup comes into view.
+      // Use the same angle for a make and a lip-out so the camera never spoils the shot.
+      const goal = this.hole.goalPoint;
+      const drop = c.mode === 'cup';
+      const [x, y, z] = drop ? [goal.x, goal.y, goal.z] : this.balls[this.sim.player].p;
+      const near = clamp(1 - Math.hypot(goal.x - x, goal.z - z) / 3, 0, 1);
+      const fx = c.heading.x, fz = c.heading.y;
+      const back = 1.8 - near * 1.05;
+      const side = 0.3 + near * 0.6;
+      const ahead = 0.6 * (1 - near);
+      c.tPos.set(x - fx * back - fz * side, y + (drop ? 0.86 : 0.47), z - fz * back + fx * side);
+      c.tLook.set(x + fx * ahead, y, z + fz * ahead);
+      rate = drop ? 4 : 9;
     } else if (c.mode === 'follow' && this.sim) {
       const s = this.sim;
       const hs = Math.hypot(s.v[0], s.v[2]);

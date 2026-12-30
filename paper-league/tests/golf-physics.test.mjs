@@ -470,3 +470,13 @@ test('full swings gain speed above the usual approach range while putting stays 
   assert.ok(Math.hypot(...launchVelocity(driver, 0, 1)) > driver.maxSpeed * 1.1);
   assert.ok(Math.abs(Math.hypot(...launchVelocity(putter, 0, 1)) - putter.maxSpeed) < 1e-9);
 });
+
+test('a gentle putt rolls slightly away from a low curb before settling', () => {
+  const world = flat('fairway', [{ type: 'box', c: [0, 0.1, -0.3], h: [1, 0.1, 0.1], surface: 'wood' }]);
+  const ball = createBall([0, R, 0]);
+  strike(ball, [0, 0, -1.15]);
+  while (ball.moving) stepBall(world, ball);
+  const gap = 0.2 + ball.p[2] - R;
+  assert.ok(ball.events.some(e => e.type === 'impact' && e.strength < PHYS.bounceSpeed));
+  assert.ok(gap > 0.015 && gap < R, `curb gap ${gap}`);
+});
