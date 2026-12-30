@@ -6,8 +6,8 @@
  * as a three.js scene (hoops-world.js) under this file's 2D HUD canvas. The rules and the ball
  * physics live in /shared/hoops.js and never touch a pixel.
  *
- * The contest: five racks, two deep Splash Shots, a chosen Money Rack,
- * twenty-seven attempts and forty possible points in sixty seconds. The rack
+ * The contest: five racks, a chosen Money Rack,
+ * twenty-five attempts and thirty-four possible points in sixty seconds. The rack
  * feeds the ball; the player raises the phone (the release meter climbs) and
  * flicks through the release. Set height is the arc, flick speed is the power,
  * the phone's direction is the aim. Every flight is a simulated path with
@@ -34,9 +34,9 @@ import { PaperBoard } from './fold/board.js';
 /** How long a released ball's drawing blends from the hand onto its flight. */
 const HANDOFF_SECONDS = 0.72;
 /** The rack hands over the next ball this long after a release. */
-const FEED_SECONDS = 0.34;
+const FEED_SECONDS = 0.64;
 /** A station change: the jog, then the feed. */
-const TRAVEL_SECONDS = 0.42;
+const TRAVEL_SECONDS = 1.05;
 const GREEN = '#7ee08a';
 
 const INK = '#2a2b3d';
@@ -71,8 +71,6 @@ export class HoopsGame {
     this.socket = socket;
     this.onEnd = onEnd;
     this.avatar = avatar || plainAvatar();
-    // A screen-only seat can watch the court, but the contest is phone-motion
-    // only. START stays disabled until a controller actually joins.
     this.hasPhone = Boolean(hasPhone);
 
     const supplied = Array.isArray(players) && players.length ? players : null;
@@ -111,8 +109,6 @@ export class HoopsGame {
     this.camX = opening.x;
     this.camY = opening.y;
     this.camZ = opening.z;
-    this.camVX = 0;
-    this.camVZ = 0;
     this.camTargetY = opening.targetY;
     this.camFov = opening.fov;
     this.camPose = opening;
@@ -191,6 +187,10 @@ export class HoopsGame {
     };
 
     this.world = this.makeWorld();
+    // Prepare the instanced effects under the menu, before the first gather.
+    if (this.world) import('./hoops-fx.js').then(({ HoopsFx }) => {
+      if (this.world) this.fx = new HoopsFx(this.world, this.fold);
+    }).catch(() => { /* The 2D effects can run alone. */ });
 
     this.trackDots = [];
     this.buildTrack();
@@ -230,12 +230,11 @@ export class HoopsGame {
     if (!this.travel) return target;
     const k = clamp((this.time - this.travel.at) / this.travel.dur, 0, 1);
     if (k >= 1) return target;
-    const e = easeOutCubic(k);
-    return {
-      ...target,
-      x: lerp(this.travel.from.x, target.x, e),
-      z: lerp(this.travel.from.z, target.z, e),
-    };
+    const e = k * k * (3 - 2 * k);
+    const { from } = this.travel;
+    const angle = lerp(Math.atan2(from.x, from.z), Math.atan2(target.x, target.z), e);
+    const radius = lerp(Math.hypot(from.x, from.z), Math.hypot(target.x, target.z), e);
+    return { ...target, x: radius * Math.sin(angle), z: radius * Math.cos(angle) };
   }
 
   wideFrame() {
@@ -275,10 +274,6 @@ export class HoopsGame {
 
   async start({ preserveGrip = false } = {}) {
     await physicsReady;
-    if (this.world && !this.fx) {
-      const { HoopsFx } = await import('./hoops-fx.js');
-      if (this.world && !this.fx) this.fx = new HoopsFx(this.world, this.fold);
-    }
     if (this.dead || this.liveState()) return;
     this.sfx.unlock();
     this.sfx.chime([560, 840], { dur: 0.12, vol: 0.07 });
@@ -734,9 +729,8 @@ export class HoopsGame {
     this.heldBall = null;
     this.liftAt = 0;
     this.shotAt = this.time;
-    // A make resolves after the flight. Keep both hands free through the
-    // 0.12 s settle beat and another half second for the jump.
-    this.feedAt = this.time + (event.shot.made ? event.shot.resolveAt + 0.12 + 0.5 : FEED_SECONDS);
+    // Start the next gather on landing, even while the last ball is in flight.
+    this.feedAt = Math.max(this.feedAt, this.time + FEED_SECONDS);
     this.meterShot = {
       value: Number.isFinite(release.rise) ? clamp(release.rise / meterMax(), 0, 1) : (this.meterLive?.value ?? 0),
       aim: event.shot.release.aim,
@@ -889,8 +883,6 @@ export class HoopsGame {
     this.camX = pose.x;
     this.camY = pose.y;
     this.camZ = pose.z;
-    this.camVX = 0;
-    this.camVZ = 0;
     this.camTargetY = pose.targetY;
     this.camFov = pose.fov;
   }
@@ -984,7 +976,7 @@ export class HoopsGame {
         const socket = world.socketWorld(session.station, taken, new Vec3());
         if (socket) snapBall = athlete.toShooter(socket);
       }
-      const celebrating = this.celebration?.slot === active.slot
+      const celebrating = !held && this.celebration?.slot === active.slot
         && this.time - this.celebration.at < this.celebration.duration;
       const missAge = this.missReaction?.slot === active.slot ? this.time - this.missReaction.at : 99;
       const jogK = this.travel ? (this.time - this.travel.at) / this.travel.dur : 2;
@@ -995,7 +987,7 @@ export class HoopsGame {
         raise: clamp(value / Math.max(0.3, ideal), 0, 1),
         followT: this.shotAt ? this.time - this.shotAt : 99,
         celebrate: celebrating ? { age: this.time - this.celebration.at, dur: this.celebration.duration } : null,
-        miss: missAge >= 0 && missAge < 0.9 ? missAge : null,
+        miss: !held && missAge >= 0 && missAge < 0.9 ? missAge : null,
         jog: jogK >= 0 && jogK < 1 ? jogK : null,
         snapBall,
       }, dt);
@@ -1207,17 +1199,10 @@ export class HoopsGame {
 
     const active = this.session.active;
     const visual = this.visualStation();
-    // A spring-damped rig, not a fixed-rate lerp: the camera starts moving with
-    // the avatar, overshoots by a hair, and is settled again before the next
-    // gather. The station's line to the hoop sets the target, so corner marks
-    // get their own over-the-shoulder frame instead of the same centre cut.
+    // Orbit with the eased jog so the shooter stays framed throughout the turn.
     const pose = this.cameraPose(visual);
-    const stiffness = 34;
-    const damping = 11.2;
-    this.camVX += ((pose.x - this.camX) * stiffness - this.camVX * damping) * dt;
-    this.camVZ += ((pose.z - this.camZ) * stiffness - this.camVZ * damping) * dt;
-    this.camX += this.camVX * dt;
-    this.camZ += this.camVZ * dt;
+    this.camX = pose.x;
+    this.camZ = pose.z;
     this.camY += (pose.y - this.camY) * (1 - Math.exp(-dt * 7));
     this.camTargetY += (pose.targetY - this.camTargetY) * (1 - Math.exp(-dt * 6));
     this.camFov += (pose.fov - this.camFov) * (1 - Math.exp(-dt * 6));
@@ -1419,6 +1404,15 @@ export class HoopsGame {
     const attempts = active?.attempts ?? 0;
     const left = session.ballsLeftAtStation;
     const held = this.heldBall;
+    const gripLocked = this.gripLockedFor(active?.slot);
+    const phoneLive = performance.now() - this.phoneSeen < 1500;
+    // Avoid replacing live-region text and invalidating layout on every frame.
+    const hudKey = [session.state, session.phase, session.station, session.practiceLeft,
+      Math.ceil(session.timeLeft), session.buzzer, activeIndex, active?.onFire, makes,
+      attempts, left, held?.id, gripLocked, phoneLive, Boolean(this.flights.length),
+      this.moneyRack, ...session.players.map(p => p.score)].join('/');
+    if (this.hudKey === hudKey) return;
+    this.hudKey = hudKey;
     let next = null;
     try {
       next = ballAt(station, session.takenAtStation[session.station], this.moneyRack);
@@ -1455,8 +1449,6 @@ export class HoopsGame {
       this.el.ball.textContent = ball ? `${ball.label} · ${ball.value || '—'}` : `${left} LEFT`;
       this.el.ball.dataset.type = ball?.id || 'none';
     }
-    const gripLocked = this.gripLockedFor(active?.slot);
-    const phoneLive = performance.now() - this.phoneSeen < 1500;
     if (this.el.phase) {
       this.el.phase.textContent = session.buzzer ? 'BUZZER · SETTLE'
         : session.state === 'countdown' ? (held ? 'GET SET · RAISE' : 'GET SET')
@@ -1937,7 +1929,7 @@ export class HoopsGame {
       ctx.fillText('PAPER HOOPS', w / 2, h * 0.22 + rise);
       ctx.font = `800 ${Math.round(Math.min(w * 0.018, h * 0.025))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(255, 253, 247, 0.85)';
-      ctx.fillText(practice ? 'THE THREE-POINT CONTEST' : '5 RACKS · 2 SPLASH SHOTS · 60 SECONDS', w / 2, h * 0.275 + rise);
+      ctx.fillText(practice ? 'THE THREE-POINT CONTEST' : '5 RACKS · 25 BALLS · 60 SECONDS', w / 2, h * 0.275 + rise);
       ctx.fillStyle = GOLD;
       ctx.font = `800 ${Math.round(Math.min(w * 0.013, h * 0.018))}px "Baloo 2", ui-rounded, system-ui, sans-serif`;
       ctx.fillText('RAISE THE PHONE · FLICK IN THE GREEN · POINT TO AIM', w / 2, h * 0.912);

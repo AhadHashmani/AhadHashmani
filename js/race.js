@@ -117,6 +117,10 @@ export class RaceGame {
       onEvent: (e) => this.handleEvent(e),
     });
     this.track = this.run.track;
+    this.closed = false;
+    import('./regatta.js').then(({ makeRegatta }) => {
+      if (!this.closed) this.regatta = makeRegatta(this.track);
+    }).catch(() => { /* Canvas scenery remains available without WebGL. */ });
 
     this.readers = new Map();
     this.tilts = new Map();
@@ -513,14 +517,13 @@ export class RaceGame {
    */
   handleBigFold(e) {
     if (e.phase === 'countdown') {
-      // Snapshot before the countdown plate is painted, and paint a world-only
-      // frame so the strips do not carry a duplicate HUD or minimap.
-      if (!this.bigFoldSnapshot) this.captureBigFoldSnapshot();
       this.bigFold = { phase: 'countdown', value: e.value ?? 3, total: e.total ?? 3, at: this.time };
       this.sound('count', e.value || 1);
       return;
     }
     if (e.phase === 'fold') {
+      // Capture the last live frame without carrying HUD text into the folds.
+      this.captureBigFoldSnapshot();
       this.bigFold = { phase: 'fold', at: this.time, duration: e.duration || 1.4 };
       this.shake = Math.max(this.shake, 10);
       this.sound('leg');
@@ -567,31 +570,56 @@ export class RaceGame {
     const age = this.time - bf.at;
 
     if (bf.phase === 'countdown') {
-      const pulse = 0.92 + Math.sin(this.time * 6) * 0.08;
-      ctx.save();
-      ctx.fillStyle = 'rgba(14,16,24,0.28)';
-      ctx.fillRect(0, 0, w, h);
-      // Crease rails converge on the fold line, so the warning already looks
-      // like the sheet is being scored.
-      ctx.strokeStyle = 'rgba(255,201,77,0.42)';
-      ctx.lineWidth = 2;
-      for (let i = -3; i <= 3; i += 1) {
-        ctx.beginPath();
-        ctx.moveTo(w * 0.5, h * 0.5);
-        ctx.lineTo(w * (0.5 + i * 0.28), i % 2 ? h * 1.1 : -h * 0.1);
-        ctx.stroke();
-      }
-      panel(ctx, w * 0.18, h * 0.25, w * 0.64, h * 0.3, { fill: 'rgba(24,26,34,0.9)', radius: 16, stroke: GOLD, shadow: 0 });
-      label(ctx, 'THE BIG FOLD', w / 2, h * 0.34, Math.min(32, w * 0.07), GOLD, 'center');
-      label(ctx, 'EVERY SHEET BECOMES A CRANE', w / 2, h * 0.4, Math.min(12, w * 0.025), 'rgba(248,242,226,0.7)', 'center', 700);
-      ctx.save();
-      ctx.translate(w / 2, h * 0.5);
-      ctx.scale(pulse, pulse);
-      label(ctx, String(bf.value), 0, 0, Math.min(120, h * 0.18), PAPER, 'center');
-      ctx.restore();
-      label(ctx, `THE MAP FOLDS IN ${bf.value}`, w / 2, h * 0.59, Math.min(14, w * 0.03), PAPER, 'center', 700);
-      ctx.restore();
+      const size = Math.min(w * .054, h * .065, 42);
+      const y = h * .23;
+      panel(ctx,w/2-size*4.1,y-size*.94,size*8.2,size*1.85,
+        {fill:'#202435eb',stroke:GOLD,radius:size*.32,shadow:0});
+      label(ctx,'THE BIG FOLD',w/2-size*.65,y+size*.22,size*.73,PAPER,'center');
+      label(ctx,String(bf.value),w/2+size*3.14,y+size*.42,size*1.23,GOLD,'center');
       return;
+    }
+
+    if (this.regatta && bf.phase !== 'resume') {
+      const folding = bf.phase === 'fold';
+      const t = clamp(age/bf.duration,0,1);
+      const flight = folding ? 0 : t;
+      const distance = this.run.racers[0].s + flight*74;
+      if (this.regatta.draw(ctx,w,h,this.time,distance,false,0,flight)) {
+        const snap = this.bigFoldSnapshot;
+        if (folding && snap) {
+          // Joined accordion pleats. The printed course remains on the
+          // facets as the paper folds toward the centre and takes flight.
+          const ease = t*t*(3-2*t);
+          const width = w * (1 - ease*.99) / 10;
+          const thickness = Math.sin(t*Math.PI)*h*.11;
+          for (let i=0; i<10; i++) {
+            const x = w/2 + (i-5)*width;
+            const sign = i%2 ? 1 : -1;
+            ctx.save();
+            ctx.globalAlpha = clamp(4*(1-t),0,1);
+            ctx.translate(x, h*(.5-ease*.28)-sign*thickness/2);
+            ctx.transform(1, sign*thickness/width, 0, 1-ease*.62, 0, 0);
+            ctx.drawImage(snap, i*snap.width/10,0,snap.width/10,snap.height,0,-h/2,width+.5,h);
+            ctx.fillStyle = sign>0 ? '#311d42' : '#ffefbf';
+            ctx.globalAlpha *= Math.sin(t*Math.PI)*.39;
+            ctx.fillRect(0,-h/2,width,h);
+            ctx.restore();
+          }
+        }
+        const size = Math.min(w*.066,h*.078);
+        ctx.save();
+        ctx.globalAlpha = folding ? clamp((t-.55)*3,0,1) : clamp((1-flight)*5,0,1);
+        ctx.fillStyle = '#201731';
+        ctx.fillRect(0,0,w,h*.055);
+        ctx.fillRect(0,h*.945,w,h*.055);
+        ctx.shadowColor = '#231831';
+        ctx.shadowBlur = 8;
+        label(ctx,'THE BIG FOLD',w/2,h*.854,size,PAPER,'center');
+        label(ctx,flight>.63 ? 'GET READY TO STEER' : this.track.name.toUpperCase(),
+          w/2,h*.904,Math.max(12,size*.34),GOLD,'center');
+        ctx.restore();
+        return;
+      }
     }
 
     if (bf.phase === 'fold') {
@@ -706,7 +734,7 @@ export class RaceGame {
         const x = w * (0.5 + (i - (cranes - 1) / 2) * 0.18) + Math.sin(this.time * 0.8 + i * 1.7) * w * 0.035;
         const y = h * (0.22 + (i % 2) * 0.13 + Math.sin(p * Math.PI) * 0.04) + Math.cos(this.time * 2.2 + i) * 8;
         const size = Math.min(104, w * 0.17);
-        this.drawCrane(x, y, size, colors[i % colors.length], i, true);
+        this.drawFoldCrane(x, y, size, colors[i % colors.length], i, i === 0);
         const raw = String(this.run.racers[i]?.name || `SEAT ${i + 1}`).replace(/["“”]/g, '').trim().split(/\s+/).filter(Boolean);
         const tag = raw.length > 1 ? `${raw[0]} ${raw[raw.length - 1][0]}.` : raw[0];
         craneTags.push({ text: tag.toUpperCase().slice(0, 16), x, y: y + size * 0.76 });
@@ -810,7 +838,7 @@ export class RaceGame {
   }
 
   /** A crane folded out of four facets, with the centre forming the flock. */
-  drawCrane(x, y, size, color, index, leader) {
+  drawFoldCrane(x, y, size, color, index, leader) {
     const { ctx } = this;
     const flap = Math.sin(this.time * 8 + index * 1.4) * 0.5 + 0.75;
     ctx.save();
@@ -1091,6 +1119,11 @@ export class RaceGame {
     const { ctx, w, h } = this;
     ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     ctx.save();
+    if (this.regatta && (this.bigFold?.phase === 'flight' || this.bigFold?.phase === 'fold')) {
+      ctx.restore();
+      this.drawBigFold();
+      return;
+    }
     if (this.shake > 0.2) {
       ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     }
@@ -1179,7 +1212,10 @@ export class RaceGame {
       ctx.scale(zoom, zoom);
       ctx.translate(-rect.w / 2, -rect.h * 0.56);
     }
-    this.drawSky(frame, racer);
+    frame.lit = this.regatta?.draw(ctx,rect.w,rect.h,this.time,racer.s,
+      frame.leg.id==='air',frame.samples[15].k);
+    if (!frame.lit) this.drawSky(frame, racer);
+    else this.drawSkyLife(frame);
     this.drawTrack(frame);
     this.drawJumpRamps(frame);
     this.drawFences(frame);
@@ -1960,6 +1996,8 @@ export class RaceGame {
       this.drawBand(frame, first, { ...first, y: h + 30, hw: first.hw * 1.12 });
     }
 
+    // The lit coast has its own distance fog.
+    if (frame.lit) return;
     // Haze at the horizon: without it the ground is a flat slab of colour.
     const hz = ctx.createLinearGradient(0, horizon, 0, horizon + h * 0.12);
     hz.addColorStop(0, 'rgba(255,248,232,0.2)');
@@ -2119,7 +2157,7 @@ export class RaceGame {
     const { ctx, w } = frame;
     const wide = (p) => Math.max(p.hw * 9, w * 1.8);
     const sea = this.track.sea || '#3d8fae';
-    ctx.fillStyle = Math.floor(far.s / 9) % 2 ? sea : shade(sea, 0.93);
+    ctx.fillStyle = frame.lit ? 'rgba(4,78,117,.09)' : Math.floor(far.s / 9) % 2 ? sea : shade(sea, 0.93);
     ctx.beginPath();
     ctx.moveTo(far.x - wide(far), far.y);
     ctx.lineTo(far.x + wide(far), far.y);
@@ -3177,23 +3215,20 @@ export class RaceGame {
       this.ctx.globalAlpha = clamp((d - 2.6) / 1.2, 0, 1) * clamp(1 - (d - 160) / 60, 0.2, 1);
       if ((r.y || 0) > 0.02 && leg.id === 'road' && !fold) this.drawAirFold(size, r, r.steer ?? 0, x, y);
       else this.vehicleSprite(leg.id, x, y, size, r, { fold, own: false, steer: r.steer ?? 0, drift: r.drift ?? 0 });
-      // Name tags are screen furniture, not part of the world: they keep a
-      // readable size even when a rival fills half the view.
-      const tag = r.name.toUpperCase();
-      let tagSize = clamp(size * 0.26, 7, 12);
-      this.ctx.font = `700 ${tagSize}px ${FONT}`;
-      let tw = this.ctx.measureText(tag).width;
-      const maxTagW = Math.max(90, frame.w * 0.82);
-      if (tw > maxTagW) {
-        tagSize = Math.max(7, tagSize * (maxTagW / tw));
+      // Name only the nearest opponent. Distant tags could hide a gate.
+      if (r === others[others.length - 1].r && d < 55) {
+        const tag = r.name.toUpperCase();
+        const tagSize = clamp(size * .26, 10, 13);
         this.ctx.font = `700 ${tagSize}px ${FONT}`;
-        tw = this.ctx.measureText(tag).width;
+        const tw = this.ctx.measureText(tag).width;
+        const tagY = y - size * 1.28 - tagSize - 8;
+        if (tw + 8 < frame.w * .56 && tagY > frame.h * .2) {
+          panel(this.ctx, x - tw / 2 - 4, tagY, tw + 8, tagSize + 6, {
+            fill: 'rgba(248,242,226,0.92)', radius: 4, shadow: 0,
+          });
+          label(this.ctx, tag, x, tagY + tagSize + 1, tagSize, INK, 'center', 700);
+        }
       }
-      const tagY = y - size * 1.28 - (r.slot % 2) * (tagSize + 8);
-      panel(this.ctx, x - tw / 2 - 4, tagY, tw + 8, tagSize + 6, {
-        fill: 'rgba(248,242,226,0.92)', radius: 4, shadow: 0,
-      });
-      label(this.ctx, tag, x, tagY + tagSize + 1, tagSize, INK, 'center', 700);
       this.ctx.restore();
 
       // The weapons read from behind: a swung ball, a flame cone.
@@ -4510,6 +4545,8 @@ export class RaceGame {
   /* ── lifecycle ─────────────────────────────────────────────────────────── */
 
   destroy() {
+    this.closed = true;
+    this.regatta?.dispose();
     if (this.raf) cancelAnimationFrame(this.raf);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

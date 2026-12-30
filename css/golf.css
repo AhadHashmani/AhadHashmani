@@ -140,6 +140,11 @@
   outline: 3px solid var(--g-hot); outline-offset: 3px;
 }
 
+/* Clear the shot controls once the camera follows the ball. */
+.golf-hud:is([data-phase="moving"], [data-phase="holeResult"]) :is(.gh-left, .gh-meter, .gh-carry, .gh-hint) {
+  display: none;
+}
+
 /* Captions, banners, toasts. */
 .golf-caption {
   position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); z-index: 8;
@@ -468,4 +473,6 @@
   .gh-bar { height: 96px; width: 22px; }
   .gh-carry { top: 111px; right: auto; left: 8px; max-width: 45vw; }
   .gh-warn { top: 205px; width: 90%; }
+  .golf-caption { bottom: 178px; width: max-content; padding: 8px 12px; pointer-events: none; }
+  .golf-hud:is([data-phase="moving"], [data-phase="holeResult"]) ~ .golf-caption { bottom: 112px; }
 }

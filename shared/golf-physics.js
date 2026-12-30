@@ -382,13 +382,16 @@ function respond(ball, nx, ny, nz, surface, index, player) {
       }
       return;
     }
-    if (-vn > PHYS.bounceSpeed) {
+    // A low curb can return a slow roll. Keep the floor and cup lip thresholds intact.
+    const curb = index >= 0 && Math.abs(ny) < 0.35 && ball.grounded;
+    if (-vn > (curb ? 0.25 : PHYS.bounceSpeed)) {
       // A real bounce: reflect with restitution, lose some tangential speed.
       // A lofted wedge "bites" on its first landings: soft landing, little rollout.
       const bite = ball.bounces < 2 && ny > 0.55 ? ball.bite : 1;
       const tx = v[0] - vn * nx, ty = v[1] - vn * ny, tz = v[2] - vn * nz;
       const keep = 1 - Math.min(0.95, s.grip * bite) * Math.min(1, -vn / 6);
-      const e = Math.min(0.82, s.restitution * ball.bounce) / (bite > 1 ? Math.sqrt(bite) : 1);
+      let e = Math.min(0.82, s.restitution * ball.bounce) / (bite > 1 ? Math.sqrt(bite) : 1);
+      if (curb) e = Math.max(e, Math.min(0.6, 0.55 / -vn));
       v[0] = tx * keep - vn * e * nx;
       v[1] = ty * keep - vn * e * ny;
       v[2] = tz * keep - vn * e * nz;
