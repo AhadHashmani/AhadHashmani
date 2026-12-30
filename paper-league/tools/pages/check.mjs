@@ -21,6 +21,13 @@ try {
   const link = new URL(await tv.locator('#pair-link').getAttribute('href'));
   assert.equal(link.origin, new URL(url).origin);
   assert.equal(await tv.locator('.card img.card-art').count(), 11);
+  const alternate = tv.locator('.card-alt[data-play="paper-tennis"]');
+  for (const [width, height] of [[390,844], [800,600], [1280,720]]) {
+    await tv.setViewportSize({width, height});
+    assert.ok(await alternate.evaluate(el => el.offsetHeight >= 44 && parseFloat(getComputedStyle(el).fontSize) >= 14));
+    assert.ok(await tv.locator('.card-body h3').evaluateAll(titles =>
+      titles.length === 11 && titles.every(el => el.scrollWidth <= el.clientWidth && parseFloat(getComputedStyle(el).fontSize) >= 22)));
+  }
   await phone.goto(link.href, {waitUntil:'domcontentloaded'});
   await phone.fill('#nickname', 'Preview');
   await phone.click('#identity button');

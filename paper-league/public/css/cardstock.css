@@ -45,7 +45,13 @@
 #view-lobby .air-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
 #view-lobby .next > h2 { color:#fffaf0; font:800 clamp(26px,3vw,42px)/1 var(--display); margin:40px 0 18px; }
 #view-lobby .card.live { border-radius:20px; box-shadow:0 5px 0 #ac9576, 0 12px 24px #12102433; }
-#view-lobby .card-body p:not(.genre) { font-size:15px; line-height:1.45; }
+#view-lobby .card-body h3 { margin:4px 0 6px; font:800 clamp(22px,2vw,26px)/1.1 var(--display); }
+#view-lobby .card-body p:not(.genre) { font-size:16px; line-height:1.45; color:var(--ink); }
+#view-lobby .card-alt {
+  min-height:44px; font-size:15px; color:var(--ink); text-align:center;
+  border:2px dashed var(--ink-soft); border-radius:14px;
+}
+#view-lobby .card-alt:is(:hover,:focus-visible) { background:var(--paper-2); border-style:solid; }
 #view-lobby .card-play { min-height:48px; font-size:17px; }
 #view-lobby .track-pick { display:flex; flex-wrap:wrap; gap:5px; }
 #view-lobby .track { min-height:40px; font-size:14px; }
