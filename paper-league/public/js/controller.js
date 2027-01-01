@@ -9,6 +9,7 @@ import { pulse as buzz, latency, soundToggle, soundOn } from './phone-feedback.j
  * direction of the sweep can be read as a forehand or a backhand.
  */
 import { tiltFromSample } from '/shared/motion.js';
+import { meterMax, tapMeter } from '/shared/hoops-motion.js';
 import { MotionFront } from '/shared/gyro-fusion.js';
 import { drawAvatar, idlePose } from './avatar.js';
 import { ATHLETE_LOOKS } from '/shared/athlete-looks.js';
@@ -93,9 +94,12 @@ function updateInput(live) {
       : 'Drag in any direction. Slide up to attack or down to defend.';
     if (live) $('marker').style.removeProperty('top');
   }
-  if (mode === 'hoops') $('rail-note').textContent = live
-    ? 'Raise your phone, then flick when the meter turns green.'
-    : 'Hold Shoot, slide to aim, then lift your thumb.';
+  if (mode === 'hoops') {
+    $('swing').querySelector('b').textContent = live ? 'GRAB' : 'HOLD';
+    $('rail-note').textContent = live
+      ? 'Tap Grab or tip down. Lift, then flick forward in the green.'
+      : 'Hold to grab and raise. Slide to aim. Release in the green.';
+  }
   if (mode === 'lobby') $('rail-note').textContent = live ? 'Tilt to test your grip. Tap Center to reset.' : 'Drag the ball to test your controls.';
 }
 
@@ -357,8 +361,19 @@ socket.on('feedback', (msg) => {
   if (Number.isInteger(target) && target !== slot) return;
   if (msg.release) logPlay.record('release');
   else if (msg.type === 'hit') logPlay.record('hit');
-  if (mode === 'hoops' && msg.game === 'hoops' && msg.release) {
-    $('stroke').textContent = 'Your release · ' + msg.release;
+  if (mode === 'hoops' && msg.game === 'hoops') {
+    if (msg.type === 'gather') {
+      const [lo, hi] = msg.band;
+      const rail = $('rail').style;
+      rail.setProperty('--shot-zone', (84 - (lo + hi) * 34) + '%');
+      rail.setProperty('--shot-band', (hi - lo) * 68 + '%');
+      hoopsGrip = msg.grip ?? latest?.beta ?? 0;
+      $('stroke').textContent = sensorEvents ? 'Ball ready · lift and flick' : 'Release in the green';
+      buzz('tap');
+    } else if (msg.release) {
+      resetLift();
+      $('stroke').textContent = msg.release;
+    }
   }
   if (msg.type === 'death') {
     const byline = msg.multi >= 3
@@ -496,6 +511,9 @@ function flush() {
   const tilt = Math.max(-1, Math.min(1, raw - (sensorEvents ? calOffset : 0)));
   lastTilt += (tilt - lastTilt) * 0.2;
   if (driving()) $('marker').style.rotate = (sensorEvents ? lastTilt : dragTilt) * 28 + 'deg';
+  if (mode === 'hoops' && sensorEvents && hoopsGrip !== null && !hoopsHold) {
+    showLift((packet.beta - hoopsGrip) / meterMax());
+  }
   if (!hoopsHold && sensorEvents) $('marker').style.left = `${50 + lastTilt * 38}%`;
   if (mode === 'isles') {
     const dot = $('isle-dot');
@@ -611,19 +629,43 @@ function tap(el, fn) {
  * commands, never fake motion, so the motion reader is untouched.
  */
 let hoopsHold = null;
+let hoopsGrip = null;
+
+function showLift(value) {
+  $('rail').style.setProperty('--shot-lift', (84 - 68 * Math.max(0, Math.min(1, value))) + '%');
+}
+
+function resetLift() {
+  hoopsGrip = null;
+  if (hoopsHold) cancelAnimationFrame(hoopsHold.frame);
+  hoopsHold = null;
+  showLift(0);
+}
+
+function holdLift() {
+  if (!hoopsHold) return;
+  showLift(tapMeter(performance.now() - hoopsHold.at));
+  hoopsHold.frame = requestAnimationFrame(holdLift);
+}
 let hoopsMoveAt = 0;
 function hoopsAim(e) {
   const width = Math.max(120, $('swing')?.getBoundingClientRect().width || 240);
   return Math.max(-1, Math.min(1, (e.clientX - hoopsHold.x0) / (width * 0.4)));
 }
 $('swing')?.addEventListener('pointerdown', (e) => {
-  if (mode !== 'hoops') return;
-  hoopsHold = { x0: e.clientX };
+  if (mode !== 'hoops' || !e.isPrimary || hoopsHold) return;
+  if (sensorEvents) {
+    socket.emit('command', { type: 'hoops-grab', slot });
+    buzz('tap');
+    return;
+  }
+  hoopsHold = { x0: e.clientX, id: e.pointerId, at: performance.now() };
+  holdLift();
   $('swing').setPointerCapture?.(e.pointerId);
   socket.emit('command', { type: 'hoops-tap', phase: 'down', aim: 0, slot });
 });
 $('swing')?.addEventListener('pointermove', (e) => {
-  if (mode !== 'hoops' || !hoopsHold) return;
+  if (mode !== 'hoops' || hoopsHold?.id !== e.pointerId) return;
   const now = performance.now();
   if (now - hoopsMoveAt < 50) return;
   hoopsMoveAt = now;
@@ -632,9 +674,9 @@ $('swing')?.addEventListener('pointermove', (e) => {
 });
 for (const type of ['pointerup', 'pointercancel']) {
   $('swing')?.addEventListener(type, (e) => {
-    if (mode !== 'hoops' || !hoopsHold) return;
-    socket.emit('command', { type: 'hoops-tap', phase: 'up', aim: hoopsAim(e), slot });
-    hoopsHold = null;
+    if (mode !== 'hoops' || hoopsHold?.id !== e.pointerId) return;
+    socket.emit('command', { type: 'hoops-tap', phase: type === 'pointercancel' ? 'cancel' : 'up', aim: hoopsAim(e), slot });
+    resetLift();
     $('marker').style.left = `${50 + lastTilt * 38}%`;
     buzz('tap');
   });
@@ -648,7 +690,7 @@ function paintHand() {
   $('stroke').textContent = mode === 'isles'
     ? `${which} hand · swing to flap`
     : mode === 'hoops'
-      ? 'hold SHOOT · slide to aim · let go'
+      ? (sensorEvents ? 'grab · lift · flick' : 'hold · aim · release')
       : mode === 'golf'
         ? `${which} hand · swing to hit when you are up`
         : mode === 'hockey'
@@ -678,6 +720,7 @@ function paintAction() {
 
 function setMode(next) {
   if (next !== mode) {
+    if (mode === 'hoops') resetLift();
     cancelSteer?.();
     $('use').textContent = next === 'flight' ? 'NO ITEM' : 'USE';
     $('use').classList.remove('armed');
@@ -720,10 +763,8 @@ function setMode(next) {
   // tilt-only, so its pad goes away and only pause/reset remain.
   if (pad) pad.hidden = isles || lobby || hockey;
   if ($('swing')) $('swing').hidden = hockey;
-  // In Paper Hoops the big button is the no-sensor fallback: hold to raise,
-  // slide to aim, let go to shoot. Motion stays the main controller.
   const swingLabel = $('swing')?.querySelector('b');
-  if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
+  if (swingLabel) swingLabel.textContent = hoops ? 'GRAB' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
   if ($('chip')) $('chip').hidden = hockey;
   if ($('use')) $('use').hidden = mode !== 'tennis' && mode !== 'flight';
   if ($('enable-buttons')) $('enable-buttons').hidden = false;
@@ -750,7 +791,7 @@ function setMode(next) {
   }
   if ($('gate-copy')) {
     $('gate-copy').textContent = hoops
-      ? 'Hold still to calibrate your grip. The rack hands you each ball: raise the phone, then flick your wrist forward when the meter is green. Point the phone left or right to aim.'
+      ? 'Hold still to calibrate. Tap Grab, lift the phone, then flick forward in the green.'
       : golf
         ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
         : hockey

@@ -223,3 +223,36 @@ test('timing labels survive for older readers', () => {
   assert.equal(timingInfo(0.5).label, 'LATE');
   assert.equal(timingInfo(-2).timing, -1);
 });
+
+test('dip to pick up needs a sustained reach and cannot release an empty hand', () => {
+  const m = calibrated();
+  const step = (t, beta) => m.update(packet(t, { beta }), t);
+  assert.ok(!step(200, 40).grab);
+  assert.ok(!step(260, 60).grab);
+  assert.ok(!step(300, 46).grab);
+  assert.ok(step(400, 46).grab);
+  m.arm();
+  assert.ok(step(420, 45).primed);
+  assert.ok(step(600, 88).raise);
+  assert.ok(!step(620, 87).release);
+});
+
+test('a normal finish ignores sideways wrist speed and duplicate pitch readings', () => {
+  for (const hz of [30, 60, 100, 120]) {
+    const m = calibrated();
+    m.arm();
+    const shots = [];
+    for (let i = 0; i < hz; i++) {
+      const t = 1000 * i / hz;
+      const beta = 60 + Math.min(38, Math.max(0, (t - 100) * .1)) - Math.min(56, Math.max(0, (t - 600) * .48));
+      const sample = packet(1000 + t, { beta, alpha: 10 });
+      sample.r.y = t >= 600 ? 1100 : 0;
+      for (const delay of [0, 3]) {
+        const result = m.update({ ...sample, t: sample.t + delay }, t + delay);
+        if (result?.release) shots.push(result.release);
+      }
+    }
+    assert.equal(shots.length, 1);
+    assert.ok(Math.abs(shots[0].power) < 0.26, hz + ' Hz ' + shots[0].power);
+  }
+});

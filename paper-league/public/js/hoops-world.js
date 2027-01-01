@@ -121,8 +121,12 @@ function ballTexture(type) {
       }
     }
     // Seams: the equator, one full meridian circle and two curved panels.
+    // An asymmetric paper patch and broad channels make rotation legible
+    // even when the ball is a few pixels wide above the rim.
+    ctx.fillStyle = '#fff1c7';
+    ctx.fillRect(w * .31, h * .28, w * .12, h * .075);
     ctx.strokeStyle = look.ink;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 9;
     ctx.beginPath();
     ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
     ctx.moveTo(w * 0.25, 0); ctx.lineTo(w * 0.25, h);
@@ -1074,7 +1078,7 @@ export class HoopsWorld {
     this.netPoints = new Float32Array(this.netN * this.netRows * 3);
     this.netPairs = pairs;
     this.cord = new THREE.Object3D();
-    this.net = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.005, 0.005, 1, 5, 1, true),
+    this.net = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 5, 1, true),
       new THREE.MeshBasicMaterial({ color: 0xfffdf5 }), pairs.length / 2);
     this.net.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.net.frustumCulled = false;
@@ -1221,7 +1225,7 @@ export class HoopsWorld {
       const blob = new THREE.Mesh(this.blobGeo, this.blobMat);
       blob.renderOrder = 1;
       this.scene.add(m, blob);
-      this.flightMeshes.push({ mesh: m, blob, last: new THREE.Vector3() });
+      this.flightMeshes.push({ mesh: m, blob });
     }
     return this.flightMeshes[i];
   }
@@ -1360,23 +1364,25 @@ export class HoopsWorld {
     this.clockTex.needsUpdate = true;
   }
 
-  updateNet(ripple, rimPulse, flights) {
+  updateNet(ripple, rimPulse, flights, age = 0) {
     const N = this.netN;
     const R = HOOPS.rimRadius;
     const pts = this.netPoints;
-    const t = this.time;
     for (let k = 0; k < this.netRows; k += 1) {
       const f = k / (this.netRows - 1);
       const radius = R * (0.97 - 0.42 * f);
       const drop = 0.46 * f;
+      // A downward travelling pulse, followed by a damped recoil. The
+      // top row stays tied to the rim even when the lower cords flare.
+      const wave = Math.max(0, age - .055 * f);
+      const kick = f * ripple * Math.sin(wave * 23) * Math.exp(-wave * 4);
+      const flare = .09 * kick;
+      const stretch = .18 * kick;
       for (let i = 0; i < N; i += 1) {
         const a = ((i + 0.5 * k) / N) * Math.PI * 2;
-        // A make kicks the cords down and out; the sway rings out after.
-        const sway = Math.sin(t * 11 + i * 0.9 + k * 0.7) * 0.035 * ripple * f;
-        const stretch = 0.09 * clamp(ripple, 0, 1.5) * f * (0.6 + 0.4 * Math.sin(t * 7 + k));
-        let x = Math.cos(a) * (radius + sway);
+        let x = Math.cos(a) * (radius + flare);
         let y = HOOPS.rim - drop - stretch;
-        let z = Math.sin(a) * (radius + sway);
+        let z = Math.sin(a) * (radius + flare) - .065 * kick;
         // A ball inside the net pushes the cords out around it.
         for (const b of flights) {
           const dy = y - b.y;

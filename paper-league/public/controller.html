@@ -492,7 +492,14 @@
   background:radial-gradient(circle at 36% 28%,#fff8de 0 9%,#ffac69 10%,#ff6935 56%,#bd411c 58%);
   border:3px solid #29243b; box-shadow:0 6px 0 #29243b25;
 }
-[data-game=hoops] .marker { overflow:hidden; transform:rotate(-26deg); background:linear-gradient(90deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(0deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(150deg,#ffab4b 36%,#ff7135 36% 70%,#da4826 70%); }
+[data-game=hoops] .rail::before {
+  content:'RELEASE'; position:absolute; left:0; right:0; top:var(--shot-zone,42%);
+  transform:translateY(-50%); padding-left:12px; box-sizing:border-box;
+  height:var(--shot-band,15%); min-height:20px; display:flex; align-items:center;
+  color:#0b503a; background:#72e1abc9; border-block:2px dashed #136653;
+  font:900 12px/1 var(--sans); letter-spacing:.06em; pointer-events:none;
+}
+[data-game=hoops] .marker { top:clamp(24px,var(--shot-lift,84%),100% - 24px); overflow:hidden; transform:rotate(-26deg); background:linear-gradient(90deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(0deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(150deg,#ffab4b 36%,#ff7135 36% 70%,#da4826 70%); }
 [data-game=hoops] .marker::before, [data-game=hoops] .marker::after { content:''; position:absolute; inset:0 69% 0 -25%; border:3px solid #372034; border-radius:50%; }
 [data-game=hoops] .marker::after { inset:0 -25% 0 69%; }
 .phone-shell #controls { padding:10px 14px; }

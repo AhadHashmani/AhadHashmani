@@ -130,6 +130,7 @@ export class HoopsGame {
     this.motions = new Map();
     this.flights = [];
     this.heldBall = null;
+    this.pickup = null;
     this.travel = null;
     this.grabAt = 0;
     this.liftAt = 0;
@@ -138,7 +139,6 @@ export class HoopsGame {
     this.celebration = null;
     this.missReaction = null;
     this.sidestep = null;
-    this.ballSpin = 0;
     this.netRipple = 0;
     this.rimPulse = 0;
     this.rimShake = 0;
@@ -152,7 +152,7 @@ export class HoopsGame {
     this.feedAt = 0;
     this.meterLive = null;
     this.meterShot = null;
-    this.phoneSeen = 0;
+    this.phoneSeen = -Infinity;
     // Crowd excitement (0..1) and the booth: one call at a time, short lines.
     this.hype = 0;
     this.calls = [];
@@ -279,6 +279,7 @@ export class HoopsGame {
     this.sfx.chime([560, 840], { dur: 0.12, vol: 0.07 });
     this.flights = [];
     this.heldBall = null;
+    this.pickup = null;
     this.travel = null;
     this.tap = null;
     this.calls = [];
@@ -311,6 +312,7 @@ export class HoopsGame {
     this.session.moneyRack = this.moneyRack;
     this.flights = [];
     this.heldBall = null;
+    this.pickup = null;
     this.travel = null;
     this.tap = null;
     this.calls = [];
@@ -672,7 +674,8 @@ export class HoopsGame {
     if (Number.isFinite(reading.meter)) {
       this.meterLive = { value: reading.meter, aim: reading.aim || 0, at: now, phase: reading.phase };
     }
-    if (!this.heldBall) return;
+    if (!this.heldBall && reading.grab) this.feedRack(true);
+    if (!this.heldBall || this.tap) return;
     if (reading.raise) {
       this.session.lift(slot);
       this.liftAt = this.time;
@@ -743,11 +746,8 @@ export class HoopsGame {
     if (this.el.message) this.el.message.hidden = true;
     this.beginFlight(event);
     this.showGrade(event);
-    const { arc, aim } = event.shot.release;
-    const green = RELEASE.perfect * this.assist.window * (event.fire ? RELEASE.fireBonus : 1);
-    const timing = Math.abs(arc) <= green ? 'good' : arc < 0 ? 'early' : 'late';
     this.socket?.emit?.('feedback', {
-      release: timing + (aim < 0 ? ' · left' : aim > 0 ? ' · right' : ' · center'),
+      release: event.hint ? event.gradeLabel + ' · ' + event.hint : event.gradeLabel,
       type: event.perfect ? 'slice' : 'hit',
       game: 'hoops',
       grade: event.grade,
@@ -835,12 +835,22 @@ export class HoopsGame {
       window.dispatchEvent(new Event('paper:pause'));
       return;
     }
-    // The phone's HOLD · SHOOT pad: press to raise, drag to aim, let go.
+    // Motion grabs and touch shots are separate. Releasing GRAB never
+    // competes with the flick, even when the next ball is already available.
+    if (type === 'hoops-grab' && this.liveState() && !this.heldBall) {
+      this.pickup = { slot, until: this.time + 0.9 };
+      this.feedRack();
+      return;
+    }
     if (type === 'hoops-tap') {
       const aim = Number.isFinite(Number(command.aim)) ? Number(command.aim) : null;
       if (command.phase === 'down') this.tapDown('phone', { aim });
       else if (command.phase === 'move') this.tapMove({ aim });
-      else if (command.phase === 'up') this.tapUp({ aim });
+      else if (command.phase === 'up' && this.tap?.source === 'phone') this.tapUp({ aim });
+      else if (command.phase === 'cancel' && this.tap?.source === 'phone') {
+        this.tap = null;
+        if (this.heldBall) this.session.lower(slot);
+      }
       return;
     }
     // B/RESET starts the comfortable-grip calibration again.
@@ -1026,19 +1036,13 @@ export class HoopsGame {
       pos.copy(flight.ball);
       slot.mesh.visible = true;
       slot.mesh.material = world.ballMats[flight.event.ballType] || world.ballMats.orange;
-      const vx = pos.x - slot.last.x;
-      const vz = pos.z - slot.last.z;
-      const speed = Math.hypot(vx, pos.y - slot.last.y, vz);
-      if (flight.t > 0 && speed > 1e-4 && speed < 1) {
-        // Backspin: the axis is the flight direction crossed with up.
-        const axis = new Vec3(-vz, 0, vx).normalize();
-        if (axis.lengthSq() > 0.5) slot.mesh.rotateOnWorldAxis(axis, -dt * 16);
-      }
-      slot.last.copy(pos);
+      // Keep rotation on the shot timeline. Render slots are reused while
+      // older shots bounce away, so a mesh cannot own the spin history.
+      slot.mesh.quaternion.setFromAxisAngle(flight.axis, flight.t * flight.spin);
       slot.blob.visible = true;
       slot.blob.position.set(pos.x, 0.012, pos.z);
       slot.blob.scale.setScalar(0.42 + pos.y * 0.07);
-      inAir.push({ x: pos.x, y: pos.y, z: pos.z });
+      if (flight.shot.made && pos.y <= HOOPS.rim) inAir.push(pos);
       const p = world.project(pos);
       if (!p) return;
       flight.drawn = { x: p.x, y: p.y, r: HOOPS.ballRadius * p.s };
@@ -1055,7 +1059,7 @@ export class HoopsGame {
       world.flightMeshes[i].blob.visible = false;
     }
     this.fx?.update(this.paused ? 0 : dt);
-    world.updateNet(this.netRipple, this.rimPulse, inAir);
+    world.updateNet(this.netRipple, this.rimPulse, inAir, this.time - (this.netAt ?? 0));
   }
 
   /* ── input ───────────────────────────────────────────────────────────── */
@@ -1070,6 +1074,8 @@ export class HoopsGame {
       t: 0,
       trail: [],
       ball: { ...shot.start },
+      axis: new Vec3(-shot.velocity.z, 0, shot.velocity.x).normalize(),
+      spin: clamp(Math.hypot(shot.velocity.x, shot.velocity.z) * 2.1, 10, 19),
       cheered: false,
       settled: false,
       nextEvent: 0,
@@ -1079,7 +1085,6 @@ export class HoopsGame {
       handoffWorld: hand?.world ? hand.world.clone() : null,
     };
     this.flights.push(flight);
-    this.netRipple = 0.3;
     // The burst marks where the ball left the hand, not the solver's point.
     const release = flight.handoff || this.project(shot.start);
     if (release) {
@@ -1106,22 +1111,29 @@ export class HoopsGame {
     return p;
   }
 
-  /**
-   * The rack hands the next ball over on its own: after a short beat at the
-   * same rack, or once the jog to the next mark has landed. There is no
-   * pickup gesture; the player's job is the raise and the flick.
-   */
-  feedRack() {
+  // On phones a low dip or GRAB takes a ball. Keyboard and timed touch
+  // remain playable even if a controller stops sending motion.
+  feedRack(dipped = false) {
     const s = this.session;
     if (this.heldBall || !s.canGrab || this.time < this.feedAt) return;
     if (this.travel && this.time - this.travel.at < this.travel.dur) return;
     const slot = s.active?.slot ?? 0;
+    const requested = this.pickup?.slot === slot && this.time <= this.pickup.until;
+    if (this.hasPhone && !this.tap && !dipped && !requested) return;
     const grabbed = s.grab(slot);
     if (!grabbed) return;
+    this.pickup = null;
     this.heldBall = grabbed.ball;
     this.grabAt = this.time;
     this.liftAt = 0;
-    this.motions.get(slot)?.arm();
+    const motion = this.motions.get(slot);
+    motion?.arm();
+    if (this.hasPhone) {
+      this.socket?.emit?.('feedback', {
+        type: 'gather', game: 'hoops', target: slot, grip: motion?.calibrated ? motion.grip.beta : null,
+        band: meterBands({ perfect: RELEASE.perfect * this.assist.window, fire: s.onFire ? RELEASE.fireBonus : 1 }).perfect,
+      });
+    }
     if (this.tap) {
       // A key or pad already held: the raise starts with the new ball.
       this.tap.at = performance.now();
@@ -1224,7 +1236,6 @@ export class HoopsGame {
     this.rimShake = Math.max(0, this.rimShake - dt * 6);
     this.screenFlash = Math.max(0, this.screenFlash - dt * 3.2);
     this.introT = Math.max(0, this.introT - dt);
-    this.ballSpin += dt * (this.flights.length ? 10 : 1.4);
 
     if (this.el.message && this.time > this.messageUntil) {
       this.el.message.hidden = true;
@@ -1242,7 +1253,6 @@ export class HoopsGame {
 
   updateFlights(dt) {
     if (!this.flights.length) return;
-    this.ballSpin += dt * 17;
     for (let i = this.flights.length - 1; i >= 0; i -= 1) {
       const flight = this.flights[i];
       flight.t += dt;
@@ -1271,7 +1281,6 @@ export class HoopsGame {
     if (contact.type === 'rim') {
       this.rimSound(contact.speed);
       this.rimShake = Math.min(1.2, this.rimShake + 0.5 + contact.speed * 0.08);
-      this.netRipple = Math.max(this.netRipple, 0.4);
       this.fx?.play('rim', contact);
       // A ball rolling round the iron gets the crowd on its feet.
       if (!flight.ooh) {
@@ -1287,6 +1296,7 @@ export class HoopsGame {
       this.netSound(contact.clean);
       if (shot.swish) this.fx?.play('swish', contact);
       this.netRipple = contact.clean ? 1.5 : 1.05;
+      this.netAt = this.time;
       this.rimPulse = 1;
     } else if (contact.type === 'floor') {
       this.floorSound(contact.speed);
@@ -1306,9 +1316,14 @@ export class HoopsGame {
     const size = this.w < 620 ? 19 : 26;
 
     // Points pop off the rim; the booth banner carries the words.
-    if (made && points > 0) {
-      this.floaters.add(point.x, point.y - 22, `+${points}`, {
+    if (made) {
+      this.floaters.add(point.x, point.y - 22, event.practice ? 'IN' : `+${points}`, {
         color, size, outline: 'rgba(42,43,61,0.9)', life: 1.1, vy: -44,
+      });
+    } else {
+      const miss = shot.kind === 'in-and-out' ? 'IN & OUT' : shot.rimHits ? 'RIM OUT' : 'MISS';
+      this.floaters.add(point.x, point.y - 22, miss, {
+        color: '#ff9b72', size, outline: INK, life: 0.85, vy: -30,
       });
     }
     if (!event.practice) {
@@ -1333,7 +1348,6 @@ export class HoopsGame {
         { dur: 0.16, vol: swish || splash ? 0.1 : 0.07 },
       );
       this.cam.bump(swish || splash ? 0.3 : 0.14);
-      this.netRipple = splash ? 1.5 : swish ? 1.25 : 0.9;
       this.rimPulse = 1;
       this.debris.burst(point.x, point.y, {
         count: splash ? 34 : swish ? 15 : 7,
@@ -1407,7 +1421,7 @@ export class HoopsGame {
     const gripLocked = this.gripLockedFor(active?.slot);
     const phoneLive = performance.now() - this.phoneSeen < 1500;
     // Avoid replacing live-region text and invalidating layout on every frame.
-    const hudKey = [session.state, session.phase, session.station, session.practiceLeft,
+    const hudKey = [this.hasPhone, this.time >= this.feedAt, session.state, session.phase, session.station, session.practiceLeft,
       Math.ceil(session.timeLeft), session.buzzer, activeIndex, active?.onFire, makes,
       attempts, left, held?.id, gripLocked, phoneLive, Boolean(this.flights.length),
       this.moneyRack, ...session.players.map(p => p.score)].join('/');
@@ -1453,7 +1467,7 @@ export class HoopsGame {
       this.el.phase.textContent = session.buzzer ? 'BUZZER · SETTLE'
         : session.state === 'countdown' ? (held ? 'GET SET · RAISE' : 'GET SET')
           : phoneLive && !gripLocked ? 'HOLD STILL'
-            : !held ? 'NEXT BALL'
+            : !held ? (this.hasPhone && session.canGrab && this.time >= this.feedAt ? 'GRAB' : 'NEXT BALL')
               : session.phase === 'lifting' ? 'FLICK!'
                 : 'RAISE';
       this.el.phase.dataset.phase = session.phase;
@@ -1668,7 +1682,7 @@ export class HoopsGame {
     ctx.setLineDash([1, 11]);
     ctx.beginPath();
     ctx.moveTo(this.handPoint.ball.x, this.handPoint.ball.y);
-    for (let t = 0; t < shot.resolveAt; t += 0.035) {
+    for (let t = 0; t < Math.min(0.42, shot.resolveAt); t += 0.035) {
       const p = this.project(this.ballAt(shot, t, this.handPoint.world));
       if (p) ctx.lineTo(p.x, p.y);
     }
