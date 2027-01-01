@@ -393,14 +393,14 @@
   .rival.none { color: var(--soft); font-size: 11.5px; display: block; font-weight: 700; }
 
   /* ── the phone's six printed looks ──────────────────────────────────── */
-  .look-picker { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; margin: 2px 0 12px; }
+  .look-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 2px 0 12px; }
   .look-btn {
     border: 2px solid rgba(42,43,61,0.16); border-radius: 10px; background: var(--paper-2);
     padding: 3px 2px 4px; cursor: pointer; color: var(--ink); min-width: 0;
   }
   .look-btn.sel { border-color: var(--ink); box-shadow: 0 2px 0 rgba(42,43,61,0.16); background: #fff8e9; }
-  .look-btn canvas { display: block; width: 100%; height: 45px; }
-  .look-btn span { display: block; font: 800 6.5px/1.1 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .look-btn canvas { display: block; width: 100%; height: 74px; }
+  .look-btn span { display: block; font: 800 11px/1.2 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .look-btn:disabled { opacity: 0.55; }
 
   /* ── the phone's achievement shelf ───────────────────────────────────── */
@@ -454,7 +454,7 @@
 #setup button.ghost { background:transparent; color:var(--print); box-shadow:none; }
 #setup .player-look { margin-bottom:12px; display:flex; gap:14px; align-items:center; }
 #setup .player-look label { flex:1; min-width:0; }
-#setup canvas { width:82px; height:86px; border-radius:16px; background:#ffdcac; }
+#setup canvas { width:clamp(88px,29vw,124px); aspect-ratio:1; height:auto; border-radius:16px; background:radial-gradient(ellipse at 50% 90%,#d79b62 0%,#ffdcac 28%,#fff6db 100%); }
 #setup-error:empty { display:none; }
 #setup-error { margin-bottom:0; }
 #gate #gate-copy, #gate #gate-note, #party-status p { font-size:18px; line-height:1.35; }
@@ -492,7 +492,14 @@
   background:radial-gradient(circle at 36% 28%,#fff8de 0 9%,#ffac69 10%,#ff6935 56%,#bd411c 58%);
   border:3px solid #29243b; box-shadow:0 6px 0 #29243b25;
 }
-[data-game=hoops] .marker { overflow:hidden; transform:rotate(-26deg); background:linear-gradient(90deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(0deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(150deg,#ffab4b 36%,#ff7135 36% 70%,#da4826 70%); }
+[data-game=hoops] .rail::before {
+  content:'RELEASE'; position:absolute; left:0; right:0; top:var(--shot-zone,42%);
+  transform:translateY(-50%); padding-left:12px; box-sizing:border-box;
+  height:var(--shot-band,15%); min-height:20px; display:flex; align-items:center;
+  color:#0b503a; background:#72e1abc9; border-block:2px dashed #136653;
+  font:900 12px/1 var(--sans); letter-spacing:.06em; pointer-events:none;
+}
+[data-game=hoops] .marker { top:clamp(24px,var(--shot-lift,84%),100% - 24px); overflow:hidden; transform:rotate(-26deg); background:linear-gradient(90deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(0deg,transparent 46%,#372034 46% 54%,transparent 54%),linear-gradient(150deg,#ffab4b 36%,#ff7135 36% 70%,#da4826 70%); }
 [data-game=hoops] .marker::before, [data-game=hoops] .marker::after { content:''; position:absolute; inset:0 69% 0 -25%; border:3px solid #372034; border-radius:50%; }
 [data-game=hoops] .marker::after { inset:0 -25% 0 69%; }
 .phone-shell #controls { padding:10px 14px; }

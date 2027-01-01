@@ -3,10 +3,9 @@
  *
  * The phone only streams orientation and motion. This state machine lives on
  * the screen (like the rest of the rules) and turns those samples into one
- * shot reading. The rack hands the ball over automatically, so there is no
- * pickup gesture; the shot itself is two natural beats:
+ * shot reading. A short dip or a press on the phone picks up a ball.
  *
- *   IDLE      no ball in hand (the rack is feeding the next one)
+ *   IDLE      no ball in hand
  *   HELD      ball in hand; the phone has to sit near the comfortable grip
  *             once (so a follow-through cannot count as the next raise)
  *   RAISING   the phone has tipped back toward the set point. The release
@@ -40,6 +39,8 @@ export const HOOPS_MOTION = {
   calibrationSamples: 18,
   /** degrees of tip-back above the grip that start the raise */
   liftRise: 10,
+  pickupDip: 12,
+  pickupMs: 90,
   /** the phone must come back under this rise once before a raise counts */
   rearmRise: 7,
   /** a raise that sinks back under this rise is a lowered ball */
@@ -81,7 +82,9 @@ export function timingInfo(timing = 0) {
 export function releaseErrors({ rise, rate, aimDeg }, cfg = HOOPS_MOTION) {
   const ideal = cfg.idealRate;
   const arc = (rise - cfg.idealRise) / cfg.arcTolerance;
-  const power = Math.log(Math.max(1, rate) / ideal) / Math.log(cfg.rateSpan);
+  const relative = Math.log(Math.max(1, rate) / ideal) / Math.log(cfg.rateSpan);
+  // A quick wrist finish is normal. Keep an intentional overshoot possible.
+  const power = relative > 0 ? relative * 0.72 : relative;
   const aim = (aimDeg || 0) / cfg.aimSpan;
   return {
     arc: clamp(arc, -1.6, 1.6),
@@ -143,9 +146,7 @@ export class HoopsMotion {
     this.primed = false;
     this.lastT = -Infinity;
     this.lastSeenAt = 0;
-    this.prevBeta = null;
-    this.prevT = null;
-    this.betaVel = 0;
+    this.dipAt = null;
     this.liftAt = 0;
     this.rise = 0;
     this.history = [];
@@ -169,6 +170,8 @@ export class HoopsMotion {
     if (this.state === 'held' || this.state === 'raising') return;
     this.state = 'held';
     this.primed = false;
+    this.dipAt = null;
+    this.history.length = 0;
     this.flick = null;
     this.liftAt = 0;
   }
@@ -251,7 +254,7 @@ export class HoopsMotion {
     const median = sorted[Math.floor(sorted.length / 2)];
     // Lean toward the player's own speed but never all the way: a habitually
     // limp flick still lands a little short until it gets some snap.
-    const blended = this.baseIdealRate * 0.35 + median * 0.65;
+    const blended = this.baseIdealRate * 0.15 + median * 0.85;
     this.idealRate = clamp(blended, 260, 640);
     return this.idealRate;
   }
@@ -285,23 +288,19 @@ export class HoopsMotion {
     const gamma = Number(sample.gamma) || 0;
     const alpha = Number(sample.alpha);
 
-    // Pitch velocity from the orientation itself is sign-reliable on every
-    // phone; the gyro magnitude only counts when the pitch confirms the phone
-    // really is tipping forward (a fast cock-back must never shoot).
-    if (this.prevBeta !== null && t > this.prevT) {
-      const raw = ((beta - this.prevBeta) / (t - this.prevT)) * 1000;
-      this.betaVel = this.betaVel * 0.35 + raw * 0.65;
-    }
-    this.prevBeta = beta;
-    this.prevT = t;
-    const r = sample.r || {};
-    const gyro = Math.hypot(Number(r.x) || 0, Number(r.y) || 0);
-    const forward = this.betaVel < -45 ? Math.max(-this.betaVel, gyro) : Math.max(0, -this.betaVel);
-
-    const rise = beta - this.grip.beta;
+    // Orientation and gyro packets can alternate at uneven intervals. Use
+    // signed pitch travel over a short window, so a duplicated frame, wrist
+    // twist or a single rotation-rate spike cannot set the power by itself.
+    const rise = wrapDeg(beta - this.grip.beta);
     this.rise = Math.max(0, rise);
-    this.history.push({ t, rise });
-    while (this.history.length && t - this.history[0].t > 400) this.history.shift();
+    const samples = this.history;
+    samples.push({ t, rise });
+    while (samples.length && t - samples[0].t > 400) samples.shift();
+    let start = samples.length - 1;
+    while (start > 0 && t - samples[start].t < 36) start--;
+    const span = t - samples[start].t;
+    const forward = span >= 25 && span <= 100
+      ? Math.max(0, wrapDeg(samples[start].rise - rise) * 1000 / span) : 0;
 
     // Aim: yaw away from the grip (turning the phone right is +), read only
     // while the phone is low enough for its yaw to be steady.
@@ -324,7 +323,11 @@ export class HoopsMotion {
 
     const base = { phase: this.state, meter: this.meter(), rise: this.rise, aim: clamp(aimNow / this.aimSpan, -1, 1) };
 
-    if (this.state === 'idle') return base;
+    if (this.state === 'idle') {
+      if (rise > -this.pickupDip) this.dipAt = null;
+      else this.dipAt ??= t;
+      return { ...base, grab: this.dipAt !== null && t - this.dipAt >= this.pickupMs };
+    }
 
     if (this.state === 'held') {
       if (!this.primed) {
@@ -342,6 +345,12 @@ export class HoopsMotion {
       return base;
     }
 
+    // Freeze the meter at the set point as the wrist rolls forward.
+    if (this.state === 'raising' || this.state === 'flicking') {
+      let height = this.flick?.set ?? this.rise;
+      for (const h of samples) if (t - h.t <= 65) height = Math.max(height, h.rise);
+      base.meter = clamp(height / meterMax(this), 0, 1);
+    }
     if (this.state === 'raising') {
       if (forward >= this.snapRate) {
         // The set point is the highest the phone got just before the flick:

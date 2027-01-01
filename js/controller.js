@@ -8,7 +8,8 @@ import { pulse as buzz, latency, soundToggle, soundOn } from './phone-feedback.j
  * the court and the hand — but the phone reports which hand holds it, so the
  * direction of the sweep can be read as a forehand or a backhand.
  */
-import { tiltFromSample } from '/AhadHashmani/shared/motion.js';
+import { RaceWheel, tiltFromSample } from '/AhadHashmani/shared/motion.js';
+import { meterMax, tapMeter } from '/AhadHashmani/shared/hoops-motion.js';
 import { MotionFront } from '/AhadHashmani/shared/gyro-fusion.js';
 import { drawAvatar, idlePose } from './avatar.js';
 import { ATHLETE_LOOKS } from '/AhadHashmani/shared/athlete-looks.js';
@@ -93,13 +94,17 @@ function updateInput(live) {
       : 'Drag in any direction. Slide up to attack or down to defend.';
     if (live) $('marker').style.removeProperty('top');
   }
-  if (mode === 'hoops') $('rail-note').textContent = live
-    ? 'Raise your phone, then flick when the meter turns green.'
-    : 'Hold Shoot, slide to aim, then lift your thumb.';
+  if (mode === 'hoops') {
+    $('swing').querySelector('b').textContent = live ? 'GRAB' : 'HOLD';
+    $('rail-note').textContent = live
+      ? 'Tap Grab or tip down. Lift, then flick forward in the green.'
+      : 'Hold to grab and raise. Slide to aim. Release in the green.';
+  }
   if (mode === 'lobby') $('rail-note').textContent = live ? 'Tilt to test your grip. Tap Center to reset.' : 'Drag the ball to test your controls.';
 }
 
 function stopSensors() {
+  wheel.reset();
   window.removeEventListener('deviceorientation', onOrientation, true);
   window.removeEventListener('deviceorientationabsolute', onOrientation, true);
   window.removeEventListener('devicemotion', onMotion, true);
@@ -112,6 +117,7 @@ function stopSensors() {
   updateInput(false);
 }
 let orientationSource = null;
+const wheel = new RaceWheel();
 let lastTilt = 0;
 let calOffset = Number(store.getItem('player-grip')) || 0;
 let profileCache = null;
@@ -357,8 +363,19 @@ socket.on('feedback', (msg) => {
   if (Number.isInteger(target) && target !== slot) return;
   if (msg.release) logPlay.record('release');
   else if (msg.type === 'hit') logPlay.record('hit');
-  if (mode === 'hoops' && msg.game === 'hoops' && msg.release) {
-    $('stroke').textContent = 'Your release · ' + msg.release;
+  if (mode === 'hoops' && msg.game === 'hoops') {
+    if (msg.type === 'gather') {
+      const [lo, hi] = msg.band;
+      const rail = $('rail').style;
+      rail.setProperty('--shot-zone', (84 - (lo + hi) * 34) + '%');
+      rail.setProperty('--shot-band', (hi - lo) * 68 + '%');
+      hoopsGrip = msg.grip ?? latest?.beta ?? 0;
+      $('stroke').textContent = sensorEvents ? 'Ball ready · lift and flick' : 'Release in the green';
+      buzz('tap');
+    } else if (msg.release) {
+      resetLift();
+      $('stroke').textContent = msg.release;
+    }
   }
   if (msg.type === 'death') {
     const byline = msg.multi >= 3
@@ -479,6 +496,7 @@ function flush() {
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
   if (!sensorEvents && dragTilt !== null) packet.gamma = dragTilt * 34;
   if (mode === 'hockey' && !sensorEvents && dragTilt !== null) packet.mallet = { aim: dragTilt, lean: malletLean };
+  if (mode === 'race') packet.steer = sensorEvents ? wheel.update(packet) : (dragTilt ?? 0);
   socket.emit('motion', packet);
 
   const r = motion?.r;
@@ -494,8 +512,11 @@ function flush() {
     ? tiltFromSample({ a: motion?.a, gamma: latest?.gamma })
     : dragTilt;
   const tilt = Math.max(-1, Math.min(1, raw - (sensorEvents ? calOffset : 0)));
-  lastTilt += (tilt - lastTilt) * 0.2;
+  lastTilt = packet.steer ?? (lastTilt + (tilt - lastTilt) * 0.2);
   if (driving()) $('marker').style.rotate = (sensorEvents ? lastTilt : dragTilt) * 28 + 'deg';
+  if (mode === 'hoops' && sensorEvents && hoopsGrip !== null && !hoopsHold) {
+    showLift((packet.beta - hoopsGrip) / meterMax());
+  }
   if (!hoopsHold && sensorEvents) $('marker').style.left = `${50 + lastTilt * 38}%`;
   if (mode === 'isles') {
     const dot = $('isle-dot');
@@ -611,19 +632,43 @@ function tap(el, fn) {
  * commands, never fake motion, so the motion reader is untouched.
  */
 let hoopsHold = null;
+let hoopsGrip = null;
+
+function showLift(value) {
+  $('rail').style.setProperty('--shot-lift', (84 - 68 * Math.max(0, Math.min(1, value))) + '%');
+}
+
+function resetLift() {
+  hoopsGrip = null;
+  if (hoopsHold) cancelAnimationFrame(hoopsHold.frame);
+  hoopsHold = null;
+  showLift(0);
+}
+
+function holdLift() {
+  if (!hoopsHold) return;
+  showLift(tapMeter(performance.now() - hoopsHold.at));
+  hoopsHold.frame = requestAnimationFrame(holdLift);
+}
 let hoopsMoveAt = 0;
 function hoopsAim(e) {
   const width = Math.max(120, $('swing')?.getBoundingClientRect().width || 240);
   return Math.max(-1, Math.min(1, (e.clientX - hoopsHold.x0) / (width * 0.4)));
 }
 $('swing')?.addEventListener('pointerdown', (e) => {
-  if (mode !== 'hoops') return;
-  hoopsHold = { x0: e.clientX };
+  if (mode !== 'hoops' || !e.isPrimary || hoopsHold) return;
+  if (sensorEvents) {
+    socket.emit('command', { type: 'hoops-grab', slot });
+    buzz('tap');
+    return;
+  }
+  hoopsHold = { x0: e.clientX, id: e.pointerId, at: performance.now() };
+  holdLift();
   $('swing').setPointerCapture?.(e.pointerId);
   socket.emit('command', { type: 'hoops-tap', phase: 'down', aim: 0, slot });
 });
 $('swing')?.addEventListener('pointermove', (e) => {
-  if (mode !== 'hoops' || !hoopsHold) return;
+  if (mode !== 'hoops' || hoopsHold?.id !== e.pointerId) return;
   const now = performance.now();
   if (now - hoopsMoveAt < 50) return;
   hoopsMoveAt = now;
@@ -632,9 +677,9 @@ $('swing')?.addEventListener('pointermove', (e) => {
 });
 for (const type of ['pointerup', 'pointercancel']) {
   $('swing')?.addEventListener(type, (e) => {
-    if (mode !== 'hoops' || !hoopsHold) return;
-    socket.emit('command', { type: 'hoops-tap', phase: 'up', aim: hoopsAim(e), slot });
-    hoopsHold = null;
+    if (mode !== 'hoops' || hoopsHold?.id !== e.pointerId) return;
+    socket.emit('command', { type: 'hoops-tap', phase: type === 'pointercancel' ? 'cancel' : 'up', aim: hoopsAim(e), slot });
+    resetLift();
     $('marker').style.left = `${50 + lastTilt * 38}%`;
     buzz('tap');
   });
@@ -648,7 +693,7 @@ function paintHand() {
   $('stroke').textContent = mode === 'isles'
     ? `${which} hand · swing to flap`
     : mode === 'hoops'
-      ? 'hold SHOOT · slide to aim · let go'
+      ? (sensorEvents ? 'grab · lift · flick' : 'hold · aim · release')
       : mode === 'golf'
         ? `${which} hand · swing to hit when you are up`
         : mode === 'hockey'
@@ -678,6 +723,8 @@ function paintAction() {
 
 function setMode(next) {
   if (next !== mode) {
+    if (mode === 'hoops') resetLift();
+    wheel.reset();
     cancelSteer?.();
     $('use').textContent = next === 'flight' ? 'NO ITEM' : 'USE';
     $('use').classList.remove('armed');
@@ -720,10 +767,8 @@ function setMode(next) {
   // tilt-only, so its pad goes away and only pause/reset remain.
   if (pad) pad.hidden = isles || lobby || hockey;
   if ($('swing')) $('swing').hidden = hockey;
-  // In Paper Hoops the big button is the no-sensor fallback: hold to raise,
-  // slide to aim, let go to shoot. Motion stays the main controller.
   const swingLabel = $('swing')?.querySelector('b');
-  if (swingLabel) swingLabel.textContent = hoops ? 'HOLD · SHOOT' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
+  if (swingLabel) swingLabel.textContent = hoops ? 'GRAB' : ['race', 'flight'].includes(mode) ? 'BOOST' : 'SWING';
   if ($('chip')) $('chip').hidden = hockey;
   if ($('use')) $('use').hidden = mode !== 'tennis' && mode !== 'flight';
   if ($('enable-buttons')) $('enable-buttons').hidden = false;
@@ -750,7 +795,7 @@ function setMode(next) {
   }
   if ($('gate-copy')) {
     $('gate-copy').textContent = hoops
-      ? 'Hold still to calibrate your grip. The rack hands you each ball: raise the phone, then flick your wrist forward when the meter is green. Point the phone left or right to aim.'
+      ? 'Hold still to calibrate. Tap Grab, lift the phone, then flick forward in the green.'
       : golf
         ? 'Tilt the phone to aim the white line. Swing to putt; the harder the swing, the longer the roll. B changes the paperclip club.'
         : hockey
@@ -845,26 +890,12 @@ tap($('hand'), () => {
 
 /* ── locker ─────────────────────────────────────────────────────────────── */
 
-function paintMini(avatar, time) {
-  const canvas = $('mini');
-  const ctx = canvas.getContext('2d');
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(40, rect.width || 92);
-  const h = Math.max(40, rect.height || 112);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let portrait;
+let loadingPortrait;
 
-  // 2.35 m of headroom for a 1.7 m figure plus the raised racket.
-  const px = h / 2.35;
-  const pose = idlePose(time, { racket: mode === 'tennis' });
-  ctx.save();
-  ctx.translate(w / 2, h * 0.95);
-  ctx.scale(px, -px);
-  drawAvatar(ctx, avatar, pose, px, false);
-  ctx.restore();
+function paintMini(avatar, time) {
+  paintLookThumb($('mini'), avatar, time);
 }
 
 async function loadProfile() {
@@ -896,7 +927,7 @@ function renderLocker(profile) {
     stats.innerHTML = '';
     $('auth-form').hidden = mode === 'isles';
     $('career-open').hidden = false;
-    paintMini({ species: guest.species, palette: 0 }, performance.now() / 1000);
+    paintMini(guest, performance.now() / 1000);
     return;
   }
   const o = profile.overall || { played: 0, wins: 0, losses: 0 };
@@ -926,26 +957,47 @@ function renderLooks(p) {
       <canvas width="60" height="58" data-look-preview="${l.id}" aria-hidden="true"></canvas>
       <span>${l.label}</span>
     </button>`).join('');
-  for (const canvas of picker.querySelectorAll('[data-look-preview]')) {
-    paintLookThumb(canvas, { ...p.avatar, handle: p.handle, look: canvas.dataset.lookPreview, species: canvas.dataset.lookPreview });
-  }
 }
 
-function paintLookThumb(canvas, avatar) {
+function paintLookThumb(canvas, avatar, time) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  loadingPortrait ??= import('./phone-friends.js').then(({ createPortrait }) => {
+    portrait = createPortrait();
+  }).catch(() => { /* Keep the 2D portrait on unsupported devices. */ });
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = canvas.clientWidth || 50;
-  const h = canvas.clientHeight || 45;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
+  const width = Math.round(w * dpr), height = Math.round(h * dpr);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const s = Math.min(w / 1.8, h / 2.1);
-  ctx.save();
+  if (portrait?.(ctx, w, h, avatar, time)) return true;
+  const scale = Math.min(w / 1.8, h / 2.1);
   ctx.translate(w / 2, h - 2);
-  ctx.scale(s, -s);
-  drawAvatar(ctx, avatar, idlePose(0.8, { yaw: 0.18 }), s, false);
-  ctx.restore();
+  ctx.scale(scale, -scale);
+  drawAvatar(ctx, avatar, idlePose(time, { yaw: 0.18 }), scale, false);
+}
+
+function animatePortraits() {
+  if (document.hidden) return;
+  const t = reducedMotion.matches ? 0.8 : performance.now() / 1000;
+  if (setup.open) {
+    if (!$('identity').hidden) paintLookThumb($('friend-preview'), { species: $('friend').value }, t);
+  } else if (!$('career').hidden) {
+    for (const canvas of $('look-picker').querySelectorAll('[data-look-preview]')) {
+      const active = canvas.closest('.sel');
+      if (!active && canvas.dataset.painted) continue;
+      const look = canvas.dataset.lookPreview;
+      if (paintLookThumb(canvas, { ...profileCache?.avatar, look, species: look }, active ? t : 0.8)) {
+        canvas.dataset.painted = '1';
+      }
+    }
+  } else if (!$('play').hidden && mode === 'lobby') {
+    paintMini(profileCache?.avatar || guest, t);
+  }
 }
 
 function renderCareer(profile) {
@@ -1161,6 +1213,7 @@ if (!window.isSecureContext) {
  * fighting their own posture for three rounds.
  */
 function calibrate() {
+  wheel.reset();
   front.orient.calibrate(); // "I'm facing the screen": works however the phone is held
   calOffset = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
   store.setItem('player-grip', String(calOffset));
@@ -1240,13 +1293,7 @@ rotatePun($('pun'), 'phone', 11000);
 
 loadProfile().then((profile) => {
   renderLocker(profile);
-  setInterval(() => {
-    if ($('play').hidden) return;
-    const avatar = profileCache?.avatar
-      ? { ...profileCache.avatar, handle: profileCache.handle }
-      : { species: 'crane', palette: 0 };
-    paintMini(avatar, performance.now() / 1000);
-  }, 1000 / 12);
+  setInterval(animatePortraits, 1000 / 15);
 });
 
 document.addEventListener('touchmove', (e) => {
@@ -1347,7 +1394,6 @@ if (room && store.getItem(joined) === room) {
   $('friend').value = guest.species;
   $('dominant').value = hand;
   setup.showModal();
-  const preview = () => paintLookThumb($('friend-preview'), { ...guest, species: $('friend').value, look: $('friend').value });
-  $('friend').onchange = preview;
-  preview();
+  $('friend').onchange = animatePortraits;
+  animatePortraits();
 }
