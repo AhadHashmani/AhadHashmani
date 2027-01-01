@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tiltFromSample, SwingDetector, MotionReader, strokeFromSwing, kindFromSwing,
+  RaceWheel, tiltFromSample, SwingDetector, MotionReader, strokeFromSwing, kindFromSwing,
 } from '../shared/motion.js';
 
 test('gravity decides the lean, so no calibration is needed', () => {
@@ -174,4 +174,22 @@ test('portrait steering stays centered and symmetric with either gravity convent
 
 test('linear acceleration alone cannot steer against the orientation reading', () => {
   assert.ok(tiltFromSample({ a: { x: -6, y: -7 }, hasGravity: false, gamma: 20 }) > 0.5);
+});
+
+test('race steering absorbs resting tremor, holds deliberate turns and recentres on reconnect', () => {
+  for (const hz of [30, 60, 120]) {
+    const wheel = new RaceWheel();
+    let t = 0;
+    const at = gamma => wheel.update({ t: t += 1000 / hz, gamma });
+    assert.equal(at(6), 0);
+    for (let i = 0; i < hz; i++) assert.equal(at(6 + 2 * Math.sin(i)), 0);
+    for (let i = 0; i < hz * 5; i++) at(17);
+    assert.ok(Math.abs(at(17) - 8.5 / 19.5) < 0.01);
+    for (let i = 0; i < hz / 4; i++) at(-20);
+    assert.ok(at(-20) < -0.98);
+    t += 600;
+    assert.equal(at(20), 0);
+    wheel.reset();
+    assert.equal(at(-20), 0);
+  }
 });

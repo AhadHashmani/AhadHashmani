@@ -331,3 +331,39 @@ export class MotionReader {
     this.smoother.reset();
   }
 }
+
+// Grand Prix uses the neutral grip and small-angle drift correction approach
+// from WiiPhone's wheel-steering.js, adapted for a portrait controller.
+// The screen receives the same steering value the phone marker displays.
+export class RaceWheel {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.center = null;
+    this.last = 0;
+    this.steer = 0;
+  }
+
+  update(sample) {
+    const { a, gamma, t } = sample;
+    // Gravity on the screen plane becomes unstable when the phone is flat.
+    // Blend into gamma there instead of snapping to full lock at a threshold.
+    const upright = a && sample.hasGravity !== false ? clamp((Math.abs(a.y) - 3) / 4, 0, 1) : 0;
+    const roll = tiltFromSample(sample) * 34;
+    const bank = Number.isFinite(gamma) ? gamma + upright * (roll - gamma) : roll;
+    if (this.center === null || t - this.last > 450) {
+      this.center = bank;
+      this.steer = 0;
+    }
+    const dt = clamp(t - this.last, 0, 100);
+    this.last = t;
+    const offset = bank - this.center;
+    if (Math.abs(offset) < 4.5) this.center += offset * (1 - Math.exp(-dt / 4200));
+    const target = Math.sign(offset) * clamp((Math.abs(offset) - 2.5) / (22 - 2.5), 0, 1);
+    this.steer += (target - this.steer) * (1 - Math.exp(-dt / 42));
+    if (!target && Math.abs(this.steer) < 0.01) this.steer = 0;
+    return this.steer;
+  }
+}

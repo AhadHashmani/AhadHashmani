@@ -127,6 +127,7 @@ export class RaceGame {
     // One damped paper hinge per seat: the body rolls after the steering input
     // instead of snapping to it, which is what makes the karts feel like card.
     this.bodyHinges = new Map();
+    this.reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.lastPacket = new Map();
     this.keys = { left: false, right: false, drift: false };
     this.mouseTilt = 0;
@@ -264,7 +265,7 @@ export class RaceGame {
       const now = performance.now();
       this.lastPacket.set(slot, now);
       const { tilt, swing } = reader.update(sample, now);
-      this.tilts.set(slot, tilt);
+      this.tilts.set(slot, Number.isFinite(sample.steer) ? clamp(sample.steer, -1, 1) : tilt);
       if (swing) this.boost(slot);
     };
     this.onCommand = (cmd) => {
@@ -311,8 +312,9 @@ export class RaceGame {
     if (!racer.human) return this.run.input.get(racer.slot)?.steer ?? 0;
     if (racer.slot === 0 && this.keys.left) return -1;
     if (racer.slot === 0 && this.keys.right) return 1;
-    const live = performance.now() - (this.lastPacket.get(racer.slot) || 0) < 900;
-    if (live) return this.tilts.get(racer.slot) ?? 0;
+    // A lost packet stream should coast back to centre, never hold a turn.
+    const age = performance.now() - (this.lastPacket.get(racer.slot) ?? -Infinity);
+    if (age < 450) return (this.tilts.get(racer.slot) ?? 0) * clamp((450 - age) / 250, 0, 1);
     // A lone screen still races: the mouse is a steering wheel.
     if (racer.slot === 0 && this.useMouse) return this.mouseTilt;
     return 0;
@@ -1111,7 +1113,9 @@ export class RaceGame {
   updateBodyHinges(dt) {
     for (const racer of this.run.racers) {
       const key = racer?.slot ?? racer?.name ?? 'seat';
-      this.bodyHingeFor(key).step(racer.steer ?? 0, dt);
+      // Human steering lives in the run's input map, not on the racer.
+      const steer = racer.human ? this.run.input.get(racer.slot)?.steer : racer.steer;
+      this.bodyHingeFor(key).step(steer ?? 0, dt);
     }
   }
 
@@ -1201,22 +1205,25 @@ export class RaceGame {
     ctx.translate(rect.x, rect.y);
 
     const frame = this.frame(racer, rect.w, rect.h);
-    // A speed camera: the view breathes out a few percent at top speed and a
-    // little more under a boost. The HUD is drawn after the zoom is released,
-    // so the numbers stay the same size while the world stretches.
-    const boosting = this.run.t - racer.boostAt < 0.9 || this.run.t < racer.gateUntil;
-    const zoom = 1 + clamp((racer.v - 20) / 520, 0, 0.05) + (boosting ? 0.012 : 0);
+    // Roll the scenery around the vanishing point, keeping the HUD level.
+    // Scale by the exact overscan needed for each split screen's aspect ratio.
+    const hinge = this.bodyHingeFor(racer.slot).angle;
+    const burst = Math.max((racer.boostAt ?? -99) + .9, racer.gateUntil ?? 0, racer.jetUntil ?? 0) - this.run.t;
+    frame.turbo = clamp(burst * 3, 0, 1);
+    const aspect = Math.max(rect.w / rect.h, rect.h / rect.w);
+    const bank = this.reducedMotion?.matches ? 0 : -hinge * .058 / aspect;
+    const zoom = 1 + Math.abs(Math.sin(bank)) * aspect + clamp((racer.v - 20) / 520, 0, 0.05);
     ctx.save();
-    if (zoom > 1.0005) {
-      ctx.translate(rect.w / 2, rect.h * 0.56);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-rect.w / 2, -rect.h * 0.56);
-    }
+    ctx.translate(rect.w / 2, rect.h / 2);
+    ctx.rotate(bank);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-rect.w / 2, -rect.h / 2);
     frame.lit = this.regatta?.draw(ctx,rect.w,rect.h,this.time,racer.s,
       frame.leg.id==='air',frame.samples[15].k);
     if (!frame.lit) this.drawSky(frame, racer);
     else this.drawSkyLife(frame);
     this.drawTrack(frame);
+    this.drawCourseTape(frame);
     this.drawJumpRamps(frame);
     this.drawFences(frame);
     this.drawItemBoxes(frame);
@@ -1225,7 +1232,7 @@ export class RaceGame {
     this.drawOwnVehicle(frame, racer);
     ctx.restore();
     ctx.drawImage(this.vignette(rect.w, rect.h), 0, 0, rect.w, rect.h);
-    if (!hideHud) this.drawViewHud(racer, rect.w, rect.h, index);
+    if (!hideHud) this.drawViewHud(racer, rect.w, rect.h, index, frame.turbo > 0);
 
     if (this.legFlash > 0) {
       ctx.save();
@@ -2224,6 +2231,32 @@ export class RaceGame {
         [near.x + dNear, near.y], [near.x - dNear, near.y],
       ], 'rgba(255,255,255,0.5)', null);
     }
+  }
+
+  // Strips of race tape mark the course even when the next hoop is around
+  // a bend. Anchor each colour change to a world distance to avoid flicker.
+  drawCourseTape(frame) {
+    const { ctx, camS } = frame;
+    const step = 6;
+    const last = Math.floor((camS + 104) / step) * step;
+    let far = this.projectS(frame, last + step);
+    ctx.save();
+    for (let s = last; s > camS - step; s -= step) {
+      const near = this.projectS(frame, Math.max(s, camS + 2));
+      if (!near || !far || near.d >= far.d) break;
+      ctx.globalAlpha = clamp((102 - near.d) / 65, 0, .94);
+      for (const side of [-1, 1]) {
+        const x = near.x + side * near.hw, u = far.x + side * far.hw;
+        if (Math.min(x, u) > frame.w + 40 || Math.max(x, u) < -40) continue;
+        const y = near.y, v = far.y;
+        const r = near.scale * .29, q = far.scale * .29;
+        folded(ctx, [[u,v],[u+q*side,v],[x+r*side,y],[x,y]],
+          s % (2 * step) ? this.track.edge : PAPER, null);
+        folded(ctx, [[u,v],[x,y],[x,y+.42*r],[u,v+.42*q]], '#192c52ac', null);
+      }
+      far = near;
+    }
+    ctx.restore();
   }
 
   /* ── scenery ───────────────────────────────────────────────────────────── */
@@ -3281,7 +3314,7 @@ export class RaceGame {
     const steer = this.steerOf(racer);
     const bob = Math.sin(this.time * 6 + racer.bobPhase) * size * 0.025;
     const air = racer.y || 0;
-    const x = w / 2 + steer * size * 0.16;
+    const x = w / 2 + this.bodyHingeFor(racer.slot).angle * size * 0.16;
     const y = h * 0.82 + bob - air * size * 1.02;
     const fold = this.folds.get(racer.slot);
 
@@ -3298,21 +3331,22 @@ export class RaceGame {
       ctx.restore();
     }
 
-    // Speed streaks at the edges of the view, never over the vehicle.
-    if (racer.v > 24) {
+    // Tapered streaks rush outward from the course ahead under turbo.
+    const turbo = frame.turbo;
+    if ((racer.v > 24 || turbo) && !this.reducedMotion?.matches) {
       ctx.save();
-      ctx.globalAlpha = clamp((racer.v - 24) / 55, 0, 0.3);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      for (let i = 0; i < 10; i += 1) {
+      const origin = frame.samples[15].x;
+      const count = turbo ? 28 : 10;
+      for (let i = 0; i < count; i++) {
         const side = i % 2 ? 1 : -1;
-        const t = ((this.time * 1.4 + i * 0.13) % 1);
-        const yy = h * (0.2 + t * 0.6);
-        const xx = w / 2 + side * (w * (0.18 + t * 0.28) + Math.sin(i * 3.1) * w * 0.05);
-        ctx.beginPath();
-        ctx.moveTo(xx, yy);
-        ctx.lineTo(xx + side * (12 + t * 26), yy + 26 + t * 30);
-        ctx.stroke();
+        const t = (this.time * (i < 10 ? 1.6 : 3.6) + i * .373) % 1;
+        const xx = w / 2 + side * w * (.27 + .27 * t);
+        const yy = h * (.5 + Math.sin(i*5.8) * (.19 + .32*t));
+        const len = .09 + turbo * .27;
+        const thickness = h * (.002 + turbo * .004);
+        ctx.globalAlpha = Math.sin(t * Math.PI) * (i < 10 ? clamp((racer.v - 24) / 50, 0, .5) : turbo*.65);
+        folded(ctx, [[xx,yy-thickness],[lerp(xx,origin,len),lerp(yy,frame.horizon,len)],[xx,yy+thickness]],
+          turbo && i%3 === 0 ? '#63fff6' : PAPER, null);
       }
       ctx.restore();
     }
@@ -3345,25 +3379,26 @@ export class RaceGame {
         steer,
         fold,
         drift: racer.drift,
-        boosting: this.run.t - racer.boostAt < 0.9 || this.run.t < racer.gateUntil,
+        boosting: turbo > 0,
         number: racer.slot + 1,
       });
     }
 
-    if (racer.drift > 0.45) {
-      const tier = racer.driftTier || driftTierOf(racer.drift);
-      const spark = tier >= 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : '#ffd27a';
-      const count = 4 + tier * 2;
-      for (let i = 0; i < count; i += 1) {
-        const side = i % 2 ? 1 : -1;
-        ctx.save();
-        ctx.globalAlpha = 0.35 + Math.random() * 0.4;
-        ctx.fillStyle = spark;
-        ctx.beginPath();
-        ctx.arc(w / 2 + side * size * 0.55 + (Math.random() - 0.5) * 8, h * 0.88 + Math.random() * 10, 1 + Math.random() * (2.6 + tier * 0.7), 0, TAU);
-        ctx.fill();
-        ctx.restore();
+    const charge = driftTierOf(racer.drift);
+    if (charge && !fold) {
+      const spark = charge === 3 ? '#ff9de2' : charge === 2 ? '#7fc8ff' : GOLD;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 6 + charge * 4; i++) {
+        const side = i%2 ? 1 : -1;
+        const t = (this.time * 3 + i * .382) % 1;
+        const px = x + size * (side * (.43 + t * .42) - steer * t * .25);
+        const py = y + size * (.19 + .43*t - Math.sin(t*Math.PI) * .29 * Math.cos(i*3.7));
+        const r = size * (.02 + .012*charge) * (1-t);
+        ctx.globalAlpha = 1 - t;
+        folded(ctx, [[px-r,py],[px,py-r*2],[px+r,py],[px,py+r]],spark,null);
       }
+      ctx.restore();
     }
 
     if (this.run.t < racer.flameUntil) {
@@ -3679,7 +3714,7 @@ export class RaceGame {
     ctx.save();
     ctx.scale(size / 100, size / 100);
     if (leg === 'road') this.drawKart(pal, { steer, drift, boosting, number });
-    else this.drawPaperCraft(pal, hull, steer, own, boosting);
+    else this.drawPaperCraft(pal, hull, steer, own, boosting, number);
     ctx.restore();
 
     if (own && boosting) {
@@ -3835,7 +3870,7 @@ export class RaceGame {
 
   /** Rear view of one sheet. The tips sweep in and the centre crease
    * becomes the sail. Both faces stay visible throughout the transition. */
-  drawPaperCraft(pal, hull, steer, own, boosting) {
+  drawPaperCraft(pal, hull, steer, own, boosting, number) {
     const { ctx } = this;
     const { accent, paper } = pal;
     const peak = Math.sin(Math.PI * hull);
@@ -3881,10 +3916,29 @@ export class RaceGame {
       folded(ctx, [root,corner,wing,[tip*.72,edge-4]], accent, INK, 1.2);
       folded(ctx, [root,corner,[tip*.72,edge-4]], '#21264233', null);
       folded(ctx, [wing,[tip-3,edge-17*(1-hull)],[tip-18,edge-10]], accent, INK, 1.4);
+      // A two-colour wing stripe folds into the hull along the same crease.
+      const stripe = (t) => [tip*t, lerp(nose, edge, t)];
+      const fade = 1-hull;
+      folded(ctx, [stripe(.26),stripe(.48),[tip*.53,edge-5], [tip*.38,edge-10]],accent,null);
+      folded(ctx, [stripe(.50),stripe(.56),[tip*.6,edge-3],[tip*.55,edge-5]],INK,null);
       folded(ctx, [[0,nose],[seam,stern],[0,43]], side < 0 ? pal.shade : paper, INK, 1.4);
+      if (own && side === 1 && fade > .1) {
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(27*fade, -5, 9*fade, 0, TAU);
+        ctx.fill();
+        ctx.save();
+        ctx.translate(27*fade, -5);
+        ctx.scale(fade, fade);
+        label(ctx, String(number).padStart(2,'0'), 0, 4, 10, PAPER, 'center');
+        ctx.restore();
+      }
       if (sail > 0) {
         const top = [-steer * side * 9 * sail, 13 - 71 * sail];
         folded(ctx, [top,[side * -steer * 3,16],[34*sail,20]], side < 0 ? paper : accent, INK, 1.7);
+        folded(ctx, [[top[0]*.6,top[1]+31*sail],[13*sail+top[0]*.6,top[1]+31*sail],
+          [17*sail+top[0]*.5,top[1]+40*sail],[top[0]*.5,top[1]+40*sail]],
+          side === 1 ? PAPER : accent, null);
         if (side === 1) {
           folded(ctx, [top,[top[0],top[1]-15*sail],[top[0]+18*sail,top[1]-9*sail]], GOLD, INK, 1.2);
         }
@@ -4068,7 +4122,7 @@ export class RaceGame {
     ctx.restore();
   }
 
-  drawViewHud(racer, w, h, index) {
+  drawViewHud(racer, w, h, index, turbo) {
     const { ctx } = this;
     const table = this.run.standings();
     const mine = table.find((r) => r.slot === racer.slot);
@@ -4093,21 +4147,19 @@ export class RaceGame {
 
     // Position.
     const placeText = `${place}${['st', 'nd', 'rd', 'th'][Math.min(3, place - 1)]}`;
-    const pw = size * 2.4;
-    const ph = size * 2.2;
-    panel(ctx, pad, pad, pw, ph, { fill: place === 1 ? GOLD : 'rgba(35,39,51,0.85)', radius: size * 0.5, stroke: null, shadow: 0 });
-    label(ctx, placeText, pad + pw / 2, pad + size * 1.65, size * 1.5, place === 1 ? INK : PAPER, 'center');
-
-    // Lap and surface progress.
-    const lapX = pad + pw + size * 0.6;
-    label(ctx, `LAP ${Math.min(this.run.laps, racer.lap)}/${this.run.laps}`, lapX, pad + size * 0.95, size * 0.82, PAPER, 'left');
-    const stripW = Math.min(w * 0.34, size * 9);
-    const stripY = pad + size * 1.32;
-    // A dark chip behind the legs: grey-on-sky was unreadable on the
-    // cloud leg, and this is the one HUD element that says what you are driving.
-    panel(ctx, lapX - size * 0.35, stripY - size * 0.28, stripW + size * 0.7, size * 1.55, {
-      fill: 'rgba(20,22,28,0.5)', radius: size * 0.32, stroke: null, shadow: 0,
+    const pw = size * 2.85;
+    const lapX = pad + pw + size * .4;
+    const stripW = size * 7.2;
+    const stripY = pad + size * 1.38;
+    const tileW = stripW + pw + size * .8;
+    panel(ctx, pad, pad, tileW, size * 3.92, {
+      fill: '#16233ce8', radius: size * .5, stroke: null, shadow: 0,
     });
+    panel(ctx, pad, pad, pw, size * 2.85, {
+      fill: place === 1 ? GOLD : '#354b6e', radius: size * .5, stroke: null, shadow: 0,
+    });
+    label(ctx, placeText, pad + pw / 2, pad + size * 1.94, size * 1.46, place === 1 ? INK : PAPER, 'center');
+    label(ctx, `LAP ${Math.min(this.run.laps, racer.lap)}/${this.run.laps}`, lapX, pad + size, size * .82, PAPER);
     const segW = (stripW - size * 0.25 * (LEGS.length - 1)) / LEGS.length;
     for (let i = 0; i < LEGS.length; i += 1) {
       const x = lapX + i * (segW + size * 0.25);
@@ -4124,16 +4176,14 @@ export class RaceGame {
         ctx.roundRect(x, stripY, Math.max(2, segW * prog), Math.max(3, size * 0.34), size * 0.17);
         ctx.fill();
       }
-      if (!compact) {
-        label(ctx, LEGS[i].tag, x + segW / 2, stripY + size * 1.05, Math.max(5, size * 0.5), active ? PAPER : 'rgba(248,242,226,0.5)', 'center', 700);
-      }
+      label(ctx, LEGS[i].tag, x + segW / 2, stripY + size * 1.24, Math.max(6, size * .68), active ? PAPER : '#b0bece', 'center', 700);
     }
 
     // Three sheets of health, drawn as little folded hearts.
     const hp = Math.max(0, Math.min(RACE.maxHp, Number(racer.hp ?? mine?.hp ?? RACE.maxHp)));
-    const heartSize = Math.max(7, size * 0.72);
+    const heartSize = size * .9;
     for (let i = 0; i < RACE.maxHp; i += 1) {
-      label(ctx, '♥', lapX + i * heartSize * 1.2, stripY + size * 2.05, heartSize, i < hp ? '#ffd27a' : 'rgba(248,242,226,0.28)', 'left');
+      label(ctx, '♥', lapX + stripW - (RACE.maxHp-i) * heartSize * 1.13, pad + size, heartSize, i < hp ? '#ffd27a' : 'rgba(248,242,226,0.28)', 'left');
     }
 
     // Item slot: a drawn icon, a spin while the slot rolls, and a pop on reveal.
@@ -4177,26 +4227,30 @@ export class RaceGame {
     ctx.restore();
     label(ctx, rolling ? 'ROLLING' : shown ? ITEM_SHORT[shown] : 'ITEM', ix + iw / 2, iy + ih * 0.88, Math.max(5, size * 0.42), shown ? INK : 'rgba(248,242,226,0.45)', 'center', 700);
 
-    // Speed + drift.
-    label(ctx, `${Math.round(racer.v * 3.6)}`, w - pad, h - pad - size * 0.6, size * 2.1, PAPER, 'right');
-    label(ctx, 'KM/H', w - pad, h - pad, Math.max(5, size * 0.62), 'rgba(248,242,226,0.7)', 'right', 700);
-    if (racer.drift > 0.02) {
-      const dw = size * 4;
-      const dx = w - pad - dw;
-      const dy = h - pad - size * 3.1;
-      ctx.fillStyle = 'rgba(20,22,28,0.5)';
-      ctx.beginPath();
-      ctx.roundRect(dx, dy, dw, Math.max(3, size * 0.3), size * 0.15);
-      ctx.fill();
-      const bh = Math.max(3, size * 0.3);
-      const tier = driftTierOf(racer.drift);
-      ctx.fillStyle = tier >= 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : GOLD;
-      ctx.beginPath();
-      ctx.roundRect(dx, dy, Math.max(2, dw * racer.drift), bh, size * 0.15);
-      ctx.fill();
-      // Tier marks: the bar is a charge meter, not a decoration.
-      ctx.fillStyle = 'rgba(20,22,28,0.55)';
-      for (const mark of DRIFT_TIERS) ctx.fillRect(dx + dw * mark - 1, dy - 1, 2, bh + 2);
+    // Speed, boost and the three actual charge thresholds share one dial.
+    const dw = size * 4.45, dx = w - pad - dw;
+    const dy = h - pad - size * 3.45;
+    const tier = driftTierOf(racer.drift);
+    const color = turbo ? '#69ffed' : tier === 3 ? '#ff9de2' : tier === 2 ? '#7fc8ff' : GOLD;
+    panel(ctx, dx, dy, dw, size * 3.45, {
+      fill:'#16233ce8', radius:size*.52, stroke:turbo || tier ? color : null, shadow:0,
+    });
+    const center = dx + dw/2;
+    label(ctx, String(Math.round(racer.v * 3.6)), center, dy + size * 1.72, size * 1.88, turbo ? color : PAPER, 'center');
+    const status = turbo ? 'TURBO' : tier ? 'DRIFT ' + tier : 'KM/H';
+    label(ctx, status, center, dy + size * 2.43, size * .69, tier || turbo ? color : PAPER, 'center');
+    const charge = racer.drift > .02;
+    const limits = charge ? [...DRIFT_TIERS,1] : [.2,.4,.6,.8,1];
+    let start = 0;
+    for (const end of limits) {
+      const sx = dx + size*.35 + start * (dw - size*.7);
+      const length = (end-start) * (dw - size*.7) - 2;
+      const fill = clamp(((charge ? racer.drift : racer.v/58) - start) / (end-start),0,1);
+      ctx.fillStyle = '#51647b';
+      ctx.fillRect(sx, dy + size*2.77, length, size*.27);
+      ctx.fillStyle = color;
+      ctx.fillRect(sx, dy + size*2.77, length*fill, size*.27);
+      start = end;
     }
 
     // Minimap.
@@ -4234,39 +4288,16 @@ export class RaceGame {
     if (this.run.t < racer.burnUntil) {
       label(ctx, 'BURNING', w / 2, h * 0.66, size * 0.9, ACCENT, 'center');
     }
-    // Name and clock sit on their own dark plate: the sky behind them is cream
-    // on one circuit and lavender on another, and cream text on cream sky is
-    // not a HUD.
-    const showName = this.run.racers.length > 1 && !compact;
-    const nameSize = Math.max(5, size * 0.52);
-    const clockSize = Math.max(6, size * 0.58);
-    const clockY = pad + ph + size * (showName ? 1.7 : 1.05);
     const lapT = Math.max(0, this.run.t - (racer.lapAt || 0));
     const mm = Math.floor(lapT / 60);
     const ss = (lapT % 60).toFixed(1).padStart(4, '0');
-    const lapText = `LAP ${mm}:${ss}`;
-    ctx.save();
-    ctx.font = `700 ${clockSize}px ${FONT}`;
-    const clockW = ctx.measureText(lapText).width;
-    ctx.font = `700 ${nameSize}px ${FONT}`;
-    const nameW = showName ? ctx.measureText(racer.name.toUpperCase()).width : 0;
-    ctx.restore();
-    // In a 216 px four-up cell the plate is wider than the space beside the
-    // badge, so a compact view anchors it to the edge instead of centring it
-    // and clipping the L off-screen.
-    const plateW = Math.min(Math.max(clockW, nameW) + 14, w - pad * 2);
-    const plateX = compact ? pad : pad + pw / 2 - plateW / 2;
-    const plateTop = pad + ph + size * 0.24;
-    panel(ctx, plateX, plateTop, plateW, clockY + clockSize * 0.32 - plateTop, {
-      fill: 'rgba(20,22,28,0.5)', radius: 4, stroke: null, shadow: 0,
-    });
-    const textX = compact ? plateX + plateW / 2 : pad + pw / 2;
-    if (showName) {
-      label(ctx, racer.name.toUpperCase(), textX, pad + ph + size * 0.9, nameSize, PAPER, 'center', 700);
-    }
-    if (this.run.state !== 'countdown') {
-      label(ctx, lapText, textX, clockY, clockSize, 'rgba(248,242,226,0.9)', 'center', 700);
-    }
+    const bottom = pad + size * 3.6;
+    const who = compact ? `P${index + 1}` : racer.name.toUpperCase();
+    ctx.fillStyle = PAPER;
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${size * .73}px ${FONT}`;
+    ctx.fillText(who, pad + size * .4, bottom, tileW * .51);
+    label(ctx, `${mm}:${ss}`, pad + tileW - size * .4, bottom, size * .73, PAPER, 'right');
     ctx.restore();
   }
 

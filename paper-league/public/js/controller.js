@@ -8,7 +8,7 @@ import { pulse as buzz, latency, soundToggle, soundOn } from './phone-feedback.j
  * the court and the hand — but the phone reports which hand holds it, so the
  * direction of the sweep can be read as a forehand or a backhand.
  */
-import { tiltFromSample } from '/shared/motion.js';
+import { RaceWheel, tiltFromSample } from '/shared/motion.js';
 import { meterMax, tapMeter } from '/shared/hoops-motion.js';
 import { MotionFront } from '/shared/gyro-fusion.js';
 import { drawAvatar, idlePose } from './avatar.js';
@@ -104,6 +104,7 @@ function updateInput(live) {
 }
 
 function stopSensors() {
+  wheel.reset();
   window.removeEventListener('deviceorientation', onOrientation, true);
   window.removeEventListener('deviceorientationabsolute', onOrientation, true);
   window.removeEventListener('devicemotion', onMotion, true);
@@ -116,6 +117,7 @@ function stopSensors() {
   updateInput(false);
 }
 let orientationSource = null;
+const wheel = new RaceWheel();
 let lastTilt = 0;
 let calOffset = Number(store.getItem('player-grip')) || 0;
 let profileCache = null;
@@ -494,6 +496,7 @@ function flush() {
   // rail doubles as a touch pad, which is how the pocket-gyro fallback works.
   if (!sensorEvents && dragTilt !== null) packet.gamma = dragTilt * 34;
   if (mode === 'hockey' && !sensorEvents && dragTilt !== null) packet.mallet = { aim: dragTilt, lean: malletLean };
+  if (mode === 'race') packet.steer = sensorEvents ? wheel.update(packet) : (dragTilt ?? 0);
   socket.emit('motion', packet);
 
   const r = motion?.r;
@@ -509,7 +512,7 @@ function flush() {
     ? tiltFromSample({ a: motion?.a, gamma: latest?.gamma })
     : dragTilt;
   const tilt = Math.max(-1, Math.min(1, raw - (sensorEvents ? calOffset : 0)));
-  lastTilt += (tilt - lastTilt) * 0.2;
+  lastTilt = packet.steer ?? (lastTilt + (tilt - lastTilt) * 0.2);
   if (driving()) $('marker').style.rotate = (sensorEvents ? lastTilt : dragTilt) * 28 + 'deg';
   if (mode === 'hoops' && sensorEvents && hoopsGrip !== null && !hoopsHold) {
     showLift((packet.beta - hoopsGrip) / meterMax());
@@ -721,6 +724,7 @@ function paintAction() {
 function setMode(next) {
   if (next !== mode) {
     if (mode === 'hoops') resetLift();
+    wheel.reset();
     cancelSteer?.();
     $('use').textContent = next === 'flight' ? 'NO ITEM' : 'USE';
     $('use').classList.remove('armed');
@@ -1209,6 +1213,7 @@ if (!window.isSecureContext) {
  * fighting their own posture for three rounds.
  */
 function calibrate() {
+  wheel.reset();
   front.orient.calibrate(); // "I'm facing the screen": works however the phone is held
   calOffset = tiltFromSample({ a: motion?.a, gamma: latest?.gamma });
   store.setItem('player-grip', String(calOffset));
