@@ -1,7 +1,7 @@
 // The rules engine and point flow for a tennis match.
 
 import { COURT, netHeightAt, sideOf, inCourt, serviceBox, inBox, serveSideSign, fwdOf } from './court';
-import { type Seg, segPos, segVel, segTimeDown, segTimeAtZ, bounceSeg, predictPath, segApexY, PathBuf } from './ball';
+import { type Seg, serveToss, TOSS_TOP, segPos, segVel, segTimeDown, segTimeAtZ, bounceSeg, predictPath, segApexY, PathBuf } from './ball';
 import { buildShot, humanShot, serveShot, type ShotSpec, type Stroke, type SwingInput } from './shot';
 import { charDef, ABILITY_RECHARGE, type CharId } from './characters';
 import { TPlayer, type Ctrl, type HitPlan, type AthleticMove, type SwingState } from './player';
@@ -138,7 +138,6 @@ export interface BallInfo {
 const WIN_EARLY = 0.2;
 const WIN_LATE = 0.15;
 const SERVE_WIN = 0.26;
-const TOSS_IDEAL = 0.78;
 /** a smash chance's swing window: forgiving (a floater is slow to come down) */
 const SMASH_EARLY = 0.3;
 const SMASH_LATE = 0.24;
@@ -474,7 +473,7 @@ export class Match {
       // the trophy pose into the ball at the top of the toss
       stroke = 'serve';
       serve = true;
-      const ideal = p.tossT + TOSS_IDEAL;
+      const ideal = p.tossT + TOSS_TOP;
       tc = Math.max(ideal, t0 + MIN_WINDUP, soon);
       const b = segPos(this.ball.seg, ideal, this.sb);
       cx = b.x;
@@ -810,7 +809,9 @@ export class Match {
         (b.serve && !b.bounces[p.team]) || p.swing || this.pendingHit || this.t < p.nextSwingOK) return false;
     const stroke = pos.y > 1.65 ? 'oh' : (pos.x - p.x) * p.fhSign >= 0 ? 'fh' : 'bh';
     this.scheduleHit(p, { stroke, t: this.t }, {
-      power: clamp(0.28 + speed / 13, 0.3, 1), spin: clamp(dy / 9, -1, 1),
+      // Shaft speed is in radians per second. Keep gaining pace above the
+      // old 9.36 rad/s cutoff, without making a tiny touch a hard drive.
+      power: speed / Math.hypot(speed, 9), spin: clamp(dy / 9, -1, 1),
       aim: clamp(dx / 14, -0.85, 0.85), tau: 0,
     }, this.t, true, this.t, { pos, face });
     return b.lastHitTeam === p.team;
@@ -852,20 +853,7 @@ export class Match {
     p.tossT = this.t;
     this.ball.holder = null;
     this.prevSeg = null;
-    const vy = 5.7;
-    this.ball.seg = {
-      t0: this.t,
-      px: p.x - f * 0.18,
-      py: 1.3,
-      pz: p.z + fwd * 0.3,
-      vx: (f * 0.45) / TOSS_IDEAL,
-      vy,
-      vz: (fwd * 0.25) / TOSS_IDEAL,
-      g: COURT.gravity,
-      k: 0,
-      spin: 0,
-      g0: COURT.gravity,
-    };
+    this.ball.seg = serveToss(this.t, { x: p.x - f * 0.18, y: 1.3, z: p.z + fwd * 0.3 }, f, fwd);
     this.ball.live = false;
     this.ball.nextBounce = null;
     this.setState('toss');
@@ -874,7 +862,7 @@ export class Match {
 
   private serveSwing(p: TPlayer, inp: { power: number; spin: number; aim?: number }, tEvent: number, late = false) {
     if (p.swing || this.t < p.nextSwingOK) return;
-    const ideal = p.tossT + TOSS_IDEAL;
+    const ideal = p.tossT + TOSS_TOP;
     const tau = (tEvent - ideal) / (SERVE_WIN * (p.human ? (this.cfg.timingScale ?? 1) : 1));
     if (Math.abs(tau) > 1.15) {
       this.whiff(p, 'serve', tau);
@@ -1038,11 +1026,11 @@ export class Match {
         break;
       case 'toss': {
         const p = this.server;
-        if (!p.human && !p.swing && t >= p.tossT + TOSS_IDEAL - 0.12) {
+        if (!p.human && !p.swing && t >= p.tossT + TOSS_TOP - 0.12) {
           const ai = p.ctrl.ai;
           const err = this.rng.gauss() * ai.timing * 1.3;
           const pw = clamp(ai.serve + this.rng.gauss() * 0.12, 0.15, 1);
-          this.serveSwing(p, { power: pw, spin: 0.3 }, p.tossT + TOSS_IDEAL + err);
+          this.serveSwing(p, { power: pw, spin: 0.3 }, p.tossT + TOSS_TOP + err);
         }
         // ball dropped without a swing: catch and re-toss
         if ((!p.swing || p.swing.provisional) && t > p.tossT + 1.22) {
@@ -1484,11 +1472,23 @@ export class Match {
     let shotSpin = 0;
     let rocket = false;
 
+    const face = sweptFace ?? (p.human ? this.racketContact?.(p, contact) : undefined);
+    const offset = face && Math.min(1, Math.hypot(face.x, face.y));
+    // Apply edge contact to the target and pace *before* solving flight.
+    // Slowing an already-solved arc lets gravity pull it into the tape.
+    const strike = (spec: ShotSpec) => {
+      if (face && offset !== undefined) {
+        spec.speed *= 1 - 0.25 * offset;
+        spec.tx -= (spec.tz - contact.z) * Math.tan(clamp(face.x, -1, 1) * Math.PI / 45);
+      }
+      return buildShot(contact, spec, tc);
+    };
+
     if (sw.serve) {
       const bias = p.human ? 0 : this.cfg.practice ? -1 : this.second ? 0.02 : 0.12 + p.ctrl.ai.serve * 0.18;
       if (!p.human && this.second) sw.input.power *= 0.8;
       const res = serveShot(p.team, this.score.deuceCourt, sw.input, this.rng, bias);
-      seg = buildShot(contact, res.spec, tc);
+      seg = strike(res.spec);
       shotSpin = res.spec.spin;
       perfect = res.perfect;
       rocket = res.rocket;
@@ -1511,7 +1511,7 @@ export class Match {
         const res = humanShot(p.team, p.fhSign, sw.stroke, contact, volley, sw.input, this.rng, this.doubles);
         if (this.cfg.rush && (res.kind === 'drive' || res.kind === 'volley')) this.rushShot(res.spec);
         this.applyPowerShot(p, res.spec, oppX);
-        seg = buildShot(contact, res.spec, tc);
+        seg = strike(res.spec);
         shotSpin = res.spec.spin;
         perfect = res.perfect;
         kind = res.kind;
@@ -1555,16 +1555,6 @@ export class Match {
     }
     if (this.cfg.rush) this.setHeat(heatAfter(this.heat, { serve: sw.serve, perfect }));
 
-    const face = sweptFace ?? (p.human ? this.racketContact?.(p, contact) : undefined);
-    const offset = face && Math.min(1, Math.hypot(face.x, face.y));
-    if (face && offset !== undefined) {
-      const pace = 1 - 0.25 * offset;
-      const yaw = Math.max(-1, Math.min(1, face.x)) * Math.PI / 45;
-      const { vx, vz } = seg;
-      seg.vx = pace * (vx * Math.cos(yaw) - vz * Math.sin(yaw));
-      seg.vy *= pace;
-      seg.vz = pace * (vx * Math.sin(yaw) + vz * Math.cos(yaw));
-    }
     if (kind === 'wobbly') seg.wob = 0.14;
     // a floater: whoever meets it can smash it
     const apexY = seg.vy > 0 ? segApexY(seg) : seg.py;

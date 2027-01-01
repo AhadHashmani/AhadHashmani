@@ -30,6 +30,18 @@ export interface Seg {
   wob?: number;
 }
 
+/** The visible toss and timing judge share a peak. Keep the usual 1.65 m
+ * rise and the serve rhythm, including on courts with different gravity. */
+export const TOSS_TOP = 0.78;
+export function serveToss(t0: number, from: V3, hand: number, fwd: number): Seg {
+  const vy = 2 * 1.65 / TOSS_TOP;
+  return {
+    t0, px: from.x, py: from.y, pz: from.z,
+    vx: hand * 0.45 / TOSS_TOP, vy, vz: fwd * 0.25 / TOSS_TOP,
+    g: vy / TOSS_TOP, k: 0, spin: 0, g0: COURT.gravity,
+  };
+}
+
 export const E = (k: number, tau: number) => (k > 1e-6 ? (1 - Math.exp(-k * tau)) / k : tau);
 
 export function segPos(s: Seg, t: number, out: V3): V3 {

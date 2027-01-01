@@ -45,15 +45,24 @@ export function buildShot(from: V3, spec: ShotSpec, t0: number): Seg {
   }
   const d = Math.hypot(spec.tx - from.x, spec.tz - from.z);
   let T = flightTimeFor(d, Math.max(4, spec.speed), k);
-  let seg: Seg = mk(from, spec, T, g, k, t0);
-  for (let i = 0; i < 40; i++) {
-    seg = mk(from, spec, T, g, k, t0);
-    const tn = segTimeAtZ(seg, 0);
-    if (tn === null) break;
-    const p = segPos(seg, tn, { x: 0, y: 0, z: 0 });
-    const clearance = p.y - COURT.ballR - netHeightAt(p.x);
-    if (clearance >= spec.clear) break;
+  let seg = mk(from, spec, T, g, k, t0);
+  let short = 0;
+  for (let i = 0; i < 40 && !clearsNet(seg, spec.clear); i++) {
+    short = T;
     T *= 1.06;
+    seg = mk(from, spec, T, g, k, t0);
+  }
+  // A full 6% step can make a faster swing leave the strings slower.
+  // Refine the last step without trading away the required clearance.
+  if (COURT.arcade && short) {
+    for (let i = 0; i < 6; i++) {
+      const mid = (short + T) / 2;
+      const candidate = mk(from, spec, mid, g, k, t0);
+      if (clearsNet(candidate, spec.clear)) {
+        seg = candidate;
+        T = mid;
+      } else short = mid;
+    }
   }
   if (spec.maxApex) {
     // Flatten absurd moonballs by trimming flight time.
@@ -73,6 +82,13 @@ export function buildShot(from: V3, spec: ShotSpec, t0: number): Seg {
     seg.ax = ax;
   }
   return seg;
+}
+
+function clearsNet(seg: Seg, gap: number) {
+  const tn = segTimeAtZ(seg, 0);
+  if (tn === null) return true;
+  const p = segPos(seg, tn, { x: 0, y: 0, z: 0 });
+  return p.y - COURT.ballR - netHeightAt(p.x) >= gap;
 }
 
 function mk(from: V3, spec: ShotSpec, T: number, g: number, k: number, t0: number): Seg {

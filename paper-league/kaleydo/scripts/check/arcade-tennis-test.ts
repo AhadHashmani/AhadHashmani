@@ -1,9 +1,9 @@
 // Arcade tennis (Paper League's local play): the wide court with no faults, curve shots that still land on
 // target, characters' stats, and their abilities (fire, run out, recharge, and Freeze).
 //   npx tsx scripts/check/arcade-tennis-test.ts
-import { useWideCourt, COURT } from '../../src/tv/tennis/court';
+import { useWideCourt, COURT, netHeightAt } from '../../src/tv/tennis/court';
 import { buildShot } from '../../src/tv/tennis/shot';
-import { segPos, segTimeAtZ } from '../../src/tv/tennis/ball';
+import { segApexT, segPos, segTimeAtZ, segTimeDown } from '../../src/tv/tennis/ball';
 import { RacketSweep } from '../../src/tv/tennis/sweep';
 import { Match } from '../../src/tv/tennis/match';
 import { AI_LEVELS } from '../../src/tv/tennis/ai';
@@ -127,6 +127,42 @@ const strike = () => rally.racketStrike(player, pos, right!.face, right!.dx, rig
 check(!strike(), 'the serve still has to bounce');
 rally.ball.bounces[0] = 1;
 check(strike() && rally.rally === 1 && !strike(), 'one return per incoming ball');
+
+// The judge must use the apex players see, including on low-gravity courts.
+const gravity = COURT.gravity;
+for (const g of [gravity, gravity * 0.8]) {
+  COURT.gravity = g;
+  const service = mk('bear', 'fox');
+  service.startNow();
+  service.server.ctrl = player.ctrl;
+  service.t += 1;
+  service.humanToss(0);
+  service.t = segApexT(service.ball.seg);
+  service.humanSwing(0, { power: 0.65, spin: 0 }, service.t);
+  check(Math.abs(service.server.swing?.input.tau ?? 1) < 1e-6, 'a swing at the visible toss apex is on time');
+}
+COURT.gravity = gravity;
+
+for (const x of [-0.95, 0, 0.95]) {
+  let lastDepth = 0, lastPace = 0;
+  for (const speed of [2, 4, 6, 8, 10, 16, 24]) {
+    const match = mk('bear', 'fox');
+    const hitter = match.players[0];
+    hitter.ctrl = player.ctrl;
+    match.state = 'play';
+    Object.assign(match.ball, { live: true, holder: null, lastHitTeam: 1 });
+    const at = { x: hitter.x + 0.6, y: 0.75, z: hitter.z };
+    check(match.racketStrike(hitter, at, { x, y: 0 }, 0, 0, speed), 'legal string contact');
+    const shot = match.ball.seg;
+    const net = segPos(shot, segTimeAtZ(shot, 0)!, { ...at });
+    const depth = -segPos(shot, segTimeDown(shot, COURT.ballR)!, { ...at }).z;
+    check(net.y - COURT.ballR > netHeightAt(net.x), 'an edge return still clears the net');
+    const pace = Math.hypot(shot.vx, shot.vz);
+    check(depth > lastDepth && pace > lastPace, 'a faster stroke drives faster and deeper');
+    lastPace = pace;
+    lastDepth = depth;
+  }
+}
 
 if (failed) {
   console.log(`\n${failed} arcade check(s) failed`);

@@ -18,7 +18,7 @@
 import { TPlayer, type HitPlan, type SwingState } from './player';
 import { Animator } from '../chars/anim';
 import { COURT } from './court';
-import { segPos, segVel, type Seg } from './ball';
+import { segPos, segVel, serveToss, TOSS_TOP, type Seg } from './ball';
 import type { Pose } from '../chars/pose';
 import { clamp, lerp, smooth, type V3 } from '../core/math';
 
@@ -42,8 +42,6 @@ export interface DemoHooks {
 }
 
 const g = COURT.gravity;
-/** toss → the top of the toss (the game's own TOSS_IDEAL) */
-const TOSS_TOP = 0.78;
 /** how long each script runs (s, real) */
 const LENGTH: Record<DemoKind, number> = { serve: 7.0, rally: 7.0 };
 
@@ -256,7 +254,7 @@ export class TennisDemo {
         c.tossT = this.tossAt;
         // the ball leaves the off hand and goes up (the game's own toss, from wherever the hand is)
         const h = this.offHand();
-        const s: Seg = { t0: this.tossAt, px: h.x, py: h.y, pz: h.z, vx: (f * 0.45) / TOSS_TOP, vy: 6.0, vz: (fwd * 0.25) / TOSS_TOP, g, k: 0, spin: 0, g0: g };
+        const s = serveToss(this.tossAt, h, f, fwd);
         this.segs.push(s);
         const tc = this.tossAt + TOSS_TOP;
         const top = segPos(s, tc, P());
