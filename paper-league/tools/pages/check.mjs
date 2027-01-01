@@ -30,9 +30,19 @@ try {
   }
   await phone.goto(link.href, {waitUntil:'domcontentloaded'});
   await phone.fill('#nickname', 'Preview');
+  await phone.selectOption('#friend', 'fox');
+  // Check both the rendered model and the idle clip before submitting.
+  if (await phone.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2')))) {
+    await phone.waitForSelector('#friend-preview[data-friend-model="fox"]');
+    const first = await phone.locator('#friend-preview').evaluate(el => el.toDataURL());
+    await phone.waitForFunction(frame => document.querySelector('#friend-preview').toDataURL() !== frame, first);
+  }
   await phone.click('#identity button');
   await phone.click('#buttons-only');
   await tv.waitForSelector('#presence.live');
+  if (await phone.locator('#friend-preview[data-friend-model]').count()) {
+    await phone.waitForSelector('#mini[data-friend-model="fox"]');
+  }
   await tv.click('.card-play[data-play=race]');
   await phone.waitForFunction(() => document.body.dataset.game === 'race');
   await phone.click('#playtest');

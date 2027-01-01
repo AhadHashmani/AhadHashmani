@@ -845,26 +845,12 @@ tap($('hand'), () => {
 
 /* ── locker ─────────────────────────────────────────────────────────────── */
 
-function paintMini(avatar, time) {
-  const canvas = $('mini');
-  const ctx = canvas.getContext('2d');
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(40, rect.width || 92);
-  const h = Math.max(40, rect.height || 112);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let portrait;
+let loadingPortrait;
 
-  // 2.35 m of headroom for a 1.7 m figure plus the raised racket.
-  const px = h / 2.35;
-  const pose = idlePose(time, { racket: mode === 'tennis' });
-  ctx.save();
-  ctx.translate(w / 2, h * 0.95);
-  ctx.scale(px, -px);
-  drawAvatar(ctx, avatar, pose, px, false);
-  ctx.restore();
+function paintMini(avatar, time) {
+  paintLookThumb($('mini'), avatar, time);
 }
 
 async function loadProfile() {
@@ -896,7 +882,7 @@ function renderLocker(profile) {
     stats.innerHTML = '';
     $('auth-form').hidden = mode === 'isles';
     $('career-open').hidden = false;
-    paintMini({ species: guest.species, palette: 0 }, performance.now() / 1000);
+    paintMini(guest, performance.now() / 1000);
     return;
   }
   const o = profile.overall || { played: 0, wins: 0, losses: 0 };
@@ -926,26 +912,47 @@ function renderLooks(p) {
       <canvas width="60" height="58" data-look-preview="${l.id}" aria-hidden="true"></canvas>
       <span>${l.label}</span>
     </button>`).join('');
-  for (const canvas of picker.querySelectorAll('[data-look-preview]')) {
-    paintLookThumb(canvas, { ...p.avatar, handle: p.handle, look: canvas.dataset.lookPreview, species: canvas.dataset.lookPreview });
-  }
 }
 
-function paintLookThumb(canvas, avatar) {
+function paintLookThumb(canvas, avatar, time) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  loadingPortrait ??= import('./phone-friends.js').then(({ createPortrait }) => {
+    portrait = createPortrait();
+  }).catch(() => { /* Keep the 2D portrait on unsupported devices. */ });
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = canvas.clientWidth || 50;
-  const h = canvas.clientHeight || 45;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
+  const width = Math.round(w * dpr), height = Math.round(h * dpr);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const s = Math.min(w / 1.8, h / 2.1);
-  ctx.save();
+  if (portrait?.(ctx, w, h, avatar, time)) return true;
+  const scale = Math.min(w / 1.8, h / 2.1);
   ctx.translate(w / 2, h - 2);
-  ctx.scale(s, -s);
-  drawAvatar(ctx, avatar, idlePose(0.8, { yaw: 0.18 }), s, false);
-  ctx.restore();
+  ctx.scale(scale, -scale);
+  drawAvatar(ctx, avatar, idlePose(time, { yaw: 0.18 }), scale, false);
+}
+
+function animatePortraits() {
+  if (document.hidden) return;
+  const t = reducedMotion.matches ? 0.8 : performance.now() / 1000;
+  if (setup.open) {
+    if (!$('identity').hidden) paintLookThumb($('friend-preview'), { species: $('friend').value }, t);
+  } else if (!$('career').hidden) {
+    for (const canvas of $('look-picker').querySelectorAll('[data-look-preview]')) {
+      const active = canvas.closest('.sel');
+      if (!active && canvas.dataset.painted) continue;
+      const look = canvas.dataset.lookPreview;
+      if (paintLookThumb(canvas, { ...profileCache?.avatar, look, species: look }, active ? t : 0.8)) {
+        canvas.dataset.painted = '1';
+      }
+    }
+  } else if (!$('play').hidden && mode === 'lobby') {
+    paintMini(profileCache?.avatar || guest, t);
+  }
 }
 
 function renderCareer(profile) {
@@ -1240,13 +1247,7 @@ rotatePun($('pun'), 'phone', 11000);
 
 loadProfile().then((profile) => {
   renderLocker(profile);
-  setInterval(() => {
-    if ($('play').hidden) return;
-    const avatar = profileCache?.avatar
-      ? { ...profileCache.avatar, handle: profileCache.handle }
-      : { species: 'crane', palette: 0 };
-    paintMini(avatar, performance.now() / 1000);
-  }, 1000 / 12);
+  setInterval(animatePortraits, 1000 / 15);
 });
 
 document.addEventListener('touchmove', (e) => {
@@ -1347,7 +1348,6 @@ if (room && store.getItem(joined) === room) {
   $('friend').value = guest.species;
   $('dominant').value = hand;
   setup.showModal();
-  const preview = () => paintLookThumb($('friend-preview'), { ...guest, species: $('friend').value, look: $('friend').value });
-  $('friend').onchange = preview;
-  preview();
+  $('friend').onchange = animatePortraits;
+  animatePortraits();
 }
